@@ -13,10 +13,11 @@ import {
   getAnalyticsEventsData,
   getAnalyticsConversionsData,
   getAnalyticsRealtimeData,
-  getAnalyticsHealthData,
   getAnalyticsActivityData,
   clearAnalyticsCacheForConnection
 } from '../../../services/analyticsService.js';
+import { NOT_SYNCED, REPORT_RANGES, readReport, saveReports } from '../../../services/googleSavedReports.js';
+import { AnalyticsMapper } from '../mapper/analyticsMapper.js';
 
 // See searchConsoleController.js for the identical backfill/incremental
 // rationale - GA4 has no API-imposed historical ceiling, but re-pulling
@@ -216,10 +217,15 @@ export const syncAnalyticsData = async (req, res) => {
       LoggerUtil.warn('Failed to clear Analytics cache after sync', { message: cacheError.message });
     }
 
+    // The reports the Analytics page reads (every range it offers) are saved here: viewing the page or changing its range only reads them.
+    const reports = await collectAnalyticsReports(googleConnection, projectId);
+
     LoggerUtil.info('Sync completed successfully', {
       projectId,
       syncedPages: dbResult.total,
-      dateRange
+      dateRange,
+      reportsSaved: reports.saved,
+      reportsFailed: reports.failed.length
     });
 
     return res.status(200).json(ResponseUtil.success({
@@ -227,7 +233,8 @@ export const syncAnalyticsData = async (req, res) => {
       skippedPages: performanceData.skipped_pages || 0,
       dataPoints: performanceData.dataPoints || performanceData.data?.length || 0,
       dateRange: dateRange,
-      lastSyncAt: new Date().toISOString()
+      lastSyncAt: new Date().toISOString(),
+      reports
     }, 'Analytics data synced successfully'));
 
   } catch (error) {
@@ -609,6 +616,36 @@ async function resolveAnalyticsConnection(projectId, userId) {
   return { project, googleConnection };
 }
 
+const reportId = (googleConnection, projectId, report, range = '') => ({ projectId, service: 'analytics', resourceId: googleConnection.analytics_property_id, report, range });
+
+/** Collects and saves every report the Analytics page can show. Never throws (see saveReports). */
+async function collectAnalyticsReports(googleConnection, projectId) {
+  const propertyId = googleConnection.analytics_property_id;
+  const job = (report, range, collect) => ({ id: reportId(googleConnection, projectId, report, range), collect });
+  return saveReports([
+    job('property', '', () => getAnalyticsPropertyDetails(googleConnection, propertyId)),
+    ...REPORT_RANGES.flatMap((range) => {
+      const days = VALID_TREND_RANGES[range];
+      return [
+        job('trends', range, () => getAnalyticsTrendsSeries(googleConnection, propertyId, { days })),
+        job('breakdowns', range, () => getAnalyticsBreakdowns(googleConnection, propertyId, { days })),
+        // Events and conversions share one Google request (and its cache), so the second costs nothing.
+        job('events', range, async () => ({
+          events: await getAnalyticsEventsData(googleConnection, propertyId, { days }),
+          conversions: await getAnalyticsConversionsData(googleConnection, propertyId, { days })
+        }))
+      ];
+    })
+  ]);
+}
+
+/** The saved report, or null after answering 404 NOT_SYNCED. Viewing never asks Google. */
+async function readSaved(res, googleConnection, projectId, report, range = '') {
+  const saved = await readReport(reportId(googleConnection, projectId, report, range));
+  if (!saved) res.status(404).json({ success: false, ...NOT_SYNCED });
+  return saved;
+}
+
 /**
  * Maps a thrown Google-API error (from analyticsService.js) to the right
  * HTTP status/message - never forwards Google's raw error body to the
@@ -672,13 +709,14 @@ export const getAnalyticsTrends = async (req, res) => {
     const { error, googleConnection } = await resolveAnalyticsConnection(projectId, userId);
     if (error) return res.status(error.status).json(error.body);
 
-    const days = VALID_TREND_RANGES[range];
-    const trends = await getAnalyticsTrendsSeries(googleConnection, googleConnection.analytics_property_id, { days });
+    const saved = await readSaved(res, googleConnection, projectId, 'trends', range);
+    if (!saved) return undefined;
+    const trends = saved.payload;
 
     return res.json(ResponseUtil.success(
       { series: trends.series, totals: trends.totals, dateRange: trends.dateRange },
       'Analytics trends retrieved successfully',
-      buildMeta({ range, lastSyncAt: googleConnection.last_sync_at })
+      buildMeta({ range, lastSyncAt: saved.fetchedAt })
     ));
 
   } catch (error) {
@@ -703,7 +741,9 @@ export const getAnalyticsProperty = async (req, res) => {
     const { error, googleConnection } = await resolveAnalyticsConnection(projectId, userId);
     if (error) return res.status(error.status).json(error.body);
 
-    const details = await getAnalyticsPropertyDetails(googleConnection, googleConnection.analytics_property_id);
+    const saved = await readSaved(res, googleConnection, projectId, 'property');
+    if (!saved) return undefined;
+    const details = saved.payload;
 
     return res.json(ResponseUtil.success(
       {
@@ -714,7 +754,7 @@ export const getAnalyticsProperty = async (req, res) => {
         timezone: details.timezone
       },
       'Analytics property details retrieved successfully',
-      buildMeta({ lastSyncAt: googleConnection.last_sync_at })
+      buildMeta({ lastSyncAt: saved.fetchedAt })
     ));
 
   } catch (error) {
@@ -743,8 +783,9 @@ export const getBreakdowns = async (req, res) => {
     const { error, googleConnection } = await resolveAnalyticsConnection(projectId, userId);
     if (error) return res.status(error.status).json(error.body);
 
-    const days = VALID_TREND_RANGES[range];
-    const breakdowns = await getAnalyticsBreakdowns(googleConnection, googleConnection.analytics_property_id, { days });
+    const saved = await readSaved(res, googleConnection, projectId, 'breakdowns', range);
+    if (!saved) return undefined;
+    const breakdowns = saved.payload;
 
     return res.json(ResponseUtil.success(
       {
@@ -757,7 +798,7 @@ export const getBreakdowns = async (req, res) => {
         dateRange: breakdowns.dateRange
       },
       'Analytics breakdowns retrieved successfully',
-      buildMeta({ range, lastSyncAt: googleConnection.last_sync_at })
+      buildMeta({ range, lastSyncAt: saved.fetchedAt })
     ));
 
   } catch (error) {
@@ -787,13 +828,14 @@ export const getEvents = async (req, res) => {
     const { error, googleConnection } = await resolveAnalyticsConnection(projectId, userId);
     if (error) return res.status(error.status).json(error.body);
 
-    const days = VALID_TREND_RANGES[range];
-    const result = await getAnalyticsEventsData(googleConnection, googleConnection.analytics_property_id, { days });
+    const saved = await readSaved(res, googleConnection, projectId, 'events', range);
+    if (!saved) return undefined;
+    const result = saved.payload.events;
 
     return res.json(ResponseUtil.success(
       { events: result.events, dateRange: result.dateRange },
       'Analytics events retrieved successfully',
-      buildMeta({ range, lastSyncAt: googleConnection.last_sync_at })
+      buildMeta({ range, lastSyncAt: saved.fetchedAt })
     ));
 
   } catch (error) {
@@ -824,13 +866,14 @@ export const getConversions = async (req, res) => {
     const { error, googleConnection } = await resolveAnalyticsConnection(projectId, userId);
     if (error) return res.status(error.status).json(error.body);
 
-    const days = VALID_TREND_RANGES[range];
-    const result = await getAnalyticsConversionsData(googleConnection, googleConnection.analytics_property_id, { days });
+    const saved = await readSaved(res, googleConnection, projectId, 'events', range);
+    if (!saved) return undefined;
+    const result = saved.payload.conversions;
 
     return res.json(ResponseUtil.success(
       { conversions: result.conversions, totalConversions: result.totalConversions, dateRange: result.dateRange },
       'Analytics conversions retrieved successfully',
-      buildMeta({ range, lastSyncAt: googleConnection.last_sync_at })
+      buildMeta({ range, lastSyncAt: saved.fetchedAt })
     ));
 
   } catch (error) {
@@ -839,7 +882,7 @@ export const getConversions = async (req, res) => {
 };
 
 /**
- * GET /projects/:projectId/analytics/realtime
+ * GET /projects/:projectId/analytics/realtime (live by nature: the page asks only when the user presses "Check now")
  *
  * Active Users, Active Pages, Active Countries, Active Devices right now.
  * No `range` (realtime has no configurable window) and never cached - see
@@ -897,13 +940,14 @@ export const getHealth = async (req, res) => {
     const { error, googleConnection } = await resolveAnalyticsConnection(projectId, userId);
     if (error) return res.status(error.status).json(error.body);
 
-    const days = VALID_TREND_RANGES[range];
-    const health = await getAnalyticsHealthData(googleConnection, googleConnection.analytics_property_id, { days });
+    const saved = await readSaved(res, googleConnection, projectId, 'trends', range);
+    if (!saved) return undefined;
+    const health = AnalyticsMapper.toHealthDTO(saved.payload.series);
 
     return res.json(ResponseUtil.success(
       { score: health.score, status: health.status, reasons: health.reasons, formulaVersion: health.formulaVersion },
       'Analytics health computed successfully',
-      buildMeta({ range, lastSyncAt: googleConnection.last_sync_at })
+      buildMeta({ range, lastSyncAt: saved.fetchedAt })
     ));
 
   } catch (error) {

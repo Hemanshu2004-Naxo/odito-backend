@@ -40,7 +40,7 @@ describe('nextChannelScan (pure)', () => {
 
   test('success records the previous successful rank, completion time and retries used', () => {
     const s = nextChannelScan({ existingScan: { current_rank: 7, previous_successful_rank: 9, last_successful_scan_at: t0 }, existingRank: 7, status: 'success', attempts: 3, observedRank: 4, at: t1 });
-    assert.deepEqual(s, { status: 'success', last_attempt_at: t1, last_successful_scan_at: t1, error: null, retry_count: 2, current_rank: 4, previous_successful_rank: 7 });
+    assert.deepEqual(s, { status: 'success', last_attempt_at: t1, last_successful_scan_at: t1, error: null, retry_count: 2, current_rank: 4, previous_successful_rank: 7, rank_stale: false });
   });
 
   test('scan_error changes nothing about the last good rank or the last-success time', () => {

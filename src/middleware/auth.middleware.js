@@ -3,20 +3,74 @@ import { ResponseUtil } from '../utils/ResponseUtil.js';
 import { LoggerUtil } from '../utils/LoggerUtil.js';
 
 /**
+ * Every place a project ID can arrive on a request, in the order they used to be read.
+ * Express parses a JSON body on GET/DELETE too, so a request can carry a project ID in
+ * more than one place at once.
+ */
+const PROJECT_ID_SOURCES = [
+  ['params.id', (req) => req.params?.id],
+  ['params.projectId', (req) => req.params?.projectId],
+  ['body.projectId', (req) => req.body?.projectId],
+  ['query.projectId', (req) => req.query?.projectId],
+];
+
+/**
+ * Resolves the ONE project ID a request is about.
+ *
+ * Returns { projectId } when every place that carries a project ID carries the same
+ * value, { projectId: null } when none does, or { error } when the values disagree or one
+ * is not a plain string/number (e.g. ?projectId=a&projectId=b arrives as an array).
+ * Refusing disagreement is what stops a request from passing the ownership check with one
+ * project ID (say, in the body) while the controller acts on another (in the query).
+ */
+export function resolveProjectId(req) {
+  const found = [];
+  for (const [source, read] of PROJECT_ID_SOURCES) {
+    const raw = read(req);
+    if (raw === undefined || raw === null || raw === '') continue;
+    if (typeof raw !== 'string' && typeof raw !== 'number') {
+      return { error: { code: 'INVALID_PROJECT_ID', message: 'Project ID must be a single value', source } };
+    }
+    found.push({ source, value: String(raw).trim() });
+  }
+  const distinct = [...new Set(found.map((f) => f.value).filter(Boolean))];
+  if (distinct.length > 1) {
+    return { error: { code: 'PROJECT_ID_CONFLICT', message: 'Conflicting project IDs in one request', sources: found.map((f) => f.source) } };
+  }
+  return { projectId: distinct[0] || null };
+}
+
+/**
  * Authentication Middleware
  * Centralized project access validation
  */
 export class AuthMiddleware {
-  
+
   /**
-   * Validate project ownership middleware
-   * Attaches project to request object
+   * Validate project ownership middleware.
+   * Attaches the verified project as req.project and its ID as req.projectId:
+   * controllers must use req.projectId, never re-read params/body/query.
    */
   static validateProjectAccess() {
     return async (req, res, next) => {
       try {
         const userId = req.user?.id || req.userId;
-        const projectId = req.params.id || req.params.projectId || req.body.projectId || req.query.projectId;
+        const resolved = resolveProjectId(req);
+
+        if (resolved.error) {
+          LoggerUtil.security('Project ID rejected', userId || null, {
+            endpoint: req.path,
+            method: req.method,
+            code: resolved.error.code,
+            sources: resolved.error.sources || [resolved.error.source]
+          });
+          return res.status(400).json({
+            ...ResponseUtil.error(resolved.error.message, 400),
+            code: resolved.error.code
+          });
+        }
+
+        const projectId = resolved.projectId;
 
         if (!userId) {
           LoggerUtil.security('Missing user ID', null, {
@@ -88,7 +142,8 @@ export class AuthMiddleware {
     return async (req, res, next) => {
       try {
         const userId = req.user?.id || req.userId;
-        const projectId = req.params.id || req.params.projectId || req.body.projectId || req.query.projectId;
+        // Conflicting or malformed project IDs attach no project at all (same rule as validateProjectAccess).
+        const { projectId = null } = resolveProjectId(req);
 
         if (userId && projectId) {
           const project = await AuthUtil.validateProjectAccess(userId, projectId);

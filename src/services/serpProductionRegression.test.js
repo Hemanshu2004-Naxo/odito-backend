@@ -107,7 +107,11 @@ describe('Issue 4: the production sequence end to end', () => {
     assert.equal(desktop.attempts, 4);
     assert.equal(desktop.serpMeta.outcome, 'partial');
     assert.equal(desktop.serpMeta.returned_results, 9);
-    assert.equal(desktop.serpMeta.requested_depth, 100);
+    // Step-down (serpStepDown.js): the 40106 answered the THIRD request, sent at depth 10 (100 -> 30 -> 10), so that is the depth recorded;
+    // the single partial retry (one request at depth 100) brought nothing better and was not kept.
+    assert.equal(desktop.serpMeta.requested_depth, 10);
+    assert.equal(desktop.scanParams.depth, 10);
+    assert.equal(desktop.scanParams.configured_depth, 100);
     assert.ok(mobile.serpError && !mobile.serpData);
 
     const d = buildDeviceResult(desktop, TRACKED); const m = buildDeviceResult(mobile, TRACKED);

@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import crypto from 'crypto';
+import { logDecryptFailure, documentIdOf } from '../../../utils/decryptFailureLog.js';
 
 /**
  * SocialAccount
@@ -44,8 +45,14 @@ export function encryptToken(plainText) {
   return `${ENCRYPTION_PREFIX}${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`;
 }
 
-export function decryptToken(cipherText) {
+/**
+ * @param {string} cipherText
+ * @param {{ model?: string, field?: string, documentId?: string|null }} [context] where the value came from, for the
+ *   failure warning only (PendingMetaConnection reuses this function, so the model name is part of the context)
+ */
+export function decryptToken(cipherText, { model = 'SocialAccount', field = null, documentId = null } = {}) {
   if (!cipherText || typeof cipherText !== 'string' || !cipherText.startsWith(ENCRYPTION_PREFIX)) {
+    // Legacy plaintext row (or empty): returned as-is. scripts/encryptPlaintextCredentials.js encrypts legacy rows.
     return cipherText;
   }
 
@@ -57,7 +64,7 @@ export function decryptToken(cipherText) {
     const decrypted = Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]);
     return decrypted.toString('utf8');
   } catch (error) {
-    console.error('[SOCIAL_ACCOUNT] Failed to decrypt token:', error.message);
+    logDecryptFailure({ model, field, documentId, error });
     return null;
   }
 }
@@ -129,7 +136,7 @@ const socialAccountSchema = new mongoose.Schema({
     type: String,
     required: true,
     set: encryptToken,
-    get: decryptToken,
+    get(value) { return decryptToken(value, { model: 'SocialAccount', field: 'accessToken', documentId: documentIdOf(this) }); },
   },
   // Meta does not return an expiry for most Page tokens obtained this way
   // — null is stored (never invented) unless a real value was present in

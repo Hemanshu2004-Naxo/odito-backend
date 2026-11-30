@@ -4,10 +4,19 @@
  * Three states are kept visibly apart so the model cannot blur them: VERIFIED (publishable),
  * OBSERVED-UNVERIFIED (seen, not confirmed - never publishable), and NOT AVAILABLE (omit it
  * and ask the owner). Nothing in this block is something the model is asked to supply.
+ *
+ * Every value taken from the page (names, @type/@id, headlines, authors, dates, image URLs,
+ * breadcrumb labels, contact values) is still the site's own text, VERIFIED or not, so it goes
+ * through wrapUntrusted() (utils/untrustedText.js). The value inside the wrapper keeps its JSON
+ * quoting, so the model still sees exactly which string to reuse.
  */
+import { wrapUntrusted } from '../../utils/untrustedText.js';
 
-const q = (v) => JSON.stringify(v);
-const list = (v) => (Array.isArray(v) ? v : [v]).map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('; ');
+const q = (v) => wrapUntrusted('schema_value', JSON.stringify(v), { maxChars: 400 });
+// Values ODITO decided itself (the schema intent's type/@id, the stable @id built from the verified homepage URL)
+// are instructions, not site text: they stay unwrapped so the model does not treat its own task as data.
+const decided = (v) => JSON.stringify(v);
+const list = (v) => wrapUntrusted('schema_value', (Array.isArray(v) ? v : [v]).map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('; '), { maxChars: 400 });
 
 function organizationLines(ev) {
   const o = ev.organization;
@@ -15,7 +24,7 @@ function organizationLines(ev) {
   const it = o.intent;
   if (it) {
     // The decision ODITO already made from evidence. The model writes prose around it; it does not re-decide the type.
-    lines.push(`  SCHEMA INTENT: ${it.intent} - publish @type ${q(it.types.length === 1 ? it.types[0] : it.types)}${it.id ? ` reusing @id ${q(it.id)}` : ''}. Do NOT choose a different type; never downgrade a specific type to Organization and never claim a more specific one.`);
+    lines.push(`  SCHEMA INTENT: ${it.intent} - publish @type ${decided(it.types.length === 1 ? it.types[0] : it.types)}${it.id ? ` reusing @id ${decided(it.id)}` : ''}. Do NOT choose a different type; never downgrade a specific type to Organization and never claim a more specific one.`);
     for (const r of it.reasons || []) lines.push(`    - ${r}`);
     if (it.action === 'needs_input') lines.push(`  BLOCKED: do NOT output JSON-LD. Ask the owner for: ${(it.missing || []).map((m) => m.label).join('; ')}.`);
     if (it.action === 'reference' || it.action === 'reuse') lines.push('  The entity already exists: do NOT output a new Organization/LocalBusiness block; explain how the existing entity is reused.');
@@ -23,10 +32,10 @@ function organizationLines(ev) {
   }
   if (o.present) {
     lines.push(`  Existing entity (reuse it - do NOT create a second Organization): @id ${q(o.id)}, @type ${q(o.primary.types.length === 1 ? o.primary.types[0] : o.primary.types)}`);
-    if (o.conflictingEntities || o.duplicateIds.length) lines.push(`  WARNING: the page already describes the organization ${o.entityCount} times${o.duplicateIds.length ? ` (duplicate @id: ${o.duplicateIds.map((d) => d.id).join(', ')})` : ''} - recommend consolidating to one entity.`);
+    if (o.conflictingEntities || o.duplicateIds.length) lines.push(`  WARNING: the page already describes the organization ${o.entityCount} times${o.duplicateIds.length ? ` (duplicate @id: ${o.duplicateIds.map((d) => q(d.id)).join(', ')})` : ''} - recommend consolidating to one entity.`);
   } else {
     lines.push('  Existing entity: none found on this page.');
-    if (o.homepageUrl) lines.push(`  Stable @id to use: ${q(`${o.homepageUrl}#organization`)}`);
+    if (o.homepageUrl) lines.push(`  Stable @id to use: ${decided(`${o.homepageUrl}#organization`)}`);
   }
   lines.push(o.name ? `  Name: ${q(o.name.value)} (VERIFIED, from ${o.name.source})` : '  Name: NOT VERIFIED - the page title/domain is only a guess; if you must write a name, flag it under implementationNotes as "confirm the official name".');
   if (o.homepageUrl) lines.push(`  Homepage URL: ${o.homepageUrl} (VERIFIED)`);
@@ -54,7 +63,7 @@ function organizationLines(ev) {
 function breadcrumbLines(ev) {
   const b = ev.breadcrumb;
   const lines = ['BREADCRUMB:'];
-  if (ev.url.display) lines.push(`  URL of this page for markup: ${ev.url.display} (${ev.url.trusted ? 'VERIFIED - from the page\'s canonical tag' : 'NOT CONFIRMED - this is the crawler\'s internal key, which has no trailing-slash information; say the canonical must be confirmed'})`);
+  if (ev.url.display) lines.push(`  URL of this page for markup: ${q(ev.url.display)} (${ev.url.trusted ? 'VERIFIED - from the page\'s canonical tag' : 'NOT CONFIRMED - this is the crawler\'s internal key, which has no trailing-slash information; say the canonical must be confirmed'})`);
   if (b.hierarchy.status === 'existing' || b.hierarchy.status === 'user_provided') {
     lines.push(b.hierarchy.status === 'existing'
       ? '  Verified hierarchy (from the page\'s existing BreadcrumbList; use exactly these items, URLs and order):'

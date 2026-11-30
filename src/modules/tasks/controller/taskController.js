@@ -220,7 +220,9 @@ export async function updateTaskStatus(req, res) {
  */
 export async function getTasks(req, res) {
   try {
-    const { projectId, status, issueKey, search, page = 1, limit = 50 } = req.query;
+    // projectId: the ID validateProjectAccess() checked — never re-read from req.query (a request can carry another in its body).
+    const { projectId } = req;
+    const { status, issueKey, search, page = 1, limit = 50 } = req.query;
 
     if (!projectId) {
       return res.status(400).json({ success: false, message: 'projectId is required' });
@@ -410,7 +412,7 @@ export async function getTaskHistory(req, res) {
  */
 export async function getTaskSummary(req, res) {
   try {
-    const { projectId } = req.query;
+    const { projectId } = req; // checked by validateProjectAccess()
 
     if (!projectId) {
       return res.status(400).json({ success: false, message: 'projectId is required' });
@@ -433,7 +435,8 @@ export async function getTaskSummary(req, res) {
  */
 export async function getActiveTaskUrls(req, res) {
   try {
-    const { projectId, issueKey } = req.query;
+    const { projectId } = req; // checked by validateProjectAccess()
+    const { issueKey } = req.query;
 
     if (!projectId || !issueKey) {
       return res.status(400).json({

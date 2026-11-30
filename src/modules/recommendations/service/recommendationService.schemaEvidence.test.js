@@ -137,7 +137,8 @@ describe('recommendationService — Organization schema from verified evidence (
       const built = promptBuilder.build(rc, { title: 'x' });
       const promptText = typeof built === 'string' ? built : built.prompt;
       assert.match(promptText, /VERIFIED SCHEMA EVIDENCE \(the ONLY facts you may publish/);
-      assert.match(promptText, /Logo: VERIFIED "https:\/\/clinic\.example\/wp-content\/uploads\/2019\/05\/clinic-logo\.png" - png, measured 178x59px/);
+      // The logo URL is site text, so it reaches the model inside <untrusted_evidence> (utils/untrustedText.js).
+      assert.match(promptText, /Logo: VERIFIED <untrusted_evidence label="schema_value">"https:\/\/clinic\.example\/wp-content\/uploads\/2019\/05\/clinic-logo\.png"<\/untrusted_evidence> - png, measured 178x59px/);
       assert.match(promptText, /Existing entity \(reuse it - do NOT create a second Organization\)/);
 
       // the stored recommendation

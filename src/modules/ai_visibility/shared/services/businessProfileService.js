@@ -3,7 +3,7 @@ import SeoProject from '../../../app_user/model/SeoProject.js';
 import SocialBusinessProfile from '../../../social_meta/model/SocialBusinessProfile.js';
 import { VisibilityError, VISIBILITY_ERROR } from '../errors/visibilityErrors.js';
 import { cleanText, sanitizeFact, normalizeKey } from '../utils/text.js';
-import { assessNameReliability } from './brandMatchingService.js';
+import { assessNameReliability, normalizeForMatching } from './brandMatchingService.js';
 import { deriveTargetHost } from './citationNormalizationService.js';
 import { isIndustryValue, industryLabel } from '../../../../config/industries.js';
 
@@ -116,6 +116,35 @@ export function deriveBrandAliases(name, { cities = [], extraNames = [] } = {}) 
   if (kind >= 1) add(words.slice(0, kind + 1).join(' '));
   for (const e of extraNames) add(e);
   return out.slice(0, 5);
+}
+
+/** The registrable label of a host: "krishnaeyecentre.com" -> "krishnaeyecentre", "shop.acme.co.in" -> "acme". */
+function hostLabelOf(host) {
+  const parts = String(host || '').toLowerCase().replace(/^www\./, '').split('.').filter(Boolean);
+  const n = parts.length;
+  if (n < 2) return '';
+  if (n >= 3 && parts[n - 1].length === 2 && parts[n - 2].length <= 3) return parts[n - 3];
+  return parts[n - 2];
+}
+
+/**
+ * The shorter name the business is commonly called by, ONLY when its own website address confirms it: "ASG Krishna Eye Centre" on
+ * krishnaeyecentre.com is also "Krishna Eye Centre" (the group prefix dropped), because the domain spells exactly that. Nothing is
+ * guessed: a shorter form the domain does not spell is never produced. Used when a run's measurement target is built (it is NOT part of
+ * the profile hash, so approved question sets are unaffected).
+ * @returns {string[]} 0 or more original-cased name fragments with at least two words
+ */
+export function deriveDomainAliases(name, host) {
+  const label = hostLabelOf(host);
+  if (!name || label.length < 6) return [];
+  const base = String(name).split(/\s[-|–—]\s|,|\(|\|/)[0].trim();
+  const words = base.split(/\s+/).filter(Boolean);
+  const out = [];
+  for (let i = 1; i <= words.length - 2; i += 1) {
+    const candidate = words.slice(i).join(' ');
+    if (normalizeForMatching(candidate).replace(/ /g, '') === label) out.push(candidate);
+  }
+  return out;
 }
 
 export function normalizeBusinessProfile({ project, socialProfile = null }) {

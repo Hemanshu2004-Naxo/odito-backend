@@ -10,12 +10,15 @@ import { WordPressConnectionError } from './wordPressService.js';
 
 /**
  * Wire-level proof for the WRITE routes added for the reliability work (conditional alt text, Organization settings): real axios, real
- * HTTP against local fake servers. 127.0.0.1 is reachable here only because wpRequest never re-validates a stored site URL
- * (connect-time validation rejects local addresses; see wordPressService.wire.test.js).
+ * HTTP against local fake servers. wpRequest goes through the SSRF guard (net/wordPressHttp.js), which refuses 127.0.0.1 and custom
+ * ports; this file turns on the dev-only escape hatch (WORDPRESS_ALLOW_PRIVATE_HOSTS) so the real guarded transport (pinned socket,
+ * redirects never followed) can still be exercised against local servers. The refusal itself is tested in net/wordPressHttp.test.js.
  *
  * What is proven: a redirecting site is never followed (so neither the Application Password nor the request body reaches another host),
  * an attachment id can only ever be an integer path segment, and the alt-text request names no field.
  */
+
+process.env.WORDPRESS_ALLOW_PRIVATE_HOSTS = 'true'; // dev escape hatch, this test process only (never honoured in production)
 
 const USER = 'clinic-admin';
 const APP_PASSWORD = 'AbCd EfGh IjKl MnOp QrSt UvWx';

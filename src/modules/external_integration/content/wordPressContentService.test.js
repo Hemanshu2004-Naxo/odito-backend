@@ -12,6 +12,11 @@ import {
 } from './wordPressContentService.js';
 import { fetchRenderedPage, inspectHtml, RenderedHtmlError } from './renderedHtml.js';
 import { parseTags, attrValue, decodeAttrValue, decodeDynamicContent } from './diviShortcodes.js';
+import { __setResolverForTests } from '../net/wordPressHttp.js';
+
+// The WordPress SSRF guard resolves DNS before every request: answer with one fixed public address so this
+// test never performs a real lookup (axios itself is mocked below, so nothing is ever connected to).
+__setResolverForTests(async () => [{ address: '93.184.216.34', family: 4 }]);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REAL = fs.readFileSync(path.join(here, '__fixtures__', 'seo_reseller_divi_content.txt'), 'utf8');
@@ -442,11 +447,14 @@ describe('renderedHtml', () => {
   });
 
   test('a redirect to another host is refused', async () => {
-    mock.method(axios, 'get', async (url, options) => {
-      options.beforeRedirect({ hostname: 'evil.example' });
-      return { status: 200, data: '' };
+    // Redirects are followed by the SSRF guard (net/wordPressHttp.js), one validated hop at a time.
+    const requested = [];
+    mock.method(axios, 'get', async (url) => {
+      requested.push(url);
+      return { status: 302, headers: { location: 'https://evil.example/landing' }, data: '' };
     });
     await assert.rejects(fetchRenderedPage(PAGE_URL, { siteUrl: SITE }), (e) => e.code === 'CROSS_SITE_REDIRECT');
+    assert.equal(requested.length, 1, 'the other host is never requested');
   });
 
   test('network failures are reported as FETCH_FAILED', async () => {

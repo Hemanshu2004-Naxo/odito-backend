@@ -239,3 +239,51 @@ describe('review reply - Google failures map to safe errors and never change con
     assert.equal(calls.put.length, 0);
   });
 });
+
+describe('review reply - optional draftId from the AI agent (Phase 5)', () => {
+  const DRAFT = '65d0000000000000000000aa';
+  let ReviewReplyDraft; let draftUpdates;
+  beforeEach(async () => {
+    ({ default: ReviewReplyDraft } = await import('../../agent/model/ReviewReplyDraft.js'));
+    draftUpdates = [];
+    review = makeReview({ _id: '65c0000000000000000000bb' });
+    mock.method(ReviewReplyDraft, 'findOne', (q) => ({ lean: async () => (q._id === DRAFT && q.status === 'draft' && String(q.reviewId) === String(review._id) ? { _id: DRAFT } : null) }));
+    mock.method(ReviewReplyDraft, 'updateOne', async (q, u) => { draftUpdates.push({ q, u }); return { modifiedCount: 1 }; });
+  });
+
+  test('an invalid draftId is refused before anything reaches Google', async () => {
+    const res = await call({ reply: 'Thanks!', draftId: 'not-an-id' });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.code, 'INVALID_DRAFT');
+    assert.equal(calls.get + calls.put.length, 0);
+  });
+  test('a draft that is not open for this review is refused (409) and nothing is posted', async () => {
+    const res = await call({ reply: 'Thanks!', draftId: '65d0000000000000000000ff' });
+    assert.equal(res.statusCode, 409);
+    assert.equal(res.body.code, 'DRAFT_NOT_OPEN');
+    assert.equal(calls.put.length, 0);
+  });
+  test('a successful post marks the draft posted; Google\'s reply state is still re-checked first', async () => {
+    const res = await call({ reply: 'Thank you for visiting us!', draftId: DRAFT });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.ok(calls.get >= 1, 'preflight GET ran');
+    assert.equal(calls.put.length, 1);
+    assert.equal(draftUpdates.length, 1);
+    assert.equal(draftUpdates[0].u.$set.status, 'posted');
+    assert.equal(draftUpdates[0].q.status, 'draft');
+    assert.equal(res.body.data.draftPosted, true);
+  });
+  test('an already-replied review is refused and the draft stays open', async () => {
+    review = makeReview({ _id: '65c0000000000000000000bb', reply: { comment: 'Existing reply', update_time: null, state: 'APPROVED' } });
+    const res = await call({ reply: 'Thanks!', draftId: DRAFT });
+    assert.equal(res.body.code, 'ALREADY_REPLIED');
+    assert.equal(draftUpdates.length, 0);
+    assert.equal(calls.put.length, 0);
+  });
+  test('a reply Google rejects does not mark the draft posted', async () => {
+    putImpl = async (_p, body) => ({ status: 200, data: { comment: body.comment, updateTime: '2026-10-06T12:00:00Z', reviewReplyState: 'REJECTED' } });
+    const res = await call({ reply: 'Thanks!', draftId: DRAFT });
+    assert.equal(res.body.code, 'REPLY_REJECTED');
+    assert.equal(draftUpdates.length, 0);
+  });
+});

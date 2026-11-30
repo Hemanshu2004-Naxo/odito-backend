@@ -1,0 +1,75 @@
+import mongoose from 'mongoose';
+
+/**
+ * One AI SEO agent run: Claude working through the Phase 3 tools for one project, as a background task in this Node
+ * process (agent/service/agentRunner.js). _id is the runId the tool context carries (an ObjectId).
+ *
+ *   queued -> running -> completed | failed | cancelled | limit_reached
+ *   queued/running -> interrupted   (lease expired: the process died; recovery never resumes or repeats tool calls)
+ *
+ * The transcript lives in agent_run_steps (one document per step) so a run never approaches the 16 MB limit.
+ * Kept 30 days (the Phase 0 retention decision for transcripts and site content): expiresAt + TTL index.
+ */
+export const RUN_STATUSES = Object.freeze(['queued', 'running', 'completed', 'failed', 'cancelled', 'limit_reached', 'interrupted']);
+export const ACTIVE_RUN_STATUSES = Object.freeze(['queued', 'running']);
+export const TASK_KINDS = Object.freeze(['fix_issues', 'custom']);
+export const RUN_RETENTION_DAYS = 30;
+export const runExpiry = (from = new Date()) => new Date(from.getTime() + RUN_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+
+const counters = new mongoose.Schema({
+  steps: { type: Number, default: 0 },          // model calls
+  toolCalls: { type: Number, default: 0 },      // runTool calls (allowed or refused)
+  inputTokens: { type: Number, default: 0 },
+  outputTokens: { type: Number, default: 0 },
+  cacheReadTokens: { type: Number, default: 0 },
+  cacheWriteTokens: { type: Number, default: 0 },
+}, { _id: false });
+
+const agentRunSchema = new mongoose.Schema({
+  projectId: { type: mongoose.Schema.Types.ObjectId, ref: 'SeoProject', required: true },
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  // The chat this run belongs to: the first run's own _id. A follow-up message is a new run with the same id, and the
+  // runner sends the earlier turns (request + final answer) to the model as context. null on runs made before chats
+  // existed: such a run is its own chat (read it as conversationId ?? _id).
+  conversationId: { type: mongoose.Schema.Types.ObjectId, default: null },
+  task: {
+    kind: { type: String, enum: TASK_KINDS, required: true },
+    text: { type: String, default: null, maxlength: 2000 },     // the user's own text (custom) or the server-built task
+    maxProposals: { type: Number, default: null },
+  },
+  status: { type: String, enum: RUN_STATUSES, default: 'queued', required: true },
+  stopReason: { type: String, default: null, maxlength: 64 },  // end_turn | max_tokens | refusal | max_steps | ... | cancelled
+  model: { type: String, default: null, maxlength: 100 },
+  promptVersion: { type: String, default: null, maxlength: 40 },
+  limits: { type: mongoose.Schema.Types.Mixed, default: null }, // snapshot of the limits this run started with
+  counters: { type: counters, default: () => ({}) },
+  costEstimate: {
+    usd: { type: Number, default: 0 },
+    pricingKnown: { type: Boolean, default: true },
+  },
+  finalSummary: { type: String, default: null, maxlength: 8000 },
+  proposalIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+  draftIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+  error: {
+    code: { type: String, default: null, maxlength: 64 },
+    message: { type: String, default: null, maxlength: 500 },
+  },
+  lease: {
+    holder: { type: String, default: null, maxlength: 200 },
+    until: { type: Date, default: null },
+  },
+  cancelRequested: { type: Boolean, default: false },
+  startedAt: { type: Date, default: null },
+  finishedAt: { type: Date, default: null },
+  expiresAt: { type: Date, required: true, default: () => runExpiry() },
+}, { collection: 'agent_runs', timestamps: true, versionKey: false });
+
+agentRunSchema.index({ projectId: 1, createdAt: -1 });
+agentRunSchema.index({ projectId: 1, status: 1 });
+agentRunSchema.index({ projectId: 1, conversationId: 1, createdAt: 1 });
+agentRunSchema.index({ status: 1, 'lease.until': 1 });
+agentRunSchema.index({ userId: 1, createdAt: -1 });
+agentRunSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'retention' });
+
+const AgentRun = mongoose.models.AgentRun || mongoose.model('AgentRun', agentRunSchema);
+export default AgentRun;

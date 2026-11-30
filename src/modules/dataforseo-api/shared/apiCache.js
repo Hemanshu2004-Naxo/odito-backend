@@ -31,6 +31,10 @@ export const mongoStore = {
       { upsert: true, new: true, setDefaultsOnInsert: true },
     );
   },
+  /** The newest entries whose key starts with `prefix` (a range on the unique key index), newest first, WITHOUT their payloads. */
+  async listNewestLike(prefix, limit = 20) {
+    return DataForSeoCacheEntry.find({ key: { $gte: prefix, $lt: `${prefix}￿` } }).sort({ fetchedAt: -1 }).limit(limit).select('key variant fetchedAt').lean();
+  },
   /** Notes a failed attempt on the EXISTING entry only (never creates one, never touches the payload). */
   async markFailure(key, errorCode, at) {
     await DataForSeoCacheEntry.updateOne({ key }, { $set: { lastAttemptedAt: at, lastErrorCode: errorCode } });
@@ -130,6 +134,24 @@ export async function getStored(args, { store = mongoStore, now = () => Date.now
     cached: true,
     stale: !(new Date(existing.expiresAt).getTime() > now()),
     refreshThrottled: false,
+  };
+}
+
+/**
+ * Some questions carry a moving part in their key (the history's month window, the last-30-days start Monday, the hash of the exclude list), so
+ * when it moves the exact key has no entry yet although a saved answer to the SAME question exists. Returns the newest stored entry for this
+ * endpoint / target / market whose variant passes `accept(variant)` - always flagged stale - or null. NEVER a provider call.
+ * @param {{ endpoint: string, target: string, location?: string, language?: string }} args
+ * @param {(variant: string) => boolean} accept
+ */
+export async function getNewestStoredVariant(args, accept, { store = mongoStore } = {}) {
+  const prefix = cacheKey({ ...args, variant: '' });
+  const candidate = (await (store.listNewestLike?.(prefix) ?? [])).find((e) => accept(String(e.variant ?? '')));
+  const entry = candidate ? await store.read(candidate.key) : null;
+  if (!entry) return null;
+  return {
+    payload: entry.payload, fetchedAt: new Date(entry.fetchedAt), expiresAt: new Date(entry.expiresAt), cached: true, stale: true, refreshThrottled: false,
+    variant: String(entry.variant ?? ''),
   };
 }
 

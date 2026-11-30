@@ -54,6 +54,10 @@ export const BRIDGE_CAPABILITY_MIN_VERSIONS = Object.freeze({
   media_alt: '1.5.0',
   conditional_writes: '1.5.0',
   organization_address: '1.6.0',
+  // PUT /seo/{postId} with an optional `expected` value (compare-and-set) — used by AI agent writes when available.
+  seo_conditional_write: '1.7.0',
+  // DELETE /faq-schema/{postId} — undo of an agent-added FAQ that did not exist before.
+  faq_schema_delete: '1.7.0',
 });
 
 // odito_backend/src/modules/external_integration/service/ -> repo root is 5 levels up.

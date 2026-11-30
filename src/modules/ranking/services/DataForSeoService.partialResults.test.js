@@ -17,6 +17,9 @@ import {
  */
 
 const SITE = 'krishnaeyecentre.com';
+// These cases pin the depth-100 step-down plan (100 -> 30 -> 10) for a "near me" keyword; the 30-for-"near me" default itself is covered
+// in serpStepDown.test.js.
+process.env.DATAFORSEO_SERP_LOCAL_DEPTH = '100';
 
 afterEach(() => { mock.restoreAll(); delete process.env.DATAFORSEO_SERP_DEPTH; });
 

@@ -64,6 +64,18 @@ const CASCADE_REGISTRY = [
 
   // 5. Tasks
   { category: 'tasks', collection: 'tasks', field: 'projectId' },
+  // 5b. AI SEO agent change records (agent/model/AgentChange.js): proposals, approvals, executions and undos.
+  { category: 'tasks', collection: 'agent_changes', field: 'projectId' },
+  // Agent tool settings and call log (agent/model/AgentToolPolicy.js, AgentToolCall.js).
+  { category: 'tasks', collection: 'agent_tool_policies', field: 'projectId' },
+  { category: 'tasks', collection: 'agent_tool_calls', field: 'projectId' },
+  { category: 'tasks', collection: 'agent_index_status_cache', field: 'projectId' },
+  { category: 'tasks', collection: 'agent_search_console_cache', field: 'projectId' },
+  { category: 'tasks', collection: 'agent_review_reply_drafts', field: 'projectId' },
+  // Agent runs (Phase 4): runs, their transcripts and the project's usage counters.
+  { category: 'tasks', collection: 'agent_runs', field: 'projectId' },
+  { category: 'tasks', collection: 'agent_run_steps', field: 'projectId' },
+  { category: 'tasks', collection: 'agent_usage_counters', field: 'projectId' },
 
   // 6. Audit history
   { category: 'audit_history', collection: 'audit_runs', field: 'projectId' },
@@ -73,6 +85,7 @@ const CASCADE_REGISTRY = [
   { category: 'integrations', collection: 'analytics_data', field: 'project_id' },
   { category: 'integrations', collection: 'search_console_data', field: 'project_id' },
   { category: 'integrations', collection: 'business_profile_data', field: 'project_id' },
+  { category: 'integrations', collection: 'google_saved_reports', field: 'project_id' },
   // Phase 6.3 — all three registered from day one (unlike business_profile_data,
   // which only ever registered itself and left metadata/reviews/media orphaned).
   { category: 'integrations', collection: 'google_ads_campaigns', field: 'project_id' },

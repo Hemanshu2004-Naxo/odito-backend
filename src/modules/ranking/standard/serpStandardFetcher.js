@@ -14,8 +14,7 @@ import { resolveSerpDepth } from '../services/serpDevices.js';
  * @param {{ keyword: string, locationCode: number, languageCode: string, device: 'desktop'|'mobile', context?: { projectId?: any, keywordId?: any } }} input
  * @param {{ service?: object, waitMs?: number }} [deps]
  */
-export async function fetchSerpViaStandard({ keyword, locationCode, languageCode, device, context = {} }, { service = getStandardService(), waitMs } = {}) {
-  const depth = resolveSerpDepth();
+export async function fetchSerpViaStandard({ keyword, locationCode, languageCode, device, context = {}, depth = resolveSerpDepth() }, { service = getStandardService(), waitMs } = {}) {
   const { task, reused } = await service.requestTask({
     keyword, locationCode, languageCode, device, depth, projectId: context.projectId ?? null, keywordId: context.keywordId ?? null,
   });

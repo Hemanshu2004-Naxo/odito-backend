@@ -7,7 +7,8 @@
  * a "no ranking" result (see rankingHistoryService.buildKeywordUpdate).
  */
 
-import { DataForSeoService } from './DataForSeoService.js';
+import { getOrganicProvider } from './serpProvider.js';
+import { scanDeviceStandardFirst } from '../standard/standardFirstScan.js';
 import { RankingParserService } from './RankingParserService.js';
 import { isMobileRankingEnabled } from './serpDevices.js';
 import { ORGANIC_OUTCOMES } from './serpResponseOutcome.js';
@@ -17,8 +18,23 @@ import { ORGANIC_OUTCOMES } from './serpResponseOutcome.js';
  * returned as { serpData: null, serpError }.
  */
 export async function scanDeviceSerp({ keyword, locationCode, languageCode, device, serpFetcher, context, cleanDomain = null, matchOptions = {} }) {
-  const fetcher = serpFetcher || ((kw, loc, lang, opts) => DataForSeoService.getSerpOrganic(kw, loc, lang, opts));
-  const fetchOnce = () => fetcher(keyword, locationCode, languageCode, context ? { device, context } : { device });
+  // Saved-keyword scans (context.standardFirst = the keyword row's subscriber): Standard task + (for a user's scan) one Live attempt.
+  if (context?.standardFirst && !serpFetcher) {
+    return scanDeviceStandardFirst({
+      keyword, locationCode, languageCode, device, trigger: context.trigger ?? 'background', brandName: context.brandName ?? matchOptions.brandName ?? null,
+      subscriber: { ...context.standardFirst, cleanDomain, brandName: matchOptions.brandName ?? null, alternateDomains: matchOptions.alternateDomains ?? [] },
+    });
+  }
+  // Default: the organic provider interface (serpProvider.js). `context` may carry trigger ('manual_rescan' | 'background') and the business
+  // coordinate (used by the last step-down attempt); the rest (projectId / keywordId) labels a Standard task.
+  const fetcher = serpFetcher || ((kw, loc, lang, opts) => {
+    const { trigger, coordinate, ...rest } = opts.context ?? {};
+    return getOrganicProvider().getOrganic(kw, opts.device, { locationCode: loc, languageCode: lang, coordinate }, { trigger, context: rest });
+  });
+  const fetchOnce = (extra = null) => {
+    const ctx = extra ? { ...(context ?? {}), ...extra } : context;
+    return fetcher(keyword, locationCode, languageCode, ctx ? { device, context: ctx } : { device });
+  };
   try {
     let serpData = await fetchOnce();
     let attempts = serpData?.dfsAttempts ?? 1;
@@ -28,7 +44,7 @@ export async function scanDeviceSerp({ keyword, locationCode, languageCode, devi
         && RankingParserService.parseOrganic(serpData, cleanDomain, matchOptions).best_rank === null) {
       console.warn(`[SERP_PARTIAL_RETRY] device=${device} | keyword="${keyword}" | partial result without the site: one retry`);
       try {
-        const again = await fetchOnce();
+        const again = await fetchOnce({ maxSteps: 1 }); // ONE request, not a second step-down plan
         attempts += again?.dfsAttempts ?? 1;
         const found = RankingParserService.parseOrganic(again, cleanDomain, matchOptions).best_rank !== null;
         const better = again?.dfsSerpMeta?.outcome !== ORGANIC_OUTCOMES.PARTIAL || (again?.dfsSerpMeta?.returned_results ?? 0) > (serpData.dfsSerpMeta.returned_results ?? 0);
@@ -40,13 +56,13 @@ export async function scanDeviceSerp({ keyword, locationCode, languageCode, devi
     }
     return {
       device, serpData, serpError: null, attempts, serpMeta: serpData?.dfsSerpMeta ?? null,
-      scanned_at: new Date(),
+      scanParams: serpData?.dfsScanParams ?? null, scanned_at: new Date(),
     };
   } catch (err) {
     console.error(`[SERP] Failed | device=${device} | keyword="${keyword}" | ${err.message}`);
     return {
       device, serpData: null, serpError: err.message || 'unknown error', attempts: err.attempts ?? 1,
-      serpMeta: err.serpMeta ?? null, scanned_at: new Date(),
+      serpMeta: err.serpMeta ?? null, scanParams: err.scanParams ?? null, scanned_at: new Date(),
     };
   }
 }
@@ -67,6 +83,14 @@ export async function scanDeviceSerp({ keyword, locationCode, languageCode, devi
  */
 export function buildDeviceResult(scan, cleanDomain, matchOptions = {}) {
   if (!scan) return null;
+  // Still being checked (a Standard task will answer): NOT a failure and NOT a rank. Stored as status 'pending' with every rank kept.
+  if (scan.pending) {
+    console.log(`[RANKING_STATUS] device=${scan.device} | target="${cleanDomain}" | status=pending reason=standard_task_running task=${scan.pending.taskId}`);
+    return {
+      ranking_urls: [], best_rank: null, maps_rank: null, ranking_status: 'unknown', rank_state: 'pending', unreadable_count: 0,
+      completeness: 'pending', tracked_depth: null, scan_error: null, attempts: scan.attempts ?? 0, scanned_at: scan.scanned_at, pending: scan.pending,
+    };
+  }
   const serp = scan.serpMeta ?? null;
   const failed = (scanError, serpOverride) => ({
     ranking_urls:  [],
@@ -81,6 +105,7 @@ export function buildDeviceResult(scan, cleanDomain, matchOptions = {}) {
     attempts:      scan.attempts ?? 1,
     scanned_at:    scan.scanned_at,
     ...((serpOverride ?? serp) ? { serp: serpOverride ?? serp } : {}),
+    ...(scan.scanParams ? { scan_params: scan.scanParams } : {}),
   });
   if (scan.serpError || !scan.serpData) return failed(scan.serpError || 'no response');
 
@@ -109,7 +134,8 @@ export function buildDeviceResult(scan, cleanDomain, matchOptions = {}) {
       ranking_status: rank_state === 'not_ranked' ? 'not_found' : 'unknown', rank_state, unreadable_count: unreadable,
       completeness: rank_state === 'not_ranked_partial' ? 'partial' : 'complete', tracked_depth: depth,
       scan_error: null, attempts: scan.attempts ?? 1, scanned_at: scan.scanned_at,
-      ...((serp || unreadable) ? { serp: { ...(serp ?? {}), ...(unreadable ? { unresolved_candidates: unreadable } : {}) } } : {}), ...extra,
+      ...((serp || unreadable) ? { serp: { ...(serp ?? {}), ...(unreadable ? { unresolved_candidates: unreadable } : {}) } } : {}),
+      ...(scan.scanParams ? { scan_params: scan.scanParams } : {}), ...extra,
     };
   };
   if (parsed.best_rank === null) {
@@ -138,11 +164,13 @@ export function buildDeviceResult(scan, cleanDomain, matchOptions = {}) {
     attempts:      scan.attempts ?? 1,
     scanned_at:    scan.scanned_at,
     ...(serp ? { serp } : {}),
+    ...(scan.scanParams ? { scan_params: scan.scanParams } : {}),
   };
 }
 
 /**
- * Scan desktop (always) and mobile (unless disabled) concurrently.
+ * Scan desktop (always) and mobile (unless disabled) concurrently. Kept concurrent on evidence: in the 2026-11-30 diagnosis
+ * (scripts/diagnose-serp.js) the depth-100 pair failed with 40101 the same way sent in parallel and one after the other.
  * @returns {Promise<{ desktop: object, mobile: object|null }>} raw scans
  */
 export async function scanKeywordDevices({

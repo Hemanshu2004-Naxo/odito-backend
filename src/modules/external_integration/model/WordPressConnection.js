@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import crypto from 'crypto';
+import { logDecryptFailure, documentIdOf } from '../../../utils/decryptFailureLog.js';
 
 /**
  * WordPressConnection Model
@@ -45,8 +46,14 @@ export function encryptCredential(plainText) {
   return `${ENCRYPTION_PREFIX}${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`;
 }
 
-/** Same AES-256-GCM / versioned-prefix scheme as GoogleConnection.js's decryptToken. */
-export function decryptCredential(cipherText) {
+/**
+ * Same AES-256-GCM / versioned-prefix scheme as GoogleConnection.js's decryptToken.
+ * A value without the prefix is a legacy plaintext row and is returned as-is (scripts/encryptPlaintextCredentials.js
+ * encrypts those). A failed decrypt returns null and logs a value-free warning naming the model, field and _id.
+ * @param {string} cipherText
+ * @param {{ field?: string, documentId?: string|null }} [context] where the value came from, for the warning only
+ */
+export function decryptCredential(cipherText, { field = 'application_password', documentId = null } = {}) {
   if (!cipherText || typeof cipherText !== 'string' || !cipherText.startsWith(ENCRYPTION_PREFIX)) {
     return cipherText;
   }
@@ -59,7 +66,7 @@ export function decryptCredential(cipherText) {
     const decrypted = Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]);
     return decrypted.toString('utf8');
   } catch (error) {
-    console.error('[WORDPRESS_CONNECTION] Failed to decrypt credential:', error.message);
+    logDecryptFailure({ model: 'WordPressConnection', field, documentId, error });
     return null;
   }
 }
@@ -104,7 +111,7 @@ const wordPressConnectionSchema = new mongoose.Schema({
     type: String,
     required: [true, 'Application password is required'],
     set: encryptCredential,
-    get: decryptCredential
+    get(value) { return decryptCredential(value, { field: 'application_password', documentId: documentIdOf(this) }); }
   },
 
   // 📊 Connection status — mirrors GoogleConnection's status+timestamp

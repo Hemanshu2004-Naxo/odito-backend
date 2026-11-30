@@ -243,8 +243,18 @@ export function guardShortCoverage(existingRank, incoming) {
   if (!incoming || incoming.scan_error) return incoming;
   const serp = incoming.serp;
   if ((incoming.ranking_urls?.length ?? 0) > 0) return incoming;
-  if (!serp || serp.result_completeness !== 'short') return incoming;
+  // A step-down answer (shallower than the configured depth after provider errors) is "short" against what the keyword is tracked for,
+  // even when it fully covers the depth it asked for: it cannot disprove a previous rank deeper than it looked.
+  const p = incoming.scan_params;
+  const steppedDown = Number.isInteger(p?.depth) && Number.isInteger(p?.configured_depth) && p.depth < p.configured_depth;
+  if (!serp || (serp.result_completeness !== 'short' && !steppedDown)) return incoming;
   if (!Number.isInteger(existingRank) || !Number.isInteger(serp.deepest_organic_rank) || existingRank <= serp.deepest_organic_rank) return incoming;
+  if (steppedDown && serp.result_completeness !== 'short') {
+    return {
+      ...incoming,
+      scan_error: `Only the top ${p.depth} results could be checked (the provider failed at depth ${p.configured_depth}), down to organic position ${serp.deepest_organic_rank}, and the previous position (#${existingRank}) is beyond them; the ranking could not be verified`,
+    };
+  }
   return {
     ...incoming,
     scan_error: `The provider returned only ${serp.returned_results ?? '?'} of ${serp.requested_depth ?? '?'} requested organic results (down to position ${serp.deepest_organic_rank}), and the previous position (#${existingRank}) is beyond them; the ranking could not be verified`,
@@ -491,6 +501,9 @@ function sanitizeSerpMeta(serp) {
     requested_depth:  int(serp.requested_depth, 700),
     returned_results: int(serp.returned_results, 700),
     ...(Number.isInteger(serp.deepest_organic_rank) ? { deepest_organic_rank: int(serp.deepest_organic_rank, 700) } : {}),
+    // How deep the check actually got: the deepest organic position returned (a 40106 with page 1 only -> about 9). With requested_depth the
+    // page can say "checked top N" when depth_reached < requested_depth.
+    ...(Number.isInteger(serp.deepest_organic_rank) ? { depth_reached: int(serp.deepest_organic_rank, 700) } : {}),
     ...(typeof serp.coverage_complete === 'boolean' ? { coverage_complete: serp.coverage_complete } : {}),
     ...(COVERAGE_VALUES.has(serp.result_completeness) ? { result_completeness: serp.result_completeness } : {}),
     ...(Number.isInteger(serp.pages_count) ? { pages_count: int(serp.pages_count, 700) } : {}),
@@ -534,11 +547,12 @@ function sanitizeAttempts(n) {
  * @param {object|null}      serp          provider outcome (organic channels only); adds serp_outcome / provider_code /
  *                                         requested_depth / returned_results. Omitted (e.g. Maps) -> fields not written.
  */
-export function nextChannelScan({ existingScan, existingRank, status, error, attempts, observedRank, at, serp = null }) {
+export function nextChannelScan({ existingScan, existingRank, status, error, attempts, observedRank, at, serp = null, scanParams = null }) {
   const storedRank = existingScan?.current_rank ?? existingRank ?? null;
   const retryCount = sanitizeAttempts(attempts) - 1;
   const serpMeta   = sanitizeSerpMeta(serp);
-  const withSerp   = (scan) => (serpMeta ? { ...scan, ...serpMeta } : scan);
+  const params     = sanitizeScanParams(scanParams);
+  const withSerp   = (scan) => ({ ...scan, ...(serpMeta ?? {}), ...(params ? { scan_params: params } : {}) });
 
   if (!COMPLETED_STATUSES.has(status)) {
     return withSerp({
@@ -548,7 +562,9 @@ export function nextChannelScan({ existingScan, existingRank, status, error, att
       error:                    sanitizeScanErrorForStorage(error),
       retry_count:              retryCount,
       current_rank:             storedRank,
-      previous_successful_rank: existingScan?.previous_successful_rank ?? null
+      previous_successful_rank: existingScan?.previous_successful_rank ?? null,
+      // The kept rank is the LAST KNOWN one (from last_successful_scan_at), not a fresh observation: "Last known #1 - <date>".
+      rank_stale:               storedRank !== null
     });
   }
   return withSerp({
@@ -558,8 +574,25 @@ export function nextChannelScan({ existingScan, existingRank, status, error, att
     error:                    null,
     retry_count:              retryCount,
     current_rank:             status === 'not_found' ? null : (observedRank ?? null),
-    previous_successful_rank: storedRank
+    previous_successful_rank: storedRank,
+    rank_stale:               false
   });
+}
+
+const SCAN_METHODS = new Set(['live_advanced', 'standard']);
+/** Effective params of one organic scan (serpStepDown.toScanParams), allow-listed and bounded before storage. */
+function sanitizeScanParams(p) {
+  if (!p || typeof p !== 'object' || !SCAN_METHODS.has(p.method)) return null;
+  const int = (v, min, max) => (Number.isInteger(v) && v >= min && v <= max ? v : null);
+  return {
+    method:           p.method,
+    depth:            int(p.depth, 1, 700),
+    configured_depth: int(p.configured_depth, 1, 700),
+    location_mode:    p.location_mode === 'coordinate' ? 'coordinate' : 'code',
+    step:             int(p.step, 1, 10),
+    attempts:         int(p.attempts, 1, 10),
+    cost:             Number.isFinite(p.cost) && p.cost >= 0 ? Math.min(p.cost, 100) : null,
+  };
 }
 
 /**
@@ -657,7 +690,7 @@ async function buildMobileUpdate({ existingMobile, incomingMobile, projectId, ke
       scan: nextChannelScan({
         existingScan: existingMobile?.scan, existingRank: existingMobile?.current_rank ?? null,
         status: 'scan_error', error: incomingMobile.scan_error, attempts: incomingMobile.attempts, at: scannedAt,
-        serp: incomingMobile.serp
+        serp: incomingMobile.serp, scanParams: incomingMobile.scan_params
       })
     };
   }
@@ -688,7 +721,7 @@ async function buildMobileUpdate({ existingMobile, incomingMobile, projectId, ke
     scan: nextChannelScan({
       existingScan: existingMobile?.scan, existingRank: existingMobile?.current_rank ?? null,
       status: organicScanStatus(null, current, incomingMobile.serp, incomingMobile.rank_state), attempts: incomingMobile.attempts, observedRank: current,
-      at: scannedAt, serp: incomingMobile.serp
+      at: scannedAt, serp: incomingMobile.serp, scanParams: incomingMobile.scan_params
     })
   };
 }
@@ -698,7 +731,36 @@ async function buildMobileUpdate({ existingMobile, incomingMobile, projectId, ke
  * Desktop and mobile are merged independently, so neither device's result can
  * alter the other's.
  */
+/**
+ * A device whose answer is still on its way (a Standard task: Live fast path failed or was not used) is written as a PENDING scan: every
+ * rank field stays exactly as stored, the channel scan says status 'pending' with the task id, and last_scan_status / last_scan_error
+ * keep their previous values. The worker later delivers the real answer (or the final failure) to that one device.
+ */
+function pendingChannelScan(existingScan, existingRank, pending, at) {
+  return {
+    ...(existingScan ?? {}),
+    status:                  'pending',
+    last_attempt_at:         at,
+    last_successful_scan_at: existingScan?.last_successful_scan_at ?? null,
+    current_rank:            existingScan?.current_rank ?? existingRank ?? null,
+    error:                   null,
+    pending_task_id:         typeof pending?.taskId === 'string' ? pending.taskId.slice(0, 64) : null,
+    pending_since:           validDate(pending?.since, at),
+  };
+}
+
+export const PENDING_SCAN_MARKER = '__serp_pending__';
+const isPending = (incoming) => !!incoming?.pending && typeof incoming.pending === 'object';
+/** The pending result travels through the scan_error branch (nothing about the rank may change), then gets its pending status back. */
+const asPendingInput = (incoming) => (isPending(incoming) ? { ...incoming, scan_error: PENDING_SCAN_MARKER } : incoming);
+const withPendingMarkers = (kr) => (kr ? { ...asPendingInput(kr), ...(kr.mobile ? { mobile: asPendingInput(kr.mobile) } : {}) } : kr);
+
 async function buildKeywordUpdate(rawArgs) {
+  const desktopPending = isPending(rawArgs.incomingResult);
+  const mobilePending = isPending(rawArgs.incomingResult?.mobile);
+  if (desktopPending || mobilePending) {
+    rawArgs = { ...rawArgs, incomingResult: { ...asPendingInput(rawArgs.incomingResult), ...(rawArgs.incomingResult.mobile ? { mobile: asPendingInput(rawArgs.incomingResult.mobile) } : {}) } };
+  }
   const guardedDesktop = guardShortCoverage(rawArgs.existingKw?.current_rank, rawArgs.incomingResult);
   const guardedMobile = guardShortCoverage(rawArgs.existingKw?.mobile?.current_rank, rawArgs.incomingResult.mobile);
   const args = { ...rawArgs, incomingResult: { ...guardedDesktop, ...(rawArgs.incomingResult.mobile !== undefined ? { mobile: guardedMobile } : {}) } };
@@ -721,11 +783,24 @@ async function buildKeywordUpdate(rawArgs) {
     attempts:     incomingResult.attempts,
     observedRank: desktop.current_rank,
     at:           validDate(incomingResult.scanned_at, now),
-    serp:         incomingResult.serp
+    serp:         incomingResult.serp,
+    scanParams:   incomingResult.scan_params
   });
 
   const maps = buildMapsUpdate({ existingKw, incoming: incomingResult, now });
   if (maps) Object.assign(desktop, maps);
+
+  if (desktopPending) {
+    desktop.last_scan_status = existingKw?.last_scan_status ?? 'ok';
+    desktop.last_scan_error = existingKw?.last_scan_error ?? null;
+    desktop.desktop_scan = pendingChannelScan(existingKw?.desktop_scan, existingKw?.current_rank ?? null, incomingResult.pending, validDate(incomingResult.scanned_at, now));
+  }
+  if (mobilePending && desktop.mobile) {
+    const em = existingKw?.mobile;
+    desktop.mobile.last_scan_status = em?.last_scan_status ?? 'ok';
+    desktop.mobile.last_scan_error = em?.last_scan_error ?? null;
+    desktop.mobile.scan = pendingChannelScan(em?.scan, em?.current_rank ?? null, incomingResult.mobile.pending, validDate(incomingResult.mobile.scanned_at, now));
+  }
   return desktop;
 }
 
@@ -840,8 +915,14 @@ export async function saveCanonicalRanking({
  * @param {string}  opts.scanSource
  */
 export async function mergeSingleKeywordRescan({
-  projectId, userId, domain, keywordResult, scanSource
+  projectId, userId, domain, keywordResult, scanSource, onlyDevice = null
 }) {
+  // onlyDevice 'desktop' | 'mobile': write that device's organic fields and nothing else (no Maps, no other device). Used when a Standard
+  // task's answer arrives for one device while the other may still be pending or already saved.
+  const writeDesktop = onlyDevice === null || onlyDevice === 'desktop';
+  const writeMobile = onlyDevice === null || onlyDevice === 'mobile';
+  // A pending device is written like a failed one (status fields only, no history row); buildKeywordUpdate restores its pending status.
+  keywordResult = withPendingMarkers(keywordResult);
   const now = new Date();
 
   const existing = await SeoRankingCurrent.findOne({ project_id: projectId }).lean();
@@ -876,8 +957,8 @@ export async function mergeSingleKeywordRescan({
     // ── Desktop ──
     // When the caller supplied an independent Maps outcome, Maps is written separately below (own status, own ordering
     // check) so a stale desktop result can neither block nor overwrite it, and vice versa.
-    const mapsIndependent = !!updatedKw.maps_scan;
-    const legacyMapsFields = mapsIndependent ? [] : ['maps_rank', 'maps_listing'];
+    const mapsIndependent = !!updatedKw.maps_scan && onlyDevice === null;
+    const legacyMapsFields = mapsIndependent || onlyDevice !== null ? [] : ['maps_rank', 'maps_listing'];
     const desktopFields = keywordResult.scan_error
       ? [...legacyMapsFields, 'desktop_scan', 'last_scan_status', 'last_scan_error', 'last_rescanned_at', 'last_scan_source']
       : ['current_rank', 'rank', 'best_rank', 'benchmark_rank', 'prev_scan_rank', 'prev_week_rank',
@@ -890,7 +971,7 @@ export async function mergeSingleKeywordRescan({
     // Native collection write: Mongoose's update casting rejects arrayFilters
     // that combine a field match with $or, and the values here are already
     // sanitised by buildKeywordUpdate.
-    await SeoRankingCurrent.collection.updateOne(
+    if (writeDesktop) await SeoRankingCurrent.collection.updateOne(
       { project_id: projectOid },
       {
         $set: { ...desktopSet, last_scanned_at: now, last_scan_source: scanSource || 'manual_rescan' },
@@ -924,7 +1005,7 @@ export async function mergeSingleKeywordRescan({
     }
 
     // ── Mobile (only when a mobile scan ran) ──
-    if (keywordResult.mobile && updatedKw.mobile) {
+    if (writeMobile && keywordResult.mobile && updatedKw.mobile) {
       const mobileAt = updatedKw.mobile.last_scanned_at;
       const mobileFields = keywordResult.mobile.scan_error
         ? ['last_scan_status', 'last_scan_error', 'last_scanned_at', 'scan']
@@ -964,7 +1045,7 @@ export async function mergeSingleKeywordRescan({
   const result = await SeoRankingCurrent.findOne({ project_id: projectId });
 
   // Append to history (non-blocking) - only for an organic check that actually observed something
-  if (organicObserved(keywordResult, updatedKw)) await appendHistory({
+  if (writeDesktop && organicObserved(keywordResult, updatedKw)) await appendHistory({
     projectId,
     userId,
     domain,
@@ -974,7 +1055,7 @@ export async function mergeSingleKeywordRescan({
     rankingUrls: updatedKw.ranking_urls,
     scanSource
   });
-  await appendMobileHistoryIfObserved({
+  if (writeMobile) await appendMobileHistoryIfObserved({
     projectId, userId, domain,
     keyword:        updatedKw.keyword,
     incomingMobile: keywordResult.mobile,
@@ -1086,6 +1167,7 @@ function escapeRegExp(str) {
  * @throws {Error} code one of PROJECT_NOT_FOUND, DUPLICATE_KEYWORD, KEYWORD_LIMIT_REACHED
  */
 export async function addKeyword({ projectId, userId, domain, keywordResult, planId, scanSource = 'manual_add' }) {
+  keywordResult = withPendingMarkers(keywordResult);
   const now = new Date();
 
   const newKw = await buildKeywordUpdate({

@@ -79,6 +79,7 @@ export function toSummaryDto(run) {
     failureCode: run.failureCode ?? null,
     cancelRequested: Boolean(run.cancelRequested),
     retryCount: run.retryCount ?? 0,
+    options: { claude: Boolean(run.options?.claude) },
     startedAt: run.startedAt ?? null,
     completedAt: run.completedAt ?? null,
     failedAt: run.failedAt ?? null,
@@ -127,6 +128,8 @@ export function toOverviewDto(run) {
     competitors: m.competitors || [],
     cost: m.cost ?? null,
     limitations: m.limitations || [],
+    // Claude's figures for the same five questions (null when the run did not ask Claude). Kept apart: they never change a Google figure.
+    claude: m.claude ?? null,
     sampled: true,
   };
 }
@@ -138,6 +141,72 @@ export function observationOf(e) {
   if (e.status === 'skipped') return 'not_sent';
   if (e.status === 'cancelled') return 'cancelled';
   return 'pending';
+}
+
+/**
+ * The pages Claude found but did NOT cite, for display. null = this answer was captured before found pages were recorded (unknown);
+ * an object with `total` = 0 = recorded, none found. A page whose normalised address is already among the cited sources is left out of
+ * `items` (it is listed as a source) and counted in `alsoCited`. Never used by a count, a citation or a mention.
+ */
+export function toPagesFoundDto(c) {
+  if (!c || !Array.isArray(c.searchResults)) return null;
+  const cited = new Set((c.references || []).map((r) => r.normalizedUrl).filter(Boolean));
+  const uncited = c.searchResults.filter((p) => p && p.url && !(p.normalizedUrl && cited.has(p.normalizedUrl)));
+  return {
+    total: c.searchResults.length,
+    alsoCited: c.searchResults.length - uncited.length,
+    items: uncited.map((p) => ({ url: p.url, host: p.host ?? null, domain: p.domain ?? p.host ?? null, title: p.title ?? null, snippet: p.snippet ?? null, publishedAt: p.publishedAt ?? null })),
+  };
+}
+
+/** Claude's answer to one question (null when the run did not ask Claude). The answer text is returned to be rendered ESCAPED by the client. */
+export function toClaudeEvidenceDto(c, { detail = false } = {}) {
+  if (!c || !c.status) return null;
+  const a = c.analysis;
+  const refs = c.references || [];
+  const dto = {
+    status: c.status,
+    model: c.modelName ?? null,
+    attempts: c.attempts ?? 0,
+    brandMentioned: a?.mention?.mentioned ?? null,
+    mentionStatus: a?.mention?.status ?? null,
+    mentionExcerpt: a?.mention?.excerpt ?? null,
+    websiteCited: a?.ownedCited ?? null,
+    referencesStatus: a?.referencesStatus ?? null,
+    referenceCount: refs.length,
+    ownedPages: a?.ownedPages || [],
+    competitors: (a?.competitors || []).map((x) => ({ name: x.name, mentioned: x.mentioned, cited: x.cited })),
+    analysisStatus: c.analysisStatus ?? null,
+    retrievedAt: c.datetime ?? c.completedAt ?? null,
+    cost: c.cost ?? null,
+    costStatus: c.costStatus,
+    costUnit: c.costUnit ?? null,
+    errorCode: c.errorCode ?? null,
+    errorClass: c.errorClass ?? null,
+    skipCause: c.skipCause ?? null,
+    retryable: c.retryable ?? null,
+    startedAt: c.startedAt ?? null,
+    completedAt: c.completedAt ?? null,
+    durationMs: c.durationMs ?? null,
+  };
+  if (!detail) return dto;
+  return {
+    ...dto,
+    text: c.text ?? null,
+    markdown: c.markdown ?? null,
+    fanOutQueries: c.fanOutQueries || [],
+    usage: c.usage ? { inputTokens: c.usage.inputTokens ?? null, outputTokens: c.usage.outputTokens ?? null, webSearchCalls: c.usage.webSearchCalls ?? null } : null,
+    references: refs.map((r) => ({ url: r.url, host: r.host ?? null, title: r.title ?? null, snippet: r.snippet ?? null, kind: r.kind, isOwned: Boolean(r.isOwned) })),
+    rejectedReferences: c.rejectedReferences ?? 0,
+    // Found, not cited: separate from `references`; never part of a count.
+    pagesFound: c.status === 'succeeded' ? toPagesFoundDto(c) : null,
+    request: c.request ?? null,
+    diagnostics: c.diagnostics ? {
+      httpStatus: c.diagnostics.httpStatus ?? null, providerCode: c.diagnostics.providerCode ?? null, providerMessage: c.diagnostics.providerMessage ?? null,
+      taskIdReturned: Boolean(c.diagnostics.taskIdReturned), durationMs: c.diagnostics.durationMs ?? null,
+      attempts: (c.diagnostics.attemptLog || []).map((x) => ({ attempt: x.attempt, outcome: x.outcome, httpStatus: x.httpStatus ?? null, providerCode: x.providerCode ?? null, durationMs: x.durationMs ?? null })),
+    } : null,
+  };
 }
 
 export function toEvidenceDto(e, { detail = false } = {}) {
@@ -181,6 +250,7 @@ export function toEvidenceDto(e, { detail = false } = {}) {
     startedAt: e.startedAt ?? null,
     completedAt: e.completedAt ?? null,
     durationMs: e.durationMs ?? null,
+    claude: toClaudeEvidenceDto(e.claude, { detail }),
   };
   if (!detail) return dto;
   return {
@@ -216,7 +286,9 @@ export async function startRun(req, res) {
       if (!Array.isArray(body.questionIds) || body.questionIds.length > 20 || body.questionIds.some((id) => typeof id !== 'string' || !id || id.length > 100)) return fail(res, 400, 'questionIds must be a list of question ids');
       questionIds = body.questionIds;
     }
-    const result = await startManualRun({ projectId: req.project._id, userId: req.project.user_id, questionIds, device });
+    // Claude is opt-in (five more paid requests): only an explicit boolean true asks for it.
+    if (body.includeClaude !== undefined && typeof body.includeClaude !== 'boolean') return fail(res, 400, 'includeClaude must be true or false');
+    const result = await startManualRun({ projectId: req.project._id, userId: req.project.user_id, questionIds, device, includeClaude: body.includeClaude === true });
     if (result.scheduled) return res.status(202).json(ResponseUtil.success(toSummaryDto(result.run), 'Google AI Overview run queued'));
     if (result.reason === 'ACTIVE_RUN_EXISTS') return res.status(409).json({ ...ResponseUtil.error('A visibility run is already in progress for this project', 409), data: toSummaryDto(result.run) });
     const refusal = REFUSALS[result.reason];
@@ -380,6 +452,7 @@ export async function getTrend(req, res) {
       runId: String(r._id), at: r.completedAt ?? r.createdAt, status: r.status, questionSetVersion: r.questionSetVersion,
       aiOverviewRate: r.metrics?.aiOverview?.rate ?? null, brandMentionRate: r.metrics?.brandMention?.rate ?? null,
       websiteCitationRate: r.metrics?.websiteCitation?.rate ?? null, uniqueCitedPages: r.metrics?.uniqueCitedPages?.count ?? null,
+      claude: r.metrics?.claude ? { brandMentionRate: r.metrics.claude.brandMention?.rate ?? null, websiteCitationRate: r.metrics.claude.websiteCitation?.rate ?? null, uniqueCitedPages: r.metrics.claude.uniqueCitedPages?.count ?? null } : null,
     }));
     return res.json(ResponseUtil.success({ points, from: range.from, to: range.to }));
   } catch (error) {

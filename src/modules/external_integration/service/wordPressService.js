@@ -1,5 +1,5 @@
-import axios from 'axios';
 import { resolveWordPressResourceByUrl } from './wordPressUrlResolver.js';
+import { wordPressHttp, privateHostsAllowed, SafeFetchError, SSRF_ERROR } from '../net/wordPressHttp.js';
 import WordPressConnection from '../model/WordPressConnection.js';
 import { validateUrl, normalizeUrl } from '../../../services/websiteExtractionService.js';
 import wordPressPluginService from './wordPressPluginService.js';
@@ -162,6 +162,18 @@ function wpApiUrl(siteUrl, path) {
 function classifyError(error, { authAttached = false } = {}) {
   if (error instanceof WordPressConnectionError) return error;
 
+  // Refused by the SSRF guard (net/wordPressHttp.js) BEFORE anything was sent, credentials included.
+  if (error instanceof SafeFetchError) {
+    if (error.code === SSRF_ERROR.DNS_FAILED) {
+      return new WordPressConnectionError('SITE_UNREACHABLE', 'Could not reach this WordPress site. Check the URL and try again.', 502);
+    }
+    return new WordPressConnectionError(
+      'SITE_URL_BLOCKED',
+      'This site address points to a private, local or reserved network address (or a non-standard port), so Odito will not connect to it.',
+      400
+    );
+  }
+
   if (error.code === 'ECONNABORTED') {
     return new WordPressConnectionError('TIMEOUT', 'The WordPress site took too long to respond.', 504);
   }
@@ -266,9 +278,8 @@ async function checkWordPressRoot(siteUrl) {
   let response;
   const url = wpApiUrl(siteUrl, '/wp-json/');
   try {
-    response = await axios.get(url, {
+    response = await wordPressHttp('GET', url, {
       timeout: WP_ROOT_TIMEOUT_MS,
-      maxRedirects: 0,
       validateStatus: () => true,
     });
   } catch (error) {
@@ -351,9 +362,8 @@ async function verifyCredentials(siteUrl, username, applicationPassword) {
   let response;
   const url = wpApiUrl(siteUrl, '/wp-json/wp/v2/users/me');
   try {
-    response = await axios.get(url, {
+    response = await wordPressHttp('GET', url, {
       timeout: WP_AUTH_TIMEOUT_MS,
-      maxRedirects: 0,
       validateStatus: () => true,
       headers: { Authorization: buildAuthHeader(username, applicationPassword) },
     });
@@ -379,9 +389,8 @@ async function verifyCredentials(siteUrl, username, applicationPassword) {
  */
 async function detectWordPressVersion(siteUrl) {
   try {
-    const response = await axios.get(siteUrl, {
+    const response = await wordPressHttp('GET', siteUrl, {
       timeout: WP_VERSION_TIMEOUT_MS,
-      maxRedirects: 0,
       validateStatus: () => true,
       responseType: 'text',
       maxContentLength: MAX_VERSION_SCAN_BYTES,
@@ -411,9 +420,8 @@ async function detectInstalledPlugins(siteUrl, username, applicationPassword) {
   const unavailable = (reason) => ({ status: 'unavailable', reason, count: null, plugins: [], checked_at });
 
   try {
-    const response = await axios.get(wpApiUrl(siteUrl, '/wp-json/wp/v2/plugins'), {
+    const response = await wordPressHttp('GET', wpApiUrl(siteUrl, '/wp-json/wp/v2/plugins'), {
       timeout: WP_PLUGIN_TIMEOUT_MS,
-      maxRedirects: 0,
       validateStatus: () => true,
       headers: { Authorization: buildAuthHeader(username, applicationPassword) },
     });
@@ -440,9 +448,10 @@ async function detectInstalledPlugins(siteUrl, username, applicationPassword) {
 //  Shared authenticated request helper (Phase 4) — every adapter and
 //  wordPressSeoDataService.js/wordPressSeoFixService.js call THIS instead of
 //  building their own axios call, so the auth header, SSRF guards
-//  (maxRedirects: 0 — the site URL itself was already validated at
-//  connect-time by normalizeAndValidateSiteUrl/validateUrl, never re-taken
-//  from user input here), and error classification are defined in exactly
+//  (net/wordPressHttp.js: the stored site URL is re-validated and its DNS
+//  answer pinned on EVERY call, so a host that later resolves to a private
+//  address never receives the Application Password; redirects are never
+//  followed), and error classification are defined in exactly
 //  one place for every WordPress REST call this feature makes, read or
 //  write. This is the ONLY function in this file that issues a non-GET
 //  request.
@@ -475,18 +484,15 @@ async function wpRequest(connection, { method = 'GET', path, data, timeout, skip
   const isWrite = method !== 'GET';
   let response;
   try {
-    response = await axios.request({
-      url: wpApiUrl(connection.site_url, path),
-      method,
+    response = await wordPressHttp(method, wpApiUrl(connection.site_url, path), {
       data,
       timeout: timeout || (isWrite ? WP_SEO_WRITE_TIMEOUT_MS : WP_SEO_READ_TIMEOUT_MS),
-      maxRedirects: 0,
       validateStatus: () => true,
       headers: {
         Authorization: buildAuthHeader(connection.username, connection.application_password),
         ...(isWrite ? { 'Content-Type': 'application/json' } : {}),
       },
-    });
+    }, { viaRequest: true });
   } catch (error) {
     throw isWrite ? classifyWriteError(error) : classifyError(error);
   }
@@ -574,6 +580,17 @@ function toStatusShape(connection) {
  * fetch) rather than inventing a parallel validation system.
  */
 function normalizeAndValidateSiteUrl(rawUrl) {
+  // Dev-only escape hatch (WORDPRESS_ALLOW_PRIVATE_HOSTS=true, ignored in production): a local WordPress such as
+  // http://localhost:8080 is accepted as typed (http kept, custom port allowed). Every request is still made
+  // through net/wordPressHttp.js (DNS pinning, no redirects followed).
+  if (privateHostsAllowed()) {
+    let url;
+    try { url = new URL(String(rawUrl || '').trim()); } catch { throw new WordPressConnectionError('INVALID_URL', 'Please enter a valid URL', 400); }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+      throw new WordPressConnectionError('INVALID_URL', 'Only http(s) URLs without embedded credentials are allowed', 400);
+    }
+    return url.toString().replace(/\/+$/, '');
+  }
   const normalized = normalizeUrl(rawUrl);
   const validation = validateUrl(normalized);
   if (!validation.valid) {

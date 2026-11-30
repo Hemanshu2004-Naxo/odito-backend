@@ -107,6 +107,10 @@ async function details(s, { projectId = s.projectId, keywordId = s.keywordId, to
   const res = await fetch(`${base}/keywords/${projectId}/${keywordId}/details`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
   return { status: res.status, body: await res.json().catch(() => null) };
 }
+const collect = async (s, { projectId = s.projectId, keywordId = s.keywordId, token = s.token } = {}) => {
+  const res = await fetch(`${base}/keywords/${projectId}/${keywordId}/details/refresh`, { method: 'POST', headers: token ? { authorization: `Bearer ${token}` } : {} });
+  return { status: res.status, body: await res.json().catch(() => null) };
+};
 const hist = (s, rows) => History.collection.insertMany(rows.map((r) => ({
   _id: oid(), project_id: s.projectId, user_id: s.userId, domain: 'own-site.com', keyword: 'Best Eye Center near me', keyword_normalized: 'best eye center near me',
   scan_source: 'manual_rescan', ranking_urls: [], ...r,
@@ -171,7 +175,7 @@ describe('tracked keyword details (real MongoDB)', { skip: SKIP }, () => {
   describe('the answer', () => {
     test('overview, rankings, SERP features and the market come from the stored data and the one provider call', async () => {
       const s = await seed();
-      const { status, body } = await details(s);
+      const { status, body } = await collect(s);
       assert.equal(status, 200);
       const d = body.data;
       assert.equal(d.keyword, 'Best Eye Center near me');
@@ -193,21 +197,42 @@ describe('tracked keyword details (real MongoDB)', { skip: SKIP }, () => {
       assert.equal(JSON.stringify(body).includes('test-password'), false);
     });
 
+    test('opening a row only reads: nothing saved is not_collected, and the provider is never called', async () => {
+      const s = await seed();
+      const { status, body } = await details(s);
+      assert.equal(status, 200);
+      assert.equal(body.data.metadata.dataAvailability.keywordMetrics, 'not_collected');
+      assert.equal(body.data.overview.searchVolume, null);
+      assert.equal(body.data.rankings.desktop.position, 7);
+      assert.equal(calls.length, 0);
+    });
+
+    test('a saved answer is shown whatever its age, with its own date and no provider call', async () => {
+      const s = await seed();
+      await collect(s);
+      const at = ago(200);
+      await CacheEntry.collection.updateMany({}, { $set: { fetchedAt: at, expiresAt: ago(190) } });
+      const d = (await details(s)).body.data;
+      assert.equal(d.overview.searchVolume, 1900);
+      assert.equal(new Date(d.metadata.metricsFetchedAt).getTime(), at.getTime());
+      assert.equal(calls.length, 1);
+    });
+
     test('a second request (and a second user in the same market) is answered from the cache: no second provider call', async () => {
       const s = await seed();
-      assert.equal((await details(s)).body.data.metadata.metricsCached, false);
-      const again = await details(s);
+      assert.equal((await collect(s)).body.data.metadata.metricsCached, false);
+      const again = await collect(s);
       assert.equal(again.body.data.metadata.metricsCached, true);
       assert.equal(again.body.data.overview.searchVolume, 1900);
       const other = await seed();
-      assert.equal((await details(other)).body.data.overview.searchVolume, 1900);
+      assert.equal((await collect(other)).body.data.overview.searchVolume, 1900);
       assert.equal(calls.length, 1);
     });
 
     test('concurrent expands share ONE provider call', async () => {
       const s = await seed();
       providerModule.__setKeywordOverviewTransportForTests(async (body) => { calls.push(body); await new Promise((r) => setTimeout(r, 60)); return providerBehavior(body); });
-      const rs = await Promise.all([details(s), details(s), details(s)]);
+      const rs = await Promise.all([collect(s), collect(s), collect(s)]);
       assert.deepEqual(rs.map((r) => r.status), [200, 200, 200]);
       assert.equal(calls.length, 1);
     });
@@ -271,7 +296,7 @@ describe('tracked keyword details (real MongoDB)', { skip: SKIP }, () => {
 
     test('a keyword with no scan at all is not_collected, not "not ranked"', async () => {
       const s = await seed({ keyword: { current_rank: null, best_rank: null, scan_count: 0, last_rescanned_at: null, last_scan_status: undefined, ranking_urls: [], maps_rank: null, maps_listing: null } });
-      const d = (await details(s)).body.data;
+      const d = (await collect(s)).body.data;
       assert.equal(d.rankings.desktop.status, 'not_collected');
       assert.equal(d.rankings.maps.position, null);
       assert.equal(d.rankings.maps.listing, null);
@@ -283,7 +308,7 @@ describe('tracked keyword details (real MongoDB)', { skip: SKIP }, () => {
     test('provider failure: ranking data is still returned, metrics are null and the section says why', async () => {
       const s = await seed();
       providerBehavior = () => { throw new DataForSeoApiError('PROVIDER_TIMEOUT'); };
-      const { status, body } = await details(s);
+      const { status, body } = await collect(s);
       assert.equal(status, 200);
       const d = body.data;
       assert.equal(d.rankings.desktop.position, 7);
@@ -299,17 +324,17 @@ describe('tracked keyword details (real MongoDB)', { skip: SKIP }, () => {
     test('the provider has no data for the keyword: no_data (null, not 0), and that answer is cached', async () => {
       const s = await seed();
       providerBehavior = () => ({ status_code: 20000, cost: 0.0101, tasks: [{ status_code: 20000, cost: 0.0101, result: [{ items: [] }] }] });
-      const d = (await details(s)).body.data;
+      const d = (await collect(s)).body.data;
       assert.equal(d.overview.searchVolume, null);
       assert.equal(d.metadata.dataAvailability.keywordMetrics, 'no_data');
-      await details(s);
+      await collect(s);
       assert.equal(calls.length, 1);
     });
 
     test('monthly volume with every month empty is no_data for the chart', async () => {
       const s = await seed();
       providerBehavior = () => ({ status_code: 20000, tasks: [{ status_code: 20000, result: [{ items: [{ keyword_info: { search_volume: 50, monthly_searches: [{ year: 2026, month: 9, search_volume: null }] } }] }] }] });
-      const d = (await details(s)).body.data;
+      const d = (await collect(s)).body.data;
       assert.equal(d.overview.searchVolume, 50);
       assert.equal(d.metadata.dataAvailability.volumeHistory, 'no_data');
     });
@@ -319,7 +344,7 @@ describe('tracked keyword details (real MongoDB)', { skip: SKIP }, () => {
       const saved = [process.env.DATAFORSEO_LOGIN, process.env.DATAFORSEO_PASSWORD];
       delete process.env.DATAFORSEO_LOGIN; delete process.env.DATAFORSEO_PASSWORD;
       try {
-        const { status, body } = await details(s);
+        const { status, body } = await collect(s);
         assert.equal(status, 200);
         assert.equal(body.data.metadata.dataAvailability.keywordMetrics, 'not_configured');
         assert.equal(calls.length, 0);
@@ -330,7 +355,7 @@ describe('tracked keyword details (real MongoDB)', { skip: SKIP }, () => {
       const s = await seed();
       const { KEYWORD_OVERVIEW } = svc;
       budget.takeProviderCalls(String(s.userId), KEYWORD_OVERVIEW.budget.maxProviderCalls, KEYWORD_OVERVIEW.budget);
-      const d = (await details(s)).body.data;
+      const d = (await collect(s)).body.data;
       assert.equal(d.metadata.dataAvailability.keywordMetrics, 'rate_limited');
       assert.equal(d.rankings.desktop.position, 7);
       assert.equal(calls.length, 0);
@@ -358,15 +383,15 @@ describe('tracked keyword details (real MongoDB)', { skip: SKIP }, () => {
       assert.equal(d.backlinks.referringDomains, null);
       assert.equal(d.backlinks.totalBacklinks, null);
       assert.equal(d.metadata.dataAvailability.backlinks, 'unavailable');
-      assert.equal(calls.length, 1, 'only the keyword overview call');
+      assert.equal(calls.length, 0);
     });
 
-    test('an expired entry or another project domain is never used', async () => {
+    test('an out-of-date saved entry is still used; another project domain never is', async () => {
       const s = await seed();
       await CacheEntry.collection.insertOne({ key: 'labs/ranked_keywords/v2|own-site.com|india|english|old', endpoint: 'labs/ranked_keywords/v2', target: 'own-site.com', location: 'India', language: 'English', variant: 'old', payload: { items: [{ keyword: 'best eye center near me', referring_domains: 5, backlinks: 5 }] }, fetchedAt: ago(9), expiresAt: ago(1) });
       await CacheEntry.collection.insertOne({ key: 'labs/ranked_keywords/v2|rival.com|india|english|x', endpoint: 'labs/ranked_keywords/v2', target: 'rival.com', location: 'India', language: 'English', variant: 'x', payload: { items: [{ keyword: 'best eye center near me', referring_domains: 9, backlinks: 9 }] }, fetchedAt: new Date(), expiresAt: new Date(Date.now() + DAY) });
       const d = (await details(s)).body.data;
-      assert.equal(d.backlinks.referringDomains, null);
+      assert.equal(d.backlinks.referringDomains, 5);
     });
   });
 });

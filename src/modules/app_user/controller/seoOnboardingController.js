@@ -31,6 +31,7 @@ import SeoRanking        from '../model/SeoRanking.js';
 import SeoRankingCurrent from '../model/SeoRankingCurrent.js';
 import SeoProject        from '../model/SeoProject.js';
 import { resolveSerpItem } from '../../ranking/services/serpUrlResolver.js';
+import { standardFirstEnabled } from '../../ranking/standard/config.js';
 import mongoose from 'mongoose';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -181,13 +182,13 @@ function getFallbackKeywords(subType) {
  * Logs only shape/metadata — never credentials, never the full raw response.
  * Safe to remove once the investigation is closed.
  */
-function logSerpOrganicDebug({ keyword, locationCode, languageCode, cleanDomain, serpData, matchOptions = {} }) {
+function logSerpOrganicDebug({ keyword, locationCode, languageCode, cleanDomain, serpData, matchOptions = {}, device = 'desktop' }) {
   try {
     const task  = serpData?.tasks?.[0];
     const allItems = RankingParserService._collectAllItems(serpData);
 
     console.log(
-      `[DATAFORSEO_ORGANIC_RESULT] taskId=${task?.id ?? 'null'} | statusCode=${task?.status_code ?? 'null'} | ` +
+      `[DATAFORSEO_ORGANIC_RESULT] device=${device} | taskId=${task?.id ?? 'null'} | statusCode=${task?.status_code ?? 'null'} | ` +
       `statusMessage="${task?.status_message ?? 'null'}" | resultExists=${task?.result != null} | ` +
       `resultLength=${Array.isArray(task?.result) ? task.result.length : 0} | itemsCount=${allItems.length} | ` +
       `types=${JSON.stringify(allItems.slice(0, 20).map(i => i?.type ?? 'unknown'))}`
@@ -218,7 +219,7 @@ function logSerpOrganicDebug({ keyword, locationCode, languageCode, cleanDomain,
 
       if (idx < 20) {
         console.log(
-          `[DATAFORSEO_ORGANIC_ITEM] position=${position} | rank_group=${item.rank_group ?? 'null'} | ` +
+          `[DATAFORSEO_ORGANIC_ITEM] device=${device} | position=${position} | rank_group=${item.rank_group ?? 'null'} | ` +
           `rank_absolute=${item.rank_absolute ?? 'null'} | domain="${item.domain ?? ''}" | url="${url}" | title="${(item.title || '').slice(0, 80)}" | ` +
           `breadcrumb="${(item.breadcrumb || '').slice(0, 100)}" | website_name="${(item.website_name || '').slice(0, 60)}" | ` +
           `resolvedHost="${domain}" | hostSource=${resolved.resolutionStatus === 'resolved' ? resolved.resolutionMethod : 'unresolved'}`
@@ -231,7 +232,7 @@ function logSerpOrganicDebug({ keyword, locationCode, languageCode, cleanDomain,
     });
 
     console.log(
-      `[DATAFORSEO_TARGET_MATCH] scope=all_${organicOnly.length}_organic_items | targetDomain="${cleanDomain}" | found=${targetMatch.found} | ` +
+      `[DATAFORSEO_TARGET_MATCH] device=${device} | scope=all_${organicOnly.length}_organic_items | targetDomain="${cleanDomain}" | found=${targetMatch.found} | ` +
       `position=${targetMatch.position ?? 'null'} | domain="${targetMatch.domain ?? ''}" | url="${targetMatch.url ?? ''}"`
     );
   } catch (err) {
@@ -243,7 +244,7 @@ function logSerpOrganicDebug({ keyword, locationCode, languageCode, cleanDomain,
  * Run SERP + optional Maps API in parallel for a single keyword.
  * Returns a result object matching the shape the frontend expects.
  */
-async function processKeyword(keyword, cleanDomain, locationCode, languageCode, seoScope, businessName, mapsIdentity = null, matchContext = {}) {
+async function processKeyword(keyword, cleanDomain, locationCode, languageCode, seoScope, businessName, mapsIdentity = null, matchContext = {}, scanContext = {}) {
   const shouldFetchMaps = seoScope === 'local' && !!businessName?.trim();
   // How organic results are matched to this project: its brand (low-confidence fallback for masked results) and verified additional domains.
   const matchOptions = {
@@ -261,7 +262,19 @@ async function processKeyword(keyword, cleanDomain, locationCode, languageCode, 
   // (deviceSerpScan.js): each device carries its own success/failure, so a
   // mobile failure can never mark the desktop scan as failed (or vice versa).
   const [{ desktop: desktopScan, mobile: mobileScan }, mapsResult] = await Promise.all([
-    scanKeywordDevices({ keyword, locationCode, languageCode, cleanDomain, matchOptions }),
+    scanKeywordDevices({
+      keyword, locationCode, languageCode, cleanDomain, matchOptions,
+      // trigger: 'manual_rescan' -> Live; 'background' -> Standard (DataForSeoService.serpPathFor). The verified business point is used only
+      // by the last step-down attempt (depth 10 with location_coordinate) after the location_code requests failed.
+      context: {
+        ...(scanContext.trigger ? { trigger: scanContext.trigger } : {}),
+        // Saved keyword (Rescan / Add keyword): Standard task first, delivered to this row by the worker; a user's scan also tries Live once.
+        ...(scanContext.standardFirst ? { standardFirst: scanContext.standardFirst } : {}),
+        // Branded keywords (a distinctive word of the business name) start at page 1 only, like "near me" ones (serpStepDown.resolveKeywordDepth).
+        ...(matchOptions.brandName ? { brandName: matchOptions.brandName } : {}),
+        ...(Number.isFinite(mapsIdentity?.lat) && Number.isFinite(mapsIdentity?.lng) ? { coordinate: { lat: mapsIdentity.lat, lng: mapsIdentity.lng } } : {}),
+      },
+    }),
     shouldFetchMaps
       ? MapsRankingService.fetchMapsRank(keyword, businessName.trim(), locationCode, languageCode, cleanDomain, mapsIdentity)
       : Promise.resolve({ maps_rank: null, maps_listing: null }),
@@ -271,6 +284,8 @@ async function processKeyword(keyword, cleanDomain, locationCode, languageCode, 
   const mobile    = buildDeviceResult(mobileScan, cleanDomain, matchOptions);
 
   if (serpData) logSerpOrganicDebug({ keyword, locationCode, languageCode, cleanDomain, serpData, matchOptions });
+  // Mobile too: a stored mobile rank used to leave no item-level trace in the logs (the 2026-11-30 mobile #1 could not be traced).
+  if (mobileScan?.serpData) logSerpOrganicDebug({ keyword, locationCode, languageCode, cleanDomain, serpData: mobileScan.serpData, matchOptions, device: 'mobile' });
   // Same per-device rules as mobile (deviceSerpScan.buildDeviceResult), including partial (40106) results: a rank found
   // in the returned pages is kept, "not found" in a partial response is a scan_error (previous rank preserved).
   const desktop         = buildDeviceResult(desktopScan, cleanDomain, matchOptions);
@@ -340,6 +355,10 @@ async function processKeyword(keyword, cleanDomain, locationCode, languageCode, 
     // Provider outcome for this desktop scan ({ outcome, provider_code, requested_depth, returned_results }); absent when
     // the request failed before any response was received.
     ...(desktop.serp ? { serp: desktop.serp } : {}),
+    // Effective params of the desktop scan (method, depth actually requested, location mode, step, attempts, cost).
+    ...(desktop.scan_params ? { scan_params: desktop.scan_params } : {}),
+    // Desktop still being checked by a Standard task (status 'pending' until the worker delivers the answer to this row).
+    ...(desktop.pending ? { pending: desktop.pending } : {}),
     // Independent Maps outcome (success | not_found | scan_error). Absent when Maps was not requested, so those keywords
     // keep their previous maps fields untouched by the new status handling.
     ...(shouldFetchMaps && mapsResult.maps_status ? {
@@ -766,6 +785,7 @@ export const saveRanking = async (req, res) => {
         // Independent desktop attempt count + Maps outcome echoed from checkRanking (sanitised in rankingHistoryService).
         attempts:     kw.attempts        ?? null,
         ...(kw.serp && typeof kw.serp === 'object' ? { serp: kw.serp } : {}),
+        ...(kw.scan_params && typeof kw.scan_params === 'object' ? { scan_params: kw.scan_params } : {}),
         ...(kw.maps && typeof kw.maps === 'object' ? { maps: kw.maps } : {}),
         ...(kw.mobile && typeof kw.mobile === 'object' ? { mobile: kw.mobile } : {}),
       };
@@ -833,9 +853,6 @@ export const getProjectRankings = async (req, res) => {
     }
 
     LoggerUtil.info('Get project rankings request', { projectId });
-
-    // A business location confirmed in Settings is where keywords are tracked from; bring a project saved before that rule up to date.
-    await syncTrackedLocation(projectId, userId);
 
     // Primary: canonical document from seo_rankings_current (single, always up-to-date)
     const canonical = await SeoRankingCurrent
@@ -1025,6 +1042,10 @@ export const rescanKeyword = async (req, res) => {
       return res.status(401).json({ success: false, message: 'Authentication required' });
     }
 
+    // A business location confirmed in Settings is where keywords are tracked from; bring a project saved before that rule up to date. Done here, on
+    // the user's own rescan, and not when the page is viewed: resolving a location may ask the provider, and viewing a report never does.
+    await syncTrackedLocation(projectId, userId);
+
     const canonical = await SeoRankingCurrent
       .findOne({ project_id: projectId, user_id: userId })
       .lean();
@@ -1079,7 +1100,10 @@ export const rescanKeyword = async (req, res) => {
       seoScope,
       rescanBusinessName,
       rescanIdentity,
-      await loadMatchContext(projectId, rescanBusinessName)
+      await loadMatchContext(projectId, rescanBusinessName),
+      // A user-clicked Rescan: a high-priority Standard task + ONE Live attempt at the same time (DATAFORSEO_SERP_STANDARD_FIRST=false:
+      // the previous Live step-down flow).
+      { trigger: 'manual_rescan', ...(standardFirstEnabled() ? { standardFirst: { projectId, userId, keyword: existingKw.keyword, scanSource: 'manual_rescan' } } : {}) }
     );
 
     const updated = await mergeSingleKeywordRescan({
@@ -1095,6 +1119,8 @@ export const rescanKeyword = async (req, res) => {
         scanned_at:   result.scanned_at   ?? null,
         attempts:     result.attempts     ?? null,
         serp:         result.serp         ?? null,
+        scan_params:  result.scan_params  ?? null,
+        pending:      result.pending      ?? null,
         maps:         result.maps         ?? null,
         mobile:       result.mobile       ?? null,
       },
@@ -1312,7 +1338,9 @@ export const addKeywordController = async (req, res) => {
       seoScope,
       addBusinessName,
       addIdentity,
-      await loadMatchContext(projectId, addBusinessName)
+      await loadMatchContext(projectId, addBusinessName),
+      // Adding a keyword is a user's scan too: Standard task (high priority) + one Live attempt; the row is saved right after this returns.
+      { trigger: 'manual_add', ...(standardFirstEnabled() ? { standardFirst: { projectId, userId, keyword: trimmedKeyword, scanSource: 'manual_add' } } : {}) }
     );
 
     let updated;
@@ -1330,6 +1358,8 @@ export const addKeywordController = async (req, res) => {
           scanned_at:   result.scanned_at   ?? null,
           attempts:     result.attempts     ?? null,
           serp:         result.serp         ?? null,
+          scan_params:  result.scan_params  ?? null,
+          pending:      result.pending      ?? null,
           maps:         result.maps         ?? null,
           mobile:       result.mobile       ?? null,
         },

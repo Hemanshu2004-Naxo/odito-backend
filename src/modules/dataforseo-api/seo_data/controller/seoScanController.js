@@ -2,7 +2,8 @@ import mongoose from 'mongoose';
 import { startScan, ScanConflict, toPublicRun } from '../service/seoScanService.js';
 import { mongoRunStore } from '../service/scanRunStore.js';
 import { listSnapshots, compareToPrevious, DATASET_TYPES, DATASET_ALIASES, COMPARISON_PERIODS, SNAPSHOT_RULES } from '../service/snapshotService.js';
-import { ensurePageData, refreshPage } from '../service/autoCollectService.js';
+import { describePage, refreshPage } from '../service/pageDataService.js';
+import { compareReport, parseParts, parseRange } from '../service/reportComparisonService.js';
 import { sendError } from '../../domain_overview/controller/domainOverviewController.js';
 import { ValidationFailure } from '../../shared/targetDomain.js';
 
@@ -126,21 +127,29 @@ export async function getComparison(req, res) {
 
 const toPublicSnapshot = (s) => ({ id: String(s._id), datasetType: s.datasetType, part: s.part, variant: s.variant, capturedAt: s.capturedAt, scanId: s.scanId ? String(s.scanId) : null, data: s.data });
 
-/**
- * POST /projects/:projectId/seo-data/ensure { page } -> the page's data state; queues ONE coordinated scan of what the page needs and does not
- * have (missing / stale, not already being collected, not cooling down). Reads MongoDB only; never waits for or calls the provider.
- */
-export async function postEnsure(req, res) {
+/** GET /projects/:projectId/seo-data/status?page= -> where the page's saved data stands. Reads MongoDB only; never queues or collects anything. */
+export async function getPageStatus(req, res) {
   try {
-    const out = await ensurePageData({ project: req.project, userId: String(req.user?._id || ''), page: (req.body ?? {}).page });
+    const out = await describePage({ project: req.project, userId: String(req.user?._id || ''), page: one(req.query.page) });
     res.set('Cache-Control', 'no-store');
     return res.status(200).json({ success: true, data: out });
   } catch (err) {
-    return sendError(res, err, { projectId: String(req.project?._id || ''), route: 'seo-data/ensure' });
+    return sendError(res, err, { projectId: String(req.project?._id || ''), route: 'seo-data/status' });
   }
 }
 
-/** POST /projects/:projectId/seo-data/refresh { page } -> the optional manual refresh (one per project per hour, refused while a scan is active). */
+/** GET /projects/:projectId/seo-data/comparison?parts=a,b&range=7d|30d|90d|12m -> each part now, its saved baseline and the points between (MongoDB only). */
+export async function getReportComparison(req, res) {
+  try {
+    const out = await compareReport({ project: req.project, parts: parseParts(one(req.query.parts)), range: parseRange(one(req.query.range)) });
+    res.set('Cache-Control', 'no-store');
+    return res.status(200).json({ success: true, data: out });
+  } catch (err) {
+    return sendError(res, err, { projectId: String(req.project?._id || ''), route: 'seo-data/comparison' });
+  }
+}
+
+/** POST /projects/:projectId/seo-data/refresh { page } -> the user's explicit refresh of one page (joins a running scan of the same page). */
 export async function postRefresh(req, res) {
   try {
     const out = await refreshPage({ project: req.project, userId: String(req.user?._id || ''), page: (req.body ?? {}).page });

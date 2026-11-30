@@ -39,6 +39,12 @@ import { resolveGroup, resolveMaxTokens, GROUP } from './GroupRegistry.js';
 import { renderSchemaEvidence } from '../../schema-evidence/schemaEvidencePrompt.js';
 import { PROMPT_MODE } from '../context/RecommendationContextSchema.js';
 import { altImagesFromContext } from '../service/imageAltProposals.js';
+import { wrapUntrusted } from '../../../utils/untrustedText.js';
+
+// Every value that came from the customer's site (or its crawl data) enters a prompt ONLY through U():
+// it is wrapped in <untrusted_evidence> and cannot break out (see utils/untrustedText.js). The fixed
+// UNTRUSTED_TEXT_INSTRUCTION is sent as the system prompt by claudeService.generate().
+const U = (label, value, maxChars = 300) => wrapUntrusted(label, value, { maxChars });
 
 // Extended anti-hallucination block for entity-sensitive groups (7 & 8)
 const ANTI_HALLUCINATION_STRICT = `
@@ -210,9 +216,9 @@ ${repairBlock}`;
       try {
         const parsed = typeof previousOutput === 'string' ? JSON.parse(previousOutput) : previousOutput;
         const prev = parsed.recommendedVersion || '(not provided)';
-        lines.push(`  "${String(prev).slice(0, 200)}"`);
+        lines.push(`  ${U('previous_output', prev, 200)}`);
       } catch {
-        lines.push(`  ${String(previousOutput).slice(0, 200)}`);
+        lines.push(`  ${U('previous_output', previousOutput, 200)}`);
       }
     }
     lines.push('');
@@ -268,22 +274,22 @@ ${repairBlock}`;
       // Inject detected context for generation grounding
       if (mec) {
         lines.push('DETECTED CONTEXT (use these values to generate page-specific content):');
-        if (mec.businessName)  lines.push(`  Business Name: "${mec.businessName}"`);
-        if (mec.primaryTopic)  lines.push(`  Primary Topic: "${mec.primaryTopic}"`);
+        if (mec.businessName)  lines.push(`  Business Name: ${U('business_name', mec.businessName)}`);
+        if (mec.primaryTopic)  lines.push(`  Primary Topic: ${U('primary_topic', mec.primaryTopic)}`);
         if (mec.pageIntent)    lines.push(`  Page Intent: ${mec.pageIntent}`);
-        if (mec.serviceName)   lines.push(`  Service: "${mec.serviceName}"`);
+        if (mec.serviceName)   lines.push(`  Service: ${U('service_name', mec.serviceName)}`);
         if (mec.contentType)   lines.push(`  Content Type: ${mec.contentType}`);
         lines.push('');
       }
     } else {
       if (currentState.listItems?.length) {
         lines.push(`CURRENT ${label.toUpperCase()} ITEMS:`);
-        currentState.listItems.forEach(item => lines.push(`  - "${item}"`));
+        currentState.listItems.forEach(item => lines.push(`  - ${U('item', item)}`));
       } else if (currentState.treeNodes?.length) {
         lines.push(`CURRENT ${label.toUpperCase()} HIERARCHY:`);
-        currentState.treeNodes.forEach(node => lines.push(`  ${node.level}: "${node.text}"`));
+        currentState.treeNodes.forEach(node => lines.push(`  ${node.level}: ${U('heading_text', node.text)}`));
       } else {
-        lines.push(`CURRENT ${label.toUpperCase()}: "${currentState.rawText || 'not detected'}"`);
+        lines.push(`CURRENT ${label.toUpperCase()}: ${currentState.rawText ? U('current_text', currentState.rawText, 1000) : '"not detected"'}`);
       }
       if (currentState.measurement?.value != null) {
         lines.push(`CURRENT LENGTH: ${currentState.measurement.value} ${currentState.measurement.unit || 'chars'}`);
@@ -301,9 +307,9 @@ ${repairBlock}`;
     }
 
     if (contentContext) {
-      if (contentContext.pageTitle)     lines.push(`PAGE TITLE: "${contentContext.pageTitle}"`);
-      if (contentContext.h1Text)        lines.push(`H1 HEADING: "${contentContext.h1Text}"`);
-      if (contentContext.primaryKeyword)lines.push(`PRIMARY KEYWORD: "${contentContext.primaryKeyword}"`);
+      if (contentContext.pageTitle)     lines.push(`PAGE TITLE: ${U('page_title', contentContext.pageTitle)}`);
+      if (contentContext.h1Text)        lines.push(`H1 HEADING: ${U('h1_text', contentContext.h1Text)}`);
+      if (contentContext.primaryKeyword)lines.push(`PRIMARY KEYWORD: ${U('primary_keyword', contentContext.primaryKeyword)}`);
     }
     lines.push(`PAGE TYPE: ${pageContext.pageType}`);
     lines.push(`FRAMEWORK: ${fwLabel}`);
@@ -332,8 +338,8 @@ ${repairBlock}`;
         const exampleTopic = mec.primaryTopic || mec.urlSlug || 'page topic';
         const exampleBrand = mec.businessName;
         const exampleParts = exampleBrand
-          ? `"${exampleTopic} - ${exampleBrand}"`
-          : `"${exampleTopic}"`;
+          ? `${U('example_topic', exampleTopic)} - ${U('business_name', exampleBrand)}`
+          : U('example_topic', exampleTopic);
 
         task = [
           `Generate the exact ${label} for this page using the DETECTED CONTEXT above.`,
@@ -407,10 +413,10 @@ ${OUTPUT_FORMAT}`;
       lines.push('');
       if (mec) {
         lines.push('DETECTED CONTEXT (use to generate page-specific content):');
-        if (mec.businessName)  lines.push(`  Business: "${mec.businessName}"`);
-        if (mec.primaryTopic)  lines.push(`  Primary Topic: "${mec.primaryTopic}"`);
+        if (mec.businessName)  lines.push(`  Business: ${U('business_name', mec.businessName)}`);
+        if (mec.primaryTopic)  lines.push(`  Primary Topic: ${U('primary_topic', mec.primaryTopic)}`);
         if (mec.pageIntent)    lines.push(`  Page Intent: ${mec.pageIntent}`);
-        if (mec.serviceName)   lines.push(`  Service: "${mec.serviceName}"`);
+        if (mec.serviceName)   lines.push(`  Service: ${U('service_name', mec.serviceName)}`);
         if (mec.contentType)   lines.push(`  Content Type: ${mec.contentType}`);
         lines.push('');
       }
@@ -425,15 +431,15 @@ ${OUTPUT_FORMAT}`;
 
       // Content preview
       if (contentContext?.contentPreview) {
-        lines.push(`CONTENT EXCERPT (first ~60 words):\n"${contentContext.contentPreview}"`);
+        lines.push(`CONTENT EXCERPT (first ~60 words):\n${U('content_preview', contentContext.contentPreview, 800)}`);
       } else if (currentState.rawText) {
-        lines.push(`CONTENT EXCERPT:\n"${currentState.rawText.slice(0, 300)}"`);
+        lines.push(`CONTENT EXCERPT:\n${U('current_text', currentState.rawText, 300)}`);
       }
       lines.push('');
     }
 
-    if (contentContext?.pageTitle)     lines.push(`PAGE TITLE: "${contentContext.pageTitle}"`);
-    if (contentContext?.primaryKeyword)lines.push(`PRIMARY KEYWORD: "${contentContext.primaryKeyword}"`);
+    if (contentContext?.pageTitle)     lines.push(`PAGE TITLE: ${U('page_title', contentContext.pageTitle)}`);
+    if (contentContext?.primaryKeyword)lines.push(`PRIMARY KEYWORD: ${U('primary_keyword', contentContext.primaryKeyword)}`);
     lines.push(`PAGE TYPE: ${pageContext.pageType}`);
     lines.push(`FRAMEWORK: ${fw !== 'unknown' ? fw : pageContext.cms || 'standard HTML'}`);
     lines.push('');
@@ -445,9 +451,9 @@ ${OUTPUT_FORMAT}`;
     let taskInstr;
     if (isAbsent && mec?.isRich) {
       const topic = mec.serviceName || mec.primaryTopic || 'the page topic';
-      const biz   = mec.businessName ? ` for ${mec.businessName}` : '';
+      const biz   = mec.businessName ? ` for ${U('business_name', mec.businessName)}` : '';
       taskInstr = [
-        `Generate the missing ${obj.target}${biz} about "${topic}".`,
+        `Generate the missing ${obj.target}${biz} about ${U('topic', topic)}.`,
         ``,
         `For "recommendedVersion": write the actual content — real sentences, headings, questions/answers, or steps.`,
         `  Do NOT write: "Add a section about [topic]"`,
@@ -504,20 +510,20 @@ ${OUTPUT_FORMAT}`;
       lines.push('');
       if (mec) {
         lines.push('DETECTED CONTEXT (use to generate page-specific content):');
-        if (mec.businessName)  lines.push(`  Business: "${mec.businessName}"`);
-        if (mec.primaryTopic)  lines.push(`  Primary Topic: "${mec.primaryTopic}"`);
+        if (mec.businessName)  lines.push(`  Business: ${U('business_name', mec.businessName)}`);
+        if (mec.primaryTopic)  lines.push(`  Primary Topic: ${U('primary_topic', mec.primaryTopic)}`);
         if (mec.pageIntent)    lines.push(`  Page Intent: ${mec.pageIntent}`);
         if (mec.contentType)   lines.push(`  Content Type: ${mec.contentType}`);
         lines.push('');
       }
-      if (contentContext?.pageTitle) lines.push(`PAGE TITLE: "${contentContext.pageTitle}"`);
-      if (contentContext?.metaDescription) lines.push(`META DESCRIPTION: "${contentContext.metaDescription}"`);
+      if (contentContext?.pageTitle) lines.push(`PAGE TITLE: ${U('page_title', contentContext.pageTitle)}`);
+      if (contentContext?.metaDescription) lines.push(`META DESCRIPTION: ${U('meta_description', contentContext.metaDescription, 500)}`);
     } else {
       // Inject detected state based on displayType
       if (pm === PROMPT_MODE.COMPARISON_FIX && currentState.tableRows?.length) {
         lines.push('DETECTED STATE (table):');
         for (const row of currentState.tableRows) {
-          const vals = Object.entries(row).map(([k, v]) => `${k}: "${v}"`).join(' | ');
+          const vals = Object.entries(row).map(([k, v]) => `${k}: ${U(k, v)}`).join(' | ');
           lines.push(`  ${vals}`);
         }
       } else if (currentState.chainHops?.length) {
@@ -530,20 +536,20 @@ ${OUTPUT_FORMAT}`;
         }
       } else if (currentState.listItems?.length) {
         lines.push(`DETECTED ITEMS (${currentState.listItems.length}):`);
-        currentState.listItems.slice(0, 8).forEach(item => lines.push(`  - ${item}`));
+        currentState.listItems.slice(0, 8).forEach(item => lines.push(`  - ${U('item', item)}`));
         if (currentState.listItems.length > 8) lines.push(`  ... +${currentState.listItems.length - 8} more`);
         if (currentState.label) lines.push(`CONTEXT: ${currentState.label}`);
       } else if (currentState.codeContent) {
-        lines.push(`CURRENT CODE:\n${currentState.codeContent.slice(0, 600)}`);
+        lines.push(`CURRENT CODE:\n${U('current_code', currentState.codeContent, 600)}`);
       } else if (currentState.rawText) {
-        lines.push(`CURRENT VALUE: "${currentState.rawText}"`);
+        lines.push(`CURRENT VALUE: ${U('current_text', currentState.rawText, 1000)}`);
       }
     }
     lines.push('');
 
     // Technical context
     if (technicalContext) {
-      if (technicalContext.canonicalUrl)        lines.push(`CANONICAL URL: ${technicalContext.canonicalUrl}`);
+      if (technicalContext.canonicalUrl)        lines.push(`CANONICAL URL: ${U('canonical_url', technicalContext.canonicalUrl)}`);
       if (technicalContext.pageUrl)             lines.push(`PAGE URL: ${technicalContext.pageUrl}`);
       if (technicalContext.canonicalMatchStatus)lines.push(`MATCH STATUS: ${technicalContext.canonicalMatchStatus}`);
       if (technicalContext.ogFieldsPresent?.length) lines.push(`OG FIELDS PRESENT: ${technicalContext.ogFieldsPresent.join(', ')}`);
@@ -617,7 +623,7 @@ ${OUTPUT_FORMAT}`;
         `Generate the missing Open Graph (OG) metadata for this page.`,
         `You MUST explain why missing Open Graph tags prevent rich snippets when sharing URLs on social/chat platforms.`,
         `Provide the complete OG implementation example with og:title, og:description, og:url, og:image, and og:type.`,
-        `For og:title use: "${ogTitle || 'Page Title'}"`,
+        `For og:title use: ${ogTitle ? U('og_title', ogTitle) : '"Page Title"'}`,
         `For og:description: write a page-specific, concise description (120-160 chars)`,
         `For og:url: use the PAGE URL exactly`,
         `For og:type: use "website" (or "article" if a blog page)`,
@@ -636,7 +642,7 @@ ${OUTPUT_FORMAT}`;
         `Generate the missing social metadata (both Open Graph and Twitter Card tags).`,
         `You MUST explain the role of social metadata in driving CTR and branding on platforms like LinkedIn, Facebook, and Twitter/X.`,
         `Provide the complete implementation examples.`,
-        `For og:title/twitter:title use: "${ogTitle || 'Page Title'}"`,
+        `For og:title/twitter:title use: ${ogTitle ? U('og_title', ogTitle) : '"Page Title"'}`,
         `For og:description/twitter:description: write a page-specific description (120-160 chars)`,
         `For og:url: use the PAGE URL exactly`,
         `For "recommendedVersion": the generated OG and Twitter Card tags.`,
@@ -708,7 +714,7 @@ ${OUTPUT_FORMAT}`;
     if (currentState.codeContent && !isAbsent) {
       // 4000, not 800: a real Organization/LocalBusiness graph is longer than 800
       // chars, and a truncated (invalid) snippet gives the model nothing to merge into.
-      lines.push(`CURRENT SCHEMA CODE:\n${currentState.codeContent.slice(0, 4000)}`);
+      lines.push(`CURRENT SCHEMA CODE:\n${U('current_schema_code', currentState.codeContent, 4000)}`);
     } else {
       lines.push(`CURRENT SCHEMA: ${isAbsent ? `${currentState.checkedFor || 'schema'} is absent` : 'Not detected'}`);
     }
@@ -717,31 +723,31 @@ ${OUTPUT_FORMAT}`;
     // Detected context for absent schema — critical for generating real values
     if (isAbsent && mec) {
       lines.push('DETECTED CONTEXT (populate schema @id, name, url, description from these):');
-      if (mec.businessName)  lines.push(`  Business Name: "${mec.businessName}"`);
-      if (mec.entityName)    lines.push(`  Entity Name: "${mec.entityName}"`);
-      if (mec.primaryTopic)  lines.push(`  Primary Topic: "${mec.primaryTopic}"`);
+      if (mec.businessName)  lines.push(`  Business Name: ${U('business_name', mec.businessName)}`);
+      if (mec.entityName)    lines.push(`  Entity Name: ${U('entity_name', mec.entityName)}`);
+      if (mec.primaryTopic)  lines.push(`  Primary Topic: ${U('primary_topic', mec.primaryTopic)}`);
       if (mec.pageIntent)    lines.push(`  Page Type: ${mec.pageIntent}`);
-      if (mec.serviceName)   lines.push(`  Service: "${mec.serviceName}"`);
+      if (mec.serviceName)   lines.push(`  Service: ${U('service_name', mec.serviceName)}`);
       lines.push('');
     }
 
     if (aiVisibilityContext?.schemaTypes?.length) {
-      lines.push(`DETECTED SCHEMA TYPES: ${aiVisibilityContext.schemaTypes.join(', ')}`);
+      lines.push(`DETECTED SCHEMA TYPES: ${U('schema_types', aiVisibilityContext.schemaTypes.join(', '))}`);
     }
-    if (contentContext?.pageTitle) lines.push(`PAGE TITLE: "${contentContext.pageTitle}"`);
+    if (contentContext?.pageTitle) lines.push(`PAGE TITLE: ${U('page_title', contentContext.pageTitle)}`);
 
     lines.push(`PAGE TYPE: ${pageContext.pageType}`);
     lines.push(`PAGE URL: ${pageContext.pageUrl}`);
     lines.push(`FRAMEWORK: ${fw !== 'unknown' ? fw : pageContext.cms || 'standard HTML'}`);
 
-    if (pageContext.canonicalUrl) lines.push(`CANONICAL URL: ${pageContext.canonicalUrl}`);
+    if (pageContext.canonicalUrl) lines.push(`CANONICAL URL: ${U('canonical_url', pageContext.canonicalUrl)}`);
     lines.push('');
 
     // Schema-specific table data (e.g. faq_schema_matches_content)
     if (currentState.tableRows?.length) {
       lines.push('SCHEMA TABLE STATE:');
       currentState.tableRows.slice(0, 8).forEach(r => {
-        lines.push(`  ${Object.entries(r).map(([k, v]) => `${k}: "${v}"`).join(' | ')}`);
+        lines.push(`  ${Object.entries(r).map(([k, v]) => `${k}: ${U(k, v)}`).join(' | ')}`);
       });
     }
 
@@ -836,7 +842,7 @@ ${OUTPUT_FORMAT}`;
 
 CONTEXT:
 PAGE URL: ${pageContext?.pageUrl || ''}
-${businessName ? `BUSINESS/BRAND NAME (from page content): "${businessName}"\n` : ''}
+${businessName ? `BUSINESS/BRAND NAME (from page content): ${U('business_name', businessName)}\n` : ''}
 ISSUE: sameas_array — the Organization schema's sameAs property is missing or incomplete.
 
 ${ANTI_HALLUCINATION_STRICT}
@@ -844,7 +850,7 @@ ${ANTI_HALLUCINATION_STRICT}
 TASK:
 For "recommendedVersion": if — and ONLY if — a REAL, explicitly confirmed social media profile URL for this exact business appears somewhere in the CONTEXT above, output that one bare URL (e.g. "https://linkedin.com/company/example") and nothing else — no quotes, no HTML, no explanation.
 If no such confirmed URL is present in the CONTEXT (this will be the normal case today), output the exact literal string: not provided in context
-  Do NOT guess a URL from the business name — "https://twitter.com/${businessName || '<name>'}" is exactly the kind of unverified guess that is forbidden, even though it looks plausible.
+  Do NOT guess a URL from the business name — "https://twitter.com/<business name>" is exactly the kind of unverified guess that is forbidden, even though it looks plausible.
 For "whyThisMatters": explain why sameAs matters for entity/brand recognition in search. If you output "not provided in context", explicitly state that the site owner must supply their own real, verified social profile URLs — Odito does not invent one.
 For "implementationCode": a full, illustrative example Organization JSON-LD snippet showing a sameAs array — this field alone may use realistic-looking EXAMPLE profile URLs, clearly for illustration, since it is documentation and is never a value Odito writes automatically.
 
@@ -900,13 +906,13 @@ ${OUTPUT_FORMAT}`;
       // For alt text generation, page topic is essential context
       if (mec) {
         lines.push('DETECTED CONTEXT (use to write contextual alt text):');
-        if (mec.primaryTopic)  lines.push(`  Page Topic: "${mec.primaryTopic}"`);
-        if (mec.businessName)  lines.push(`  Business: "${mec.businessName}"`);
+        if (mec.primaryTopic)  lines.push(`  Page Topic: ${U('primary_topic', mec.primaryTopic)}`);
+        if (mec.businessName)  lines.push(`  Business: ${U('business_name', mec.businessName)}`);
         if (mec.pageIntent)    lines.push(`  Page Type: ${mec.pageIntent}`);
-        if (mec.serviceName)   lines.push(`  Service: "${mec.serviceName}"`);
+        if (mec.serviceName)   lines.push(`  Service: ${U('service_name', mec.serviceName)}`);
         lines.push('');
       }
-      if (contentContext?.pageTitle) lines.push(`PAGE TITLE: "${contentContext.pageTitle}"`);
+      if (contentContext?.pageTitle) lines.push(`PAGE TITLE: ${U('page_title', contentContext.pageTitle)}`);
     } else if (currentState.tableRows?.length) {
       // For alt text, a tracker is not an image to describe (the resolver already drops it; this keeps the prompt safe on its own).
       const violations = issueId === 'images_missing_alt_text'
@@ -914,15 +920,15 @@ ${OUTPUT_FORMAT}`;
         : currentState.tableRows;
       lines.push(`DETECTED VIOLATIONS (${violations.length} items):`);
       violations.slice(0, 6).forEach(r => {
-        lines.push(`  ${Object.entries(r).map(([k, v]) => `${k}: "${v}"`).join(' | ')}`);
+        lines.push(`  ${Object.entries(r).map(([k, v]) => `${k}: ${U(k, v)}`).join(' | ')}`);
       });
     } else if (currentState.listItems?.length) {
       lines.push(`AFFECTED ELEMENTS:`);
-      currentState.listItems.slice(0, 8).forEach(item => lines.push(`  - ${item}`));
+      currentState.listItems.slice(0, 8).forEach(item => lines.push(`  - ${U('item', item)}`));
     } else if (currentState.rawText) {
-      lines.push(`DETECTED: "${currentState.rawText}"`);
+      lines.push(`DETECTED: ${U('current_text', currentState.rawText, 1000)}`);
     } else {
-      lines.push(`STATE: ${currentState.summary}`);
+      lines.push(`STATE: ${U('detector_summary', currentState.summary, 500)}`);
     }
     lines.push('');
 
@@ -963,7 +969,7 @@ ${OUTPUT_FORMAT}`;
       task = [
         `Generate contextual alt text for images on this page.`,
         ``,
-        `The page is about: "${topic}"`,
+        `The page is about: ${U('topic', topic)}`,
         `Alt text must describe what the image likely shows based on the page topic.`,
         `Each alt text must be: descriptive, under 125 characters, and reference the page context.`,
         ``,
@@ -1028,34 +1034,34 @@ ${OUTPUT_FORMAT}`;
       lines.push('');
       if (mec) {
         lines.push('DETECTED CONTEXT (use to generate page-specific element):');
-        if (mec.businessName)  lines.push(`  Business: "${mec.businessName}"`);
-        if (mec.entityName)    lines.push(`  Entity: "${mec.entityName}"`);
-        if (mec.primaryTopic)  lines.push(`  Primary Topic: "${mec.primaryTopic}"`);
+        if (mec.businessName)  lines.push(`  Business: ${U('business_name', mec.businessName)}`);
+        if (mec.entityName)    lines.push(`  Entity: ${U('entity_name', mec.entityName)}`);
+        if (mec.primaryTopic)  lines.push(`  Primary Topic: ${U('primary_topic', mec.primaryTopic)}`);
         if (mec.pageIntent)    lines.push(`  Page Intent: ${mec.pageIntent}`);
-        if (mec.serviceName)   lines.push(`  Service: "${mec.serviceName}"`);
+        if (mec.serviceName)   lines.push(`  Service: ${U('service_name', mec.serviceName)}`);
         if (mec.contentType)   lines.push(`  Content Type: ${mec.contentType}`);
         lines.push('');
       }
     } else if (currentState.rawText) {
-      lines.push(`CURRENT CONTENT:\n"${currentState.rawText.slice(0, 400)}"`);
+      lines.push(`CURRENT CONTENT:\n${U('current_text', currentState.rawText, 400)}`);
     } else if (currentState.tableRows?.length) {
       lines.push('DETECTED STATE:');
       currentState.tableRows.slice(0, 6).forEach(r => {
-        lines.push(`  ${Object.entries(r).map(([k, v]) => `${k}: "${v}"`).join(' | ')}`);
+        lines.push(`  ${Object.entries(r).map(([k, v]) => `${k}: ${U(k, v)}`).join(' | ')}`);
       });
     } else if (currentState.listItems?.length) {
       lines.push(`DETECTED ITEMS:`);
-      currentState.listItems.slice(0, 6).forEach(item => lines.push(`  - ${item}`));
+      currentState.listItems.slice(0, 6).forEach(item => lines.push(`  - ${U('item', item)}`));
     } else {
-      lines.push(`STATE: ${currentState.summary}`);
+      lines.push(`STATE: ${U('detector_summary', currentState.summary, 500)}`);
     }
     lines.push('');
 
-    if (contentContext?.pageTitle)     lines.push(`PAGE TITLE: "${contentContext.pageTitle}"`);
-    if (contentContext?.primaryKeyword)lines.push(`PRIMARY KEYWORD: "${contentContext.primaryKeyword}"`);
-    if (contentContext?.h1Text)        lines.push(`H1: "${contentContext.h1Text}"`);
-    if (aiVisibilityContext?.entityName) lines.push(`ENTITY: "${aiVisibilityContext.entityName}"`);
-    if (aiVisibilityContext?.schemaTypes?.length) lines.push(`DETECTED SCHEMAS: ${aiVisibilityContext.schemaTypes.join(', ')}`);
+    if (contentContext?.pageTitle)     lines.push(`PAGE TITLE: ${U('page_title', contentContext.pageTitle)}`);
+    if (contentContext?.primaryKeyword)lines.push(`PRIMARY KEYWORD: ${U('primary_keyword', contentContext.primaryKeyword)}`);
+    if (contentContext?.h1Text)        lines.push(`H1: ${U('h1_text', contentContext.h1Text)}`);
+    if (aiVisibilityContext?.entityName) lines.push(`ENTITY: ${U('entity_name', aiVisibilityContext.entityName)}`);
+    if (aiVisibilityContext?.schemaTypes?.length) lines.push(`DETECTED SCHEMAS: ${U('schema_types', aiVisibilityContext.schemaTypes.join(', '))}`);
 
     lines.push(`PAGE TYPE: ${pageContext.pageType}`);
     lines.push(`PAGE URL: ${pageContext.pageUrl}`);
@@ -1070,11 +1076,11 @@ ${OUTPUT_FORMAT}`;
     if (isAbsent && mec?.isRich) {
       const entity = mec.entityName || mec.businessName || 'the organization';
       taskVariant = [
-        `Generate the specific ${obj.target} for "${entity}" using DETECTED CONTEXT above.`,
+        `Generate the specific ${obj.target} for ${U('entity', entity)} using DETECTED CONTEXT above.`,
         ``,
         `For "recommendedVersion": the actual generated element — real content, not instructions.`,
         `  Do NOT write: "Add [element] for your business"`,
-        `  DO write: The actual element populated with "${entity}" data from DETECTED CONTEXT.`,
+        `  DO write: The actual element populated with ${U('entity', entity)} data from DETECTED CONTEXT.`,
         `For "implementationCode": the complete, copy-paste ready implementation.`,
       ].join('\n');
     } else if (pm === PROMPT_MODE.CONTENT_REWRITE) {
@@ -1133,35 +1139,35 @@ ${OUTPUT_FORMAT}`;
     } else if (currentState.tableRows?.length) {
       lines.push('DETECTED STATE:');
       currentState.tableRows.slice(0, 6).forEach(r => {
-        lines.push(`  ${Object.entries(r).map(([k, v]) => `${k}: "${v}"`).join(' | ')}`);
+        lines.push(`  ${Object.entries(r).map(([k, v]) => `${k}: ${U(k, v)}`).join(' | ')}`);
       });
     } else if (currentState.listItems?.length) {
       lines.push('DETECTED ITEMS:');
-      currentState.listItems.slice(0, 5).forEach(i => lines.push(`  - ${i}`));
+      currentState.listItems.slice(0, 5).forEach(i => lines.push(`  - ${U('item', i)}`));
     } else if (currentState.rawText) {
-      lines.push(`CURRENT: "${currentState.rawText.slice(0, 300)}"`);
+      lines.push(`CURRENT: ${U('current_text', currentState.rawText, 300)}`);
     } else {
-      lines.push(`STATE: ${currentState.summary}`);
+      lines.push(`STATE: ${U('detector_summary', currentState.summary, 500)}`);
     }
     lines.push('');
 
     // ── Entity context — ONLY supply what was actually provided ───────────
     if (entityContext) {
       lines.push('ENTITY CONTEXT (use ONLY these values — do NOT invent additional details):');
-      if (entityContext.businessName)      lines.push(`  Business Name: "${entityContext.businessName}"`);
-      if (entityContext.address)           lines.push(`  Address: "${entityContext.address}"`);
-      if (entityContext.phone)             lines.push(`  Phone: "${entityContext.phone}"`);
-      if (entityContext.authorName)        lines.push(`  Author Name: "${entityContext.authorName}"`);
-      if (entityContext.authorCredentials) lines.push(`  Author Credentials: "${entityContext.authorCredentials}"`);
-      if (entityContext.entityType)        lines.push(`  Entity Type: ${entityContext.entityType}`);
-      if (entityContext.sameasUrls?.length)lines.push(`  SameAs URLs: ${entityContext.sameasUrls.slice(0, 4).join(', ')}`);
+      if (entityContext.businessName)      lines.push(`  Business Name: ${U('business_name', entityContext.businessName)}`);
+      if (entityContext.address)           lines.push(`  Address: ${U('address', entityContext.address)}`);
+      if (entityContext.phone)             lines.push(`  Phone: ${U('phone', entityContext.phone)}`);
+      if (entityContext.authorName)        lines.push(`  Author Name: ${U('author_name', entityContext.authorName)}`);
+      if (entityContext.authorCredentials) lines.push(`  Author Credentials: ${U('author_credentials', entityContext.authorCredentials)}`);
+      if (entityContext.entityType)        lines.push(`  Entity Type: ${U('entity_type', entityContext.entityType)}`);
+      if (entityContext.sameasUrls?.length)lines.push(`  SameAs URLs: ${U('sameas_urls', entityContext.sameasUrls.slice(0, 4).join(', '))}`);
       if (!Object.values(entityContext).some(Boolean)) {
         lines.push('  (no entity context provided — instruct user to gather this data)');
       }
     } else if (isAbsent && mec?.businessName) {
       // Inferred business name from title/domain can seed the implementation guidance
       lines.push('INFERRED CONTEXT (derived from page title/URL — verify before use):');
-      lines.push(`  Inferred Business Name: "${mec.businessName}"`);
+      lines.push(`  Inferred Business Name: ${U('business_name', mec.businessName)}`);
       if (mec.pageIntent) lines.push(`  Page Type: ${mec.pageIntent}`);
       lines.push('  NOTE: Verify these values with the actual business records before implementing.');
     } else {
@@ -1229,38 +1235,38 @@ ${OUTPUT_FORMAT}`;
       lines.push('');
       if (mec) {
         lines.push('DETECTED CONTEXT (use to generate page-specific content):');
-        if (mec.businessName)  lines.push(`  Business: "${mec.businessName}"`);
-        if (mec.primaryTopic)  lines.push(`  Primary Topic: "${mec.primaryTopic}"`);
+        if (mec.businessName)  lines.push(`  Business: ${U('business_name', mec.businessName)}`);
+        if (mec.primaryTopic)  lines.push(`  Primary Topic: ${U('primary_topic', mec.primaryTopic)}`);
         if (mec.pageIntent)    lines.push(`  Page Intent: ${mec.pageIntent}`);
-        if (mec.serviceName)   lines.push(`  Service: "${mec.serviceName}"`);
+        if (mec.serviceName)   lines.push(`  Service: ${U('service_name', mec.serviceName)}`);
         if (mec.contentType)   lines.push(`  Content Type: ${mec.contentType}`);
         lines.push('');
       }
     } else if (currentState.rawText) {
-      lines.push(`CURRENT CONTENT:\n"${currentState.rawText.slice(0, 400)}"`);
+      lines.push(`CURRENT CONTENT:\n${U('current_text', currentState.rawText, 400)}`);
     } else if (currentState.listItems?.length) {
       lines.push('CURRENT ITEMS:');
-      currentState.listItems.slice(0, 5).forEach(i => lines.push(`  - ${i}`));
+      currentState.listItems.slice(0, 5).forEach(i => lines.push(`  - ${U('item', i)}`));
     } else if (currentState.measurement?.value != null) {
       lines.push(`CURRENT COUNT: ${currentState.measurement.value} ${currentState.measurement.unit || ''}`);
       if (currentState.measurement.threshold) lines.push(`TARGET: ≥${currentState.measurement.threshold}`);
     } else {
-      lines.push(`STATE: ${currentState.summary}`);
+      lines.push(`STATE: ${U('detector_summary', currentState.summary, 500)}`);
     }
     lines.push('');
 
     // ── AEO context ───────────────────────────────────────────────────────
     if (aeoContext) {
       if (aeoContext.faqCount != null) lines.push(`CURRENT FAQ COUNT: ${aeoContext.faqCount}`);
-      if (aeoContext.h2List?.length)   lines.push(`CURRENT H2 HEADINGS: ${aeoContext.h2List.slice(0, 5).join(' | ')}`);
+      if (aeoContext.h2List?.length)   lines.push(`CURRENT H2 HEADINGS: ${U('h2_headings', aeoContext.h2List.slice(0, 5).join(' | '))}`);
       if (aeoContext.hasStepStructure != null) lines.push(`HAS STEP STRUCTURE: ${aeoContext.hasStepStructure}`);
       if (aeoContext.readabilityScore != null) lines.push(`READABILITY SCORE: ${aeoContext.readabilityScore}`);
       if (aeoContext.avgParagraphLength != null) lines.push(`AVG PARAGRAPH LENGTH: ${aeoContext.avgParagraphLength} lines`);
     }
 
-    if (contentContext?.pageTitle)     lines.push(`PAGE TITLE: "${contentContext.pageTitle}"`);
-    if (contentContext?.primaryKeyword)lines.push(`PRIMARY KEYWORD: "${contentContext.primaryKeyword}"`);
-    if (contentContext?.h1Text)        lines.push(`H1: "${contentContext.h1Text}"`);
+    if (contentContext?.pageTitle)     lines.push(`PAGE TITLE: ${U('page_title', contentContext.pageTitle)}`);
+    if (contentContext?.primaryKeyword)lines.push(`PRIMARY KEYWORD: ${U('primary_keyword', contentContext.primaryKeyword)}`);
+    if (contentContext?.h1Text)        lines.push(`H1: ${U('h1_text', contentContext.h1Text)}`);
     lines.push('');
     lines.push(`PAGE TYPE: ${pageContext.pageType}`);
     lines.push(`FRAMEWORK: ${fw !== 'unknown' ? fw : pageContext.cms || 'HTML'}`);
@@ -1272,21 +1278,21 @@ ${OUTPUT_FORMAT}`;
     const context = lines.join('\n');
 
     // Task variant by issue — richer instructions when absent + rich context
-    const pageRef = contentContext?.pageTitle
-      || (mec?.primaryTopic && mec?.businessName ? `"${mec.primaryTopic} - ${mec.businessName}"` : null)
-      || mec?.primaryTopic
+    const pageRef = (contentContext?.pageTitle ? U('page_title', contentContext.pageTitle) : null)
+      || (mec?.primaryTopic && mec?.businessName ? `${U('primary_topic', mec.primaryTopic)} - ${U('business_name', mec.businessName)}` : null)
+      || (mec?.primaryTopic ? U('primary_topic', mec.primaryTopic) : null)
       || pageContext.pageUrl;
 
     let task;
     if (issueId === 'faq_section_5_to_10_questions') {
       const topicRef = mec?.serviceName || mec?.primaryTopic || contentContext?.pageTitle || 'this topic';
-      const bizRef   = mec?.businessName ? ` about ${mec.businessName}` : '';
+      const bizRef   = mec?.businessName ? ` about ${U('business_name', mec.businessName)}` : '';
       task = [
         `Generate 5-8 specific FAQ question-and-answer pairs for the page: ${pageRef}`,
         ``,
         `Questions must be:`,
         `  - Phrased naturally (as a real user would ask a voice assistant or Google)`,
-        `  - Specific to "${topicRef}"${bizRef} — NOT generic`,
+        `  - Specific to ${U('topic', topicRef)}${bizRef} — NOT generic`,
         `  - Covering different angles: what, how, why, cost, process, benefits`,
         ``,
         `Answers must be:`,
@@ -1303,7 +1309,7 @@ ${OUTPUT_FORMAT}`;
       task = `Write a direct answer opening paragraph (50-70 words) for: ${pageRef}. It must directly answer the page's primary topic in the first sentence, then expand with 2-3 supporting sentences. No preamble — answer first, context second.`;
     } else if (issueId === 'step_by_step_content') {
       const topicRef = mec?.serviceName || mec?.primaryTopic || 'the page topic';
-      task = `Structure the content as numbered steps for "${topicRef}". Provide 4-7 specific numbered steps. Each step must have a clear action verb and be concrete — not generic advice like "research your options".`;
+      task = `Structure the content as numbered steps for ${U('topic', topicRef)}. Provide 4-7 specific numbered steps. Each step must have a clear action verb and be concrete — not generic advice like "research your options".`;
     } else {
       task = `Improve this page for Answer Engine Optimization. The fix must be specific to ${pageRef} — not generic AEO advice.`;
     }

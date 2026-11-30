@@ -106,7 +106,9 @@ export function assessCoverage(summary, outcome) {
     // it returned every result the SERP reports (se_results_count); or Google ran out of pages (fewer result pages than the depth needs).
     // Otherwise the response does not say why fewer came back, so the depth is not established ('short').
     const req = summary.requestedDepth;
-    const reachedDepth = Number.isFinite(req) && (summary.organicCount >= req || (Number.isFinite(summary.deepestOrganicRank) && summary.deepestOrganicRank >= req));
+    // depth counts EVERY SERP item (local pack, AI overview, ... take slots), so a complete task whose items reached the depth DID read the
+    // SERP that far even with fewer organic positions (2026-11-30 diagnosis: depth 10 -> 11 items, 8 organic; depth 50 -> 51 items, 48 organic).
+    const reachedDepth = Number.isFinite(req) && (summary.organicCount >= req || summary.itemsCount >= req || (Number.isFinite(summary.deepestOrganicRank) && summary.deepestOrganicRank >= req));
     const returnedAll = Number.isFinite(summary.seResultsCount) && summary.seResultsCount > 0 && summary.organicCount >= summary.seResultsCount;
     const outOfPages = Number.isFinite(req) && Number.isFinite(summary.pagesCount) && summary.pagesCount > 0 && summary.pagesCount < Math.ceil(req / 10);
     resultCompleteness = reachedDepth || returnedAll || outOfPages ? 'full' : 'short';

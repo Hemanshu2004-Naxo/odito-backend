@@ -127,6 +127,8 @@ function classifyBridgeResponse(status, data) {
     }[reason] || 'The live value on WordPress changed since this fix was reviewed. Refresh and try again.';
     const conflict = new WordPressConnectionError('CONFLICT', text, 409);
     conflict.reason = reason;
+    // Bridge 1.7.0 SEO compare-and-set answers with the value it found instead (kept on the error, never logged by this file).
+    if (typeof data?.data?.current === 'string' && data.data.current.length <= 5000) conflict.current = data.data.current;
     return conflict;
   }
   if (status === 409) {
@@ -257,11 +259,14 @@ async function readSeoData(connection, postId) {
  * re-validates server-side regardless, so an unexpected value here is
  * rejected by WordPress itself, never silently accepted.
  */
-async function writeSeoField(connection, postId, field, value) {
+async function writeSeoField(connection, postId, field, value, { expected } = {}) {
+  // `expected` (Bridge 1.7.0+, optional): the write happens only if the stored value still equals it exactly
+  // ('' for an absent value); otherwise the Bridge answers 409 odito_conflict and nothing is written. Every existing
+  // caller passes no options, so their requests are byte-for-byte unchanged.
   const data = await bridgeRequest(connection, {
     method: 'PUT',
     path: seoPath(postId),
-    data: { field, value },
+    data: expected === undefined ? { field, value } : { field, value, expected },
   });
   return {
     provider: data.provider || 'none',
@@ -330,6 +335,13 @@ async function writeFaqSchema(connection, postId, schema) {
     path: faqSchemaPath(postId),
     data: { schema },
   });
+  const pairs = data?.schema ? parseFaqPageJsonLd(data.schema, { stripHtml: true }) : null;
+  return { pairs: pairs?.length ? pairs : null };
+}
+
+/** Bridge 1.7.0: removes the Bridge's FAQ schema for a post. Idempotent. @returns {Promise<{pairs: null|Array}>} what is stored afterwards */
+async function deleteFaqSchema(connection, postId) {
+  const data = await bridgeRequest(connection, { method: 'DELETE', path: faqSchemaPath(postId) });
   const pairs = data?.schema ? parseFaqPageJsonLd(data.schema, { stripHtml: true }) : null;
   return { pairs: pairs?.length ? pairs : null };
 }
@@ -484,6 +496,7 @@ export default {
   writeSeoField,
   readFaqSchema,
   writeFaqSchema,
+  deleteFaqSchema,
   readRatingSchema,
   writeRatingSchema,
   toLegacySeoShape,

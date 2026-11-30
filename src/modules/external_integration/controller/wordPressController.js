@@ -49,16 +49,19 @@ function firstValidationError(req, res) {
   return res.status(400).json(ResponseUtil.validationError(errors.array(), errors.array()[0].msg));
 }
 
+// Every handler below acts on req.projectId: the one project ID that
+// validateProjectAccess() resolved and checked ownership of. Never re-read
+// projectId from req.query/req.body here — a request can carry it in both,
+// and the middleware's check only covers the ID it resolved.
+
 // POST /api/wordpress/connect
-// projectId travels in the body — ownership already validated by
-// validateProjectAccess() middleware before this handler runs.
 export async function connectWordPress(req, res) {
   try {
     if (firstValidationError(req, res)) return;
 
-    const { projectId, siteUrl, username, applicationPassword } = req.body;
+    const { siteUrl, username, applicationPassword } = req.body;
     const status = await wordPressService.connectWordPress({
-      projectId,
+      projectId: req.projectId,
       userId: req.user._id,
       siteUrl,
       username,
@@ -76,7 +79,7 @@ export async function getConnectionStatus(req, res) {
   try {
     if (firstValidationError(req, res)) return;
 
-    const status = await wordPressService.getConnectionStatus(req.query.projectId);
+    const status = await wordPressService.getConnectionStatus(req.projectId);
     return res.status(200).json(ResponseUtil.success(status, 'WordPress connection status retrieved'));
   } catch (error) {
     return handleError(res, error, 'Failed to fetch WordPress connection status');
@@ -88,7 +91,7 @@ export async function verifyConnection(req, res) {
   try {
     if (firstValidationError(req, res)) return;
 
-    const status = await wordPressService.verifyWordPressConnection(req.body.projectId);
+    const status = await wordPressService.verifyWordPressConnection(req.projectId);
     return res.status(200).json(ResponseUtil.success(status, 'WordPress connection verified'));
   } catch (error) {
     return handleError(res, error, 'Failed to verify WordPress connection');
@@ -100,7 +103,7 @@ export async function disconnectConnection(req, res) {
   try {
     if (firstValidationError(req, res)) return;
 
-    await wordPressService.disconnectWordPress(req.query.projectId);
+    await wordPressService.disconnectWordPress(req.projectId);
     return res.status(200).json(ResponseUtil.deleted('WordPress disconnected successfully'));
   } catch (error) {
     return handleError(res, error, 'Failed to disconnect WordPress');
@@ -117,7 +120,7 @@ export async function getCapabilities(req, res) {
   try {
     if (firstValidationError(req, res)) return;
 
-    const capabilities = await wordPressSeoDataService.getCapabilities(req.query.projectId);
+    const capabilities = await wordPressSeoDataService.getCapabilities(req.projectId);
     return res.status(200).json(ResponseUtil.success(capabilities, 'WordPress SEO capabilities retrieved'));
   } catch (error) {
     return handleError(res, error, 'Failed to fetch WordPress SEO capabilities');
@@ -132,7 +135,7 @@ export async function getPageSeoData(req, res) {
   try {
     if (firstValidationError(req, res)) return;
 
-    const data = await wordPressSeoDataService.getPageSeoData(req.query.projectId, req.query.pageUrl);
+    const data = await wordPressSeoDataService.getPageSeoData(req.projectId, req.query.pageUrl);
     if (!data) {
       return res.status(200).json(ResponseUtil.success(null, 'This URL could not be resolved to a WordPress post or page'));
     }
@@ -149,7 +152,7 @@ export async function getPageResolution(req, res) {
   try {
     if (firstValidationError(req, res)) return;
 
-    const data = await wordPressSeoDataService.getPageResolution(req.query.projectId, req.query.pageUrl);
+    const data = await wordPressSeoDataService.getPageResolution(req.projectId, req.query.pageUrl);
     return res.status(200).json(ResponseUtil.success(data, 'WordPress page resolution retrieved'));
   } catch (error) {
     return handleError(res, error, 'Failed to resolve the page in WordPress');
@@ -165,7 +168,7 @@ export async function getH1Context(req, res) {
     if (firstValidationError(req, res)) return;
 
     const data = await wordPressSeoFixService.readH1Context({
-      projectId: req.query.projectId,
+      projectId: req.projectId,
       pageUrl: req.query.pageUrl,
       recommended: req.query.recommended,
     });
@@ -184,7 +187,7 @@ export async function getSiteSchema(req, res) {
   try {
     if (firstValidationError(req, res)) return;
 
-    const data = await wordPressSeoDataService.getSiteSchema(req.query.projectId);
+    const data = await wordPressSeoDataService.getSiteSchema(req.projectId);
     return res.status(200).json(ResponseUtil.success(data, 'Live WordPress site schema retrieved'));
   } catch (error) {
     return handleError(res, error, 'Failed to fetch live WordPress site schema');

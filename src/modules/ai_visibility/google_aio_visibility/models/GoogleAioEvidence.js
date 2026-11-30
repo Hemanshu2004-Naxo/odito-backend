@@ -25,6 +25,56 @@ const referenceSchema = new mongoose.Schema({
   isOwned: { type: Boolean, default: false },
 }, { _id: false });
 
+/**
+ * The Claude part of an evidence document (present only for runs that also asked Claude): same question, answered by Claude with web
+ * search. Its own status vocabulary: pending | running | succeeded | failed | skipped. It never changes the Google part above.
+ */
+// A page Claude FOUND while searching (not necessarily cited). Stored apart from `references` (the cited sources) and never counted as one.
+const searchResultSchema = new mongoose.Schema({
+  url: { type: String, required: true },
+  normalizedUrl: { type: String, default: null },
+  host: { type: String, default: null },
+  domain: { type: String, default: null },
+  title: { type: String, default: null },
+  snippet: { type: String, default: null },
+  publishedAt: { type: Date, default: null },
+}, { _id: false });
+
+const claudeSchema = new mongoose.Schema({
+  status: { type: String, enum: ['pending', 'running', 'succeeded', 'failed', 'skipped'], default: 'pending' },
+  lockedBy: { type: String, default: null },
+  attempts: { type: Number, default: 0 },
+  modelName: { type: String, default: null },
+  text: { type: String, default: null },
+  markdown: { type: String, default: null },
+  references: { type: [referenceSchema], default: [] },
+  rejectedReferences: { type: Number, default: 0 },
+  fanOutQueries: { type: [String], default: [] },
+  // `default: undefined`: an answer captured BEFORE found pages were recorded has no field at all (unknown), which is not the same as an empty list.
+  searchResults: { type: [searchResultSchema], default: undefined },
+  searchResultsRejected: { type: Number, default: 0 },
+  rawSearchResults: { type: [mongoose.Schema.Types.Mixed], default: undefined }, // the provider's search_results as received (plain values, capped)
+  usage: { type: mongoose.Schema.Types.Mixed, default: null }, // inputTokens, outputTokens, webSearchCalls
+  datetime: { type: Date, default: null },
+  analysis: { type: mongoose.Schema.Types.Mixed, default: null },
+  analysisVersion: { type: String, default: null },
+  analysisStatus: { type: String, enum: ['analysed', 'failed', null], default: null },
+  request: { type: mongoose.Schema.Types.Mixed, default: null }, // body sent minus the prompt; never a credential
+  providerRequestId: { type: String, default: null },
+  cost: { type: Number, default: null },
+  costStatus: { type: String, enum: ['reported', 'unknown'], default: 'unknown' },
+  costUnit: { type: String, default: null },
+  diagnostics: { type: mongoose.Schema.Types.Mixed, default: null },
+  skipCause: { type: String, default: null },
+  errorCode: { type: String, default: null },
+  errorClass: { type: String, default: null },
+  retryable: { type: Boolean, default: null },
+  startedAt: { type: Date, default: null },
+  completedAt: { type: Date, default: null },
+  durationMs: { type: Number, default: null },
+  retryHistory: { type: [mongoose.Schema.Types.Mixed], default: [] },
+}, { _id: false });
+
 const evidenceSchema = new mongoose.Schema({
   provider: { type: String, enum: ['google_aio'], default: 'google_aio', required: true },
   runId: { type: mongoose.Schema.Types.ObjectId, ref: 'GoogleAioRun', required: true },
@@ -87,6 +137,8 @@ const evidenceSchema = new mongoose.Schema({
   retainUntil: { type: Date, default: null },
   // Earlier failures of this question that were retried (kept so a retry never erases the diagnostics).
   retryHistory: { type: [mongoose.Schema.Types.Mixed], default: [] },
+  // Claude's answer to the same question (null for a run that did not ask Claude).
+  claude: { type: claudeSchema, default: null },
 }, { collection: 'google_aio_visibility_evidence', timestamps: true });
 
 evidenceSchema.index({ runId: 1, questionId: 1 }, { unique: true, name: 'unique_google_aio_evidence_per_run_question' });

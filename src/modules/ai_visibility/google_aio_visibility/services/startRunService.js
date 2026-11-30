@@ -6,6 +6,7 @@ import { getGoogleAioConfig, QUESTIONS_PER_RUN } from '../config/googleAioConfig
 import { selectQuestions, QuestionSelectionError } from '../selection/questionSelection.js';
 import { resolveLocation, LocationConfigError } from '../location/locationResolver.js';
 import { buildSerpSettings, RequestConfigError } from '../provider/requestBuilder.js';
+import { getClaudeConfig, CLAUDE_ENDPOINT_PATH } from '../claude/claudeConfig.js';
 import * as runs from './runService.js';
 import { emitGoogleAioEvent } from './events.js';
 import { kick } from '../workers/runWorker.js';
@@ -77,8 +78,11 @@ export async function previewRun({ projectId, questionIds = null, device = 'desk
 /** DataForSEO language codes are primary subtags ("en", "hi"). The set's language is what the questions are actually written in. */
 const languageOf = (set, profile) => String(set.language || profile.market.language || 'en').toLowerCase().slice(0, 2);
 
-export async function startManualRun({ projectId, userId, questionIds = null, device = 'desktop' }, deps = {}) {
+export async function startManualRun({ projectId, userId, questionIds = null, device = 'desktop', includeClaude = false }, deps = {}) {
   const config = deps.config || getGoogleAioConfig();
+  // Claude is an opt-in add-on (five more paid requests). If the operator has switched it off, the run is simply a Google-only run.
+  const claudeConfig = deps.claudeConfig || getClaudeConfig();
+  const useClaude = Boolean(includeClaude) && claudeConfig.allowed;
   const now = deps.now || (() => new Date());
   if (!config.enabled) return refuse('DISABLED');
 
@@ -99,11 +103,13 @@ export async function startManualRun({ projectId, userId, questionIds = null, de
     policy: {
       questionsPerRun: QUESTIONS_PER_RUN, endpoint: 'serp/google/organic/live/advanced', maxRetries: config.maxRetries, timeoutMs: config.timeoutMs,
       maxConcurrentQuestions: config.maxConcurrentQuestions, maxRunCost: config.maxRunCost, costUnit: config.costUnit,
+      claude: useClaude ? { endpoint: CLAUDE_ENDPOINT_PATH, model: claudeConfig.modelName, maxOutputTokens: claudeConfig.maxOutputTokens, temperature: claudeConfig.temperature, webSearch: claudeConfig.webSearch } : null,
     },
+    options: { claude: useClaude },
   }, { Model: deps.Model });
   if (!created.created) return refuse('ACTIVE_RUN_EXISTS', { run: created.activeRun });
 
-  LoggerUtil.info('Google AI Overview visibility: run queued', { projectId: String(projectId), device: serp.device, locationCode: serp.locationCode, questions: QUESTIONS_PER_RUN });
+  LoggerUtil.info('Google AI Overview visibility: run queued', { projectId: String(projectId), device: serp.device, locationCode: serp.locationCode, questions: QUESTIONS_PER_RUN, claude: useClaude });
   (deps.emit || emitGoogleAioEvent)('started', created.run);
   (deps.kick || kick)(String(created.run._id));
   return { scheduled: true, reason: null, run: created.run };

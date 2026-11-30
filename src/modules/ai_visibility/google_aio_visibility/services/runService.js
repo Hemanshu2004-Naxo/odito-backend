@@ -17,11 +17,11 @@ const oid = (v) => (v instanceof mongoose.Types.ObjectId ? v : new mongoose.Type
  * Create a queued run. The partial unique index refuses a second active run for the project.
  * @returns {Promise<{created:true,run:object}|{created:false,activeRun:object}>}
  */
-export async function createRun({ projectId, userId, questionSetId, questionSetVersion, selectionMode, questionSnapshot, serp, policy }, { Model = GoogleAioRun } = {}) {
+export async function createRun({ projectId, userId, questionSetId, questionSetVersion, selectionMode, questionSnapshot, serp, policy, options = null }, { Model = GoogleAioRun } = {}) {
   try {
     const doc = await Model.create({
       projectId: oid(projectId), userId: oid(userId), questionSetId: oid(questionSetId), questionSetVersion, selectionMode,
-      questionSnapshot, serp, policy,
+      questionSnapshot, serp, policy, options: { claude: Boolean(options?.claude) },
       status: 'queued',
       progress: { completed: 0, total: questionSnapshot.length, stage: 'queued' },
       questionStats: { total: questionSnapshot.length, succeeded: 0, failed: 0, skipped: 0, pending: questionSnapshot.length },

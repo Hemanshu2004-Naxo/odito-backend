@@ -310,7 +310,8 @@ describe('renderSchemaEvidence — what the model is shown', () => {
   test('a verified logo is shown with measured dimensions; the existing @id is to be reused', () => {
     const ev = applyImageProbes(build('organization_schema'), [probeOk(REAL_LOGO, { width: 178, height: 59 })]);
     const text = renderSchemaEvidence(ev);
-    assert.match(text, new RegExp(`Logo: VERIFIED "${REAL_LOGO.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
+    // Site values are wrapped in <untrusted_evidence> (utils/untrustedText.js); the JSON-quoted value is unchanged inside.
+    assert.match(text, new RegExp(`Logo: VERIFIED <untrusted_evidence label="schema_value">"${REAL_LOGO.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"</untrusted_evidence>`));
     assert.match(text, /measured 178x59px/);
     assert.match(text, /do NOT create a second Organization/);
     assert.match(text, new RegExp(`@id "${ORG_ID.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
@@ -318,7 +319,7 @@ describe('renderSchemaEvidence — what the model is shown', () => {
 
   test('contact facts are shown only when the site already publishes them', () => {
     const text = renderSchemaEvidence(applyImageProbes(build('organization_schema'), []));
-    assert.match(text, /telephone=\+918447637606/);
+    assert.match(text, /telephone=<untrusted_evidence label="schema_value">\+918447637606<\/untrusted_evidence>/);
     assert.match(text, /NOT AVAILABLE \(omit; never invent\)/);
     const bare = renderSchemaEvidence(applyImageProbes(build('organization_schema', aboutPageData({ structured_data: [], images: [] })), []));
     assert.doesNotMatch(bare, /Already published by the site/);

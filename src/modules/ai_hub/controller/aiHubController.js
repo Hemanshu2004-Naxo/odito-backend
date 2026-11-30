@@ -21,17 +21,12 @@ function deriveBotStatuses(crawlability) {
  * Guard against an impossible (pages_affected > applicable_pages) state
  * before it reaches the API response.
  *
- * Root cause this catches: `GEO_RULE_APPLICABLE_TYPES` below is a Node-side
- * approximation of which pages a rule applies to (by `page_type`), built
- * independently of the Python rule evaluator that actually decided which
- * pages get an `ai_issues` document. For the single-page-type rules
- * (GEO-S1..S5) these two classifications disagree in production — e.g. on
- * a real audited project, GEO-S4 ("product" page rule) had 118 pages
- * flagged as failing while the page_type census found 0 pages typed
- * "product", producing a nonsensical "118 / 0" in the UI. The `lb`-mapped
- * rules (GEO-059..GEO-G3) do not exhibit this — their applicable-page
- * classification does agree with the real data — so this only ever fires
- * for the rules where it's actually needed.
+ * History: the GEO hub used to approximate applicability in Node from
+ * `page_type` (GEO-S4 once showed "118 / 0"). Applicable pages now come from
+ * Python's own per-page results in ai_scores (geoRuleStatsFromScores), so
+ * this should no longer fire; it stays as a guard rail for the remaining way
+ * the two sources can disagree: ai_issues is read for the snapshot job while
+ * ai_scores holds the current state per URL.
  *
  * Never clamps `pages_affected` (the real, correct count) or inflates
  * `applicable_pages` to make them agree — an unreliable denominator is
@@ -206,6 +201,29 @@ export const getAISOHubIssueDetail = async (req, res) => {
 
 // ── AEO Hub controllers ───────────────────────────────────────────────────────
 
+/** At most this many pages are listed in "Are your pages answer-ready?" (the totals still count every page). */
+export const AEO_PAGE_ROWS_MAX = 500;
+
+/**
+ * One page's four answer-engine checks, from its ai_pages document. Pure. 'yes' | 'partly' | 'no':
+ *  - answer_first: a direct answer in the first 60 words (content.has_direct_answer)
+ *  - faq_section:  questions and answers visible on the page
+ *  - faq_schema:   FAQ markup present; 'partly' when some of its questions are not visible on the page (answer engines ignore those)
+ *  - voice:        speakable markup present
+ */
+export function toAeoPageRow(doc) {
+  const faq = doc.faq ?? {};
+  const h1 = Array.isArray(doc.content?.h1) ? doc.content.h1[0] : doc.content?.h1;
+  return {
+    url: doc.url,
+    title: typeof h1 === 'string' && h1.trim() ? h1.trim() : null,
+    answer_first: doc.content?.has_direct_answer === true ? 'yes' : 'no',
+    faq_section: faq.visible_present === true || (faq.visible_qa_count ?? 0) > 0 ? 'yes' : 'no',
+    faq_schema: faq.schema_present === true ? (faq.all_matched === true ? 'yes' : 'partly') : 'no',
+    voice: doc.schema?.speakable ? 'yes' : 'no',
+  };
+}
+
 // GET /api/aeo-hub/:projectId
 export const getAEOHubData = async (req, res) => {
   const { projectId } = req.params;
@@ -289,6 +307,13 @@ export const getAEOHubData = async (req, res) => {
         { projection: { evidence: 1, recommendation: 1 } },
       ).toArray(),
     ]);
+
+    // ── Per-page answer readiness (yes / partly / no per check) ──────────────
+    const pageDocs = await db.collection('ai_pages')
+      .find({ project_id: pid, job_id: jobId }, { projection: { url: 1, 'content.h1': 1, 'content.has_direct_answer': 1, faq: 1, 'schema.speakable': 1 } })
+      .limit(AEO_PAGE_ROWS_MAX)
+      .toArray();
+    const aeoPageRows = pageDocs.map(toAeoPageRow);
 
     // ── Issue Distribution ───────────────────────────────────────────────────
     const issueDist = { total: 0, critical: 0, high: 0, medium: 0, low: 0 };
@@ -438,6 +463,10 @@ export const getAEOHubData = async (req, res) => {
 
         issue_distribution: issueDist,
         faq_opportunities:  faqOpportunities,
+
+        // Per page: the four things answer engines look for, from the same audit job (ai_pages). Bounded.
+        pages: aeoPageRows,
+        pages_total: pageCount,
       },
     });
   } catch (err) {
@@ -574,13 +603,24 @@ export const getAEOHubIssues = async (req, res) => {
 
 // ── GEO Hub controllers ───────────────────────────────────────────────────────
 
+// Rule IDs the Python pipeline no longer evaluates (python_workers/.../ai_v2/rules/retired.py — keep in sync).
+// Older audit snapshots can still hold ai_issues under them; they are never shown as actionable findings.
+//   GEO-G3 AggregateRating Schema Missing: a business's own LocalBusiness/Organization reviews are self-serving
+//          and not eligible for review snippets, so their absence is not an issue.
+export const RETIRED_GEO_RULE_IDS = Object.freeze(['GEO-G3']);
+export const isRetiredGeoRule = (ruleId) => RETIRED_GEO_RULE_IDS.includes(ruleId);
+/** ai_issues match for one GEO snapshot, excluding retired rules. */
+export const geoIssueMatch = (pid, jobId, extra = {}) => ({
+  project_id: pid, job_id: jobId, hub: 'geo', ...extra,
+  ...(extra.rule_id === undefined ? { rule_id: { $nin: [...RETIRED_GEO_RULE_IDS] } } : {}),
+});
+
 const GEO_SIGNAL_META = {
   'GEO-059': { id: 'lb_schema',  label: 'LocalBusiness Schema' },
   'GEO-060': { id: 'geocoords',  label: 'Geo Coordinates'      },
   'GEO-061': { id: 'hours',      label: 'Opening Hours'        },
   'GEO-G1':  { id: 'nap',        label: 'NAP Consistency'      },
   'GEO-G2':  { id: 'same_as',    label: 'SameAs Links'         },
-  'GEO-G3':  { id: 'org_schema', label: 'Aggregate Rating'     },
 };
 
 const GEO_SIGNAL_RULE_IDS = Object.keys(GEO_SIGNAL_META);
@@ -591,9 +631,55 @@ const GEO_KG_CARD_META = {
   brand_corroboration:   { label: 'Brand Corroboration',      subtitle: 'Third-party validation',     accent: 'cyan'      },
 };
 
-// Page types where LocalBusiness rules (GEO-059/060/061/062/063 and GEO-G1/G2/G3) apply.
-// Mirrors _GEO_LB_SKIP in page_type_matrix.py — update both files when adding page types.
-const GEO_LB_APPLICABLE_TYPES = ['homepage', 'contact', 'location', 'about'];
+/**
+ * Per-rule applicability for the GEO hub, read from ai_scores (pure).
+ *
+ * `ai_scores.hubs.geo.cards.*.rules.<rule_id>.result` (PASS / FAIL / SKIPPED) is written by the same
+ * registry.evaluate_page() call that writes ai_issues, so it is Python's own decision about which pages a
+ * rule applies to — page eligibility (live, canonical, business-location page), not page_type. The GEO hub
+ * previously re-derived that in Node from page_type (homepage/contact/location/about + generic pages with
+ * LocalBusiness schema), which disagreed with Python as soon as eligibility stopped being a page-type
+ * question (on the Krishna Eye Centre snapshot: ~129 "applicable" pages vs the 4 Python evaluates).
+ * Same approach as the AEO hub's ruleStats. Retired rules are ignored.
+ *
+ * @returns {Record<string, {applicable:number, passed:number, failing:number, failing_urls:string[]}>}
+ */
+export function geoRuleStatsFromScores(scoreDocs) {
+  const stats = {};
+  for (const doc of scoreDocs ?? []) {
+    for (const card of Object.values(doc?.hubs?.geo?.cards ?? {})) {
+      for (const [ruleId, rule] of Object.entries(card?.rules ?? {})) {
+        if (isRetiredGeoRule(ruleId) || !rule || rule.result === 'SKIPPED') continue;
+        const s = (stats[ruleId] ??= { applicable: 0, passed: 0, failing: 0, failing_urls: [] });
+        s.applicable += 1;
+        if (rule.result === 'PASS') s.passed += 1;
+        else { s.failing += 1; if (doc.url) s.failing_urls.push(doc.url); }
+      }
+    }
+  }
+  return stats;
+}
+
+/** Share of applicable pages affected, as a whole percent; null when the denominator is unknown or zero. */
+export function affectedPercent(pagesAffected, applicablePages) {
+  if (!Number.isFinite(pagesAffected) || !Number.isFinite(applicablePages) || applicablePages <= 0) return null;
+  return Math.round((Math.min(pagesAffected, applicablePages) / applicablePages) * 100);
+}
+
+/**
+ * applicable_pages for one GEO issue: null for domain-scope rules (one site-wide result) and when Python's
+ * own count is lower than the issue count (guardApplicablePages logs that impossible state).
+ */
+function geoApplicablePages(ruleStats, ruleId, scope, pagesAffected, projectId) {
+  if (scope === 'domain') return null;
+  const applicable = ruleStats[ruleId]?.applicable;
+  if (!Number.isFinite(applicable)) return null;
+  return guardApplicablePages(pagesAffected, applicable, { projectId, rule_id: ruleId });
+}
+
+const loadGeoScoreDocs = (db, pid) => db.collection('ai_scores')
+  .find({ project_id: pid }, { projection: { url: 1, 'hubs.geo.cards': 1 } })
+  .toArray();
 
 // All schema.org @type values that satisfy "Organization" via inheritance.
 // Mirrors the Organization branch of schema_hierarchy.py — update both files together.
@@ -608,6 +694,11 @@ const ORG_SUBTYPES = [
   'HomeAndConstructionBusiness', 'LodgingBusiness', 'EntertainmentBusiness',
   'FoodEstablishment', 'Store', 'FinancialService', 'SportsActivityLocation',
   'MedicalClinic', 'Dentist', 'LegalService', 'AnimalShelter',
+  // Medical / professional types (schema_hierarchy.py): Hospital -> EmergencyService -> LocalBusiness;
+  // MedicalBusiness subtypes. ('Optometric' is deliberately absent: it is a MedicalSpecialty value, not an Organization;
+  // the GEO clinic detector reads it as a clinic only through its own alias, which sets schema.local_business.present.)
+  'Hospital', 'MedicalBusiness', 'Optician', 'Physician', 'Pharmacy',
+  'ProfessionalService', 'RealEstateAgent', 'TravelAgency', 'School', 'CollegeOrUniversity',
   'ChildCare', 'DryCleaningOrLaundry', 'EmergencyService', 'EmploymentAgency',
   // HealthAndBeautyBusiness subtypes
   'HairSalon', 'BeautySalon', 'NailSalon', 'TattooParlor',
@@ -616,22 +707,6 @@ const ORG_SUBTYPES = [
   // LodgingBusiness subtypes
   'BedAndBreakfast', 'Campground', 'Hostel', 'Hotel', 'Motel', 'Resort', 'VacationRental',
 ];
-
-// Maps each GEO rule_id to its applicable page-type set.
-//   'lb'     = GEO_LB_APPLICABLE_TYPES + generic pages where LB schema is present
-//   'domain' = domain-scoped rule (one result for the whole site, not per page)
-//   string[] = explicit list of applicable page types
-const GEO_RULE_APPLICABLE_TYPES = {
-  'GEO-059': 'lb', 'GEO-060': 'lb', 'GEO-061': 'lb',
-  'GEO-062': 'lb', 'GEO-063': 'lb',
-  'GEO-G1':  'lb', 'GEO-G2':  'lb', 'GEO-G3':  'lb',
-  'GEO-065': 'domain',
-  'GEO-S1':  ['service'],
-  'GEO-S2':  ['article', 'blog'],
-  'GEO-S3':  ['faq'],
-  'GEO-S4':  ['product'],
-  'GEO-S5':  ['about'],
-};
 
 function deriveEntityTrustGrade(score) {
   if (score >= 90) return 'A+';
@@ -667,18 +742,15 @@ export const getGEOHubData = async (req, res) => {
     const geoCards    = geo.cards ?? {};
     const pagesScored = aiProjectDoc.pages_scored ?? 1;
 
-    const [severityRows, signalRows, opportunityDocs, schemaCoverageRows, lbApplicableResult] = await Promise.all([
-      // Q1: GEO-only severity distribution
+    const [severityRows, scoreDocs, opportunityDocs, schemaCoverageRows] = await Promise.all([
+      // Q1: GEO-only severity distribution (retired rules excluded)
       db.collection('ai_issues').aggregate([
-        { $match: { project_id: pid, job_id: jobId, hub: 'geo' } },
+        { $match: geoIssueMatch(pid, jobId) },
         { $group: { _id: '$severity', count: { $sum: 1 } } },
       ]).toArray(),
 
-      // Q2: per-rule fail counts for validation signals
-      db.collection('ai_issues').aggregate([
-        { $match: { project_id: pid, job_id: jobId, hub: 'geo', rule_id: { $in: GEO_SIGNAL_RULE_IDS } } },
-        { $group: { _id: '$rule_id', pages_failing: { $sum: 1 } } },
-      ]).toArray(),
+      // Q2: per-page PASS/FAIL/SKIPPED per GEO rule (Python's own applicability) — see geoRuleStatsFromScores
+      loadGeoScoreDocs(db, pid),
 
       // Q3: top GEO opportunities (distinct rules, sorted by pages_affected)
       db.collection('ai_issues').aggregate([
@@ -809,21 +881,9 @@ export const getGEOHubData = async (req, res) => {
         { $sort: { coverage_percent: 1 } },
       ]).toArray(),
 
-      // Q5: count pages where LocalBusiness rules are applicable
-      // = known LB page types + generic pages that actually have LB schema present
-      db.collection('ai_pages').aggregate([
-        { $match: { project_id: pid, job_id: jobId } },
-        { $match: {
-          $or: [
-            { page_type: { $in: GEO_LB_APPLICABLE_TYPES } },
-            { page_type: { $in: ['generic', null] }, 'schema.local_business.present': true },
-          ],
-        }},
-        { $count: 'n' },
-      ]).toArray(),
     ]);
 
-    const lbApplicablePages = lbApplicableResult[0]?.n ?? 0;
+    const ruleStats = geoRuleStatsFromScores(scoreDocs);
 
     // ── Issue distribution ───────────────────────────────────────────────────
     const issueDist = { total: 0, critical: 0, high: 0, medium: 0, low: 0 };
@@ -835,41 +895,27 @@ export const getGEOHubData = async (req, res) => {
     }
 
     // ── Validation signals ───────────────────────────────────────────────────
-    const failMap = {};
-    for (const { _id, pages_failing } of signalRows) failMap[_id] = pages_failing;
-
+    // Each signal counts only the pages its rule actually evaluated (PASS/FAIL in ai_scores). A rule that
+    // applied to no page is "not_applicable" — never a 0 % "Missing".
     const validation = Object.entries(GEO_SIGNAL_META).map(([ruleId, meta]) => {
-      const pagesFailing = failMap[ruleId] ?? 0;
-      // Verified against all 18 real ai_projects in the dev DB: this never
-      // fires for the 'lb'-mapped signal rules today (unlike GEO-S1..S5
-      // below, which do). Kept as a guard rail rather than removed, since
-      // Math.max(0, ...) would otherwise silently absorb a future
-      // inconsistency into a plausible-looking but wrong 0-pages-passed
-      // result with no trace of why.
-      if (pagesFailing > lbApplicablePages) {
-        console.warn(
-          `[aiHubController] Impossible state: pages_failing (${pagesFailing}) > lbApplicablePages (${lbApplicablePages}) for signal rule ${ruleId}`,
-          { projectId }
-        );
-      }
-      const passedPages  = Math.max(0, lbApplicablePages - pagesFailing);
-      const score = lbApplicablePages > 0
-        ? Math.round((passedPages / lbApplicablePages) * 100)
-        : 0;
-      const status = score >= 70 ? 'pass' : score >= 40 ? 'warning' : 'fail';
-      const description = status === 'pass'
-        ? `Validated on ${passedPages} / ${lbApplicablePages} applicable pages`
-        : status === 'warning'
-          ? `${pagesFailing} of ${lbApplicablePages} applicable pages need updates`
-          : `Missing on ${pagesFailing} of ${lbApplicablePages} applicable pages`;
+      const { applicable, passed, failing } = ruleStats[ruleId] ?? { applicable: 0, passed: 0, failing: 0 };
+      const score = applicable > 0 ? Math.round((passed / applicable) * 100) : null;
+      const status = applicable === 0 ? 'not_applicable' : score >= 70 ? 'pass' : score >= 40 ? 'warning' : 'fail';
+      const description = status === 'not_applicable'
+        ? 'Not checked: no page in this audit is a page this signal applies to'
+        : status === 'pass'
+          ? `Validated on ${passed} / ${applicable} applicable pages`
+          : status === 'warning'
+            ? `${failing} of ${applicable} applicable pages need updates`
+            : `Missing on ${failing} of ${applicable} applicable pages`;
       return {
         id:               meta.id,
         label:            meta.label,
         status,
         description,
-        pages_failing:    pagesFailing,
-        passed_pages:     passedPages,
-        applicable_pages: lbApplicablePages,
+        pages_failing:    failing,
+        passed_pages:     passed,
+        applicable_pages: applicable,
         score,
       };
     });
@@ -925,8 +971,8 @@ export const getGEOHubData = async (req, res) => {
         issue_distribution:    issueDist,
 
         entity_trust_score: deriveEntityTrustGrade(geoScore),
-        validated_entities: Math.max(0, lbApplicablePages - (failMap['GEO-059'] ?? 0)),
-        missing_links:      failMap['GEO-G2'] ?? 0,
+        validated_entities: ruleStats['GEO-059']?.passed ?? 0,
+        missing_links:      ruleStats['GEO-G2']?.failing ?? 0,
 
         schema_coverage: schemaCoverageRows,
 
@@ -960,7 +1006,7 @@ export const getGEOHubIssues = async (req, res) => {
     const jobId = aiProjectDoc.job_id;
 
     const rawIssues = await db.collection('ai_issues').aggregate([
-      { $match: { project_id: pid, job_id: jobId, hub: 'geo' } },
+      { $match: geoIssueMatch(pid, jobId) },
       { $group: {
           _id:               '$rule_id',
           card:              { $first: '$card' },
@@ -968,49 +1014,33 @@ export const getGEOHubIssues = async (req, res) => {
           issue_description: { $first: '$issue_description' },
           recommendation:    { $first: '$recommendation' },
           severity:          { $first: '$severity' },
+          scope:             { $first: '$scope' },
           pages_affected:    { $sum: 1 },
           affected_urls:     { $push: '$url' },
       }},
       { $sort: { pages_affected: -1 } },
     ]).toArray();
 
-    // Count pages per type + generic LB pages to compute applicable_pages per rule
-    const [pageTypeCounts, genericLBCount] = await Promise.all([
-      db.collection('ai_pages').aggregate([
-        { $match: { project_id: pid, job_id: jobId } },
-        { $group: { _id: '$page_type', count: { $sum: 1 } } },
-      ]).toArray(),
-      db.collection('ai_pages').countDocuments({
-        project_id: pid,
-        job_id:     jobId,
-        page_type:  { $in: ['generic', null] },
-        'schema.local_business.present': true,
-      }),
-    ]);
+    const ruleStats = geoRuleStatsFromScores(await loadGeoScoreDocs(db, pid));
 
-    const typeMap = {};
-    for (const { _id, count } of pageTypeCounts) typeMap[_id ?? 'generic'] = count;
-    const lbApplicable = GEO_LB_APPLICABLE_TYPES.reduce((s, t) => s + (typeMap[t] ?? 0), 0) + genericLBCount;
-
-    const getApplicable = (ruleId) => {
-      const rule = GEO_RULE_APPLICABLE_TYPES[ruleId];
-      if (rule === undefined || rule === 'domain') return null;
-      if (rule === 'lb') return lbApplicable;
-      return rule.reduce((s, t) => s + (typeMap[t] ?? 0), 0);
-    };
-
-    const issues = rawIssues.map(issue => ({
-      rule_id:           issue._id,
-      card:              issue.card,
-      issue_title:       issue.issue_title,
-      issue_description: issue.issue_description,
-      recommendation:    issue.recommendation,
-      severity:          issue.severity,
-      impact_score:      IMPACT_SCORES[issue.severity] ?? 5,
-      pages_affected:    issue.pages_affected,
-      applicable_pages:  guardApplicablePages(issue.pages_affected, getApplicable(issue._id), { projectId, rule_id: issue._id }),
-      affected_urls:     issue.affected_urls.slice(0, 5),
-    }));
+    const issues = rawIssues.map(issue => {
+      const applicable = geoApplicablePages(ruleStats, issue._id, issue.scope, issue.pages_affected, projectId);
+      return {
+        rule_id:           issue._id,
+        card:              issue.card,
+        issue_title:       issue.issue_title,
+        issue_description: issue.issue_description,
+        recommendation:    issue.recommendation,
+        severity:          issue.severity,
+        // Named rule_scope, not scope: UnifiedIssueDetailView renders scope==='domain' as a robots.txt/llms.txt view.
+        rule_scope:        issue.scope ?? 'page',
+        impact_score:      IMPACT_SCORES[issue.severity] ?? 5,
+        pages_affected:    issue.pages_affected,
+        applicable_pages:  applicable,
+        affected_percent:  affectedPercent(issue.pages_affected, applicable),
+        affected_urls:     issue.affected_urls.slice(0, 5),
+      };
+    });
 
     return res.json({ success: true, data: { issues } });
   } catch (err) {
@@ -1037,18 +1067,35 @@ export const getGEOHubIssueDetail = async (req, res) => {
       return res.json({ success: true, data: null });
     }
 
+    // A retired rule (e.g. GEO-G3 in an older snapshot) is not an actionable finding.
+    // `reason` tells the UI why there is nothing to show; `data` stays null for older clients.
+    if (isRetiredGeoRule(ruleId)) {
+      return res.json({ success: true, data: null, reason: 'retired' });
+    }
+
     const jobId = aiProjectDoc.job_id;
 
-    const docs = await db.collection('ai_issues')
-      .find({ project_id: pid, job_id: jobId, hub: 'geo', rule_id: ruleId })
-      .project({ url: 1, severity: 1, issue_title: 1, issue_description: 1, recommendation: 1, card: 1, evidence: 1 })
-      .toArray();
+    const [docs, scoreDocs] = await Promise.all([
+      db.collection('ai_issues')
+        .find(geoIssueMatch(pid, jobId, { rule_id: ruleId }))
+        .project({ url: 1, severity: 1, issue_title: 1, issue_description: 1, recommendation: 1, card: 1, evidence: 1, scope: 1 })
+        .toArray(),
+      loadGeoScoreDocs(db, pid),
+    ]);
+    const ruleStats = geoRuleStatsFromScores(scoreDocs);
 
     if (docs.length === 0) {
-      return res.json({ success: true, data: null });
+      return res.json({
+        success: true,
+        data: null,
+        reason: 'no_findings',
+        applicable_pages: ruleStats[ruleId]?.applicable ?? 0,
+      });
     }
 
     const first = docs[0];
+    const scope = first.scope ?? 'page';
+    const applicable = geoApplicablePages(ruleStats, ruleId, scope, docs.length, projectId);
     return res.json({
       success: true,
       data: {
@@ -1058,10 +1105,15 @@ export const getGEOHubIssueDetail = async (req, res) => {
         issue_description: first.issue_description,
         recommendation:    first.recommendation,
         severity:          first.severity,
+        rule_scope:        scope,   // not scope — see the issue list above
         impact_score:      IMPACT_SCORES[first.severity] ?? 5,
         pages_affected:    docs.length,
+        applicable_pages:  applicable,
+        affected_percent:  affectedPercent(docs.length, applicable),
         affected_urls:     docs.map(d => d.url),
+        // Each URL's own finding (the first one stays in `evidence` for older clients).
         evidence:          first.evidence ?? {},
+        evidence_by_url:   Object.fromEntries(docs.map(d => [d.url, d.evidence ?? {}])),
       },
     });
   } catch (err) {
@@ -1115,7 +1167,8 @@ export const getAISOHubIssues = async (req, res) => {
       return {
         rule_id:           issue._id,
         card:              issue.card,
-        scope:             issue.scope ?? 'page',
+        // Named rule_scope, not scope: UnifiedIssueDetailView renders scope==='domain' as a robots.txt/llms.txt view.
+        rule_scope:        issue.scope ?? 'page',
         issue_title:       issue.issue_title,
         issue_description: issue.issue_description,
         recommendation:    issue.recommendation,

@@ -3,7 +3,7 @@ import SeoRankingCurrent from '../../app_user/model/SeoRankingCurrent.js';
 import SeoProject from '../../app_user/model/SeoProject.js';
 import KeywordRankingHistory from '../../app_user/model/KeywordRankingHistory.js';
 import DataForSeoCacheEntry from '../../dataforseo-api/shared/DataForSeoCacheEntry.js';
-import { getOrFetch } from '../../dataforseo-api/shared/apiCache.js';
+import { cacheKey, getOrFetch, getStored } from '../../dataforseo-api/shared/apiCache.js';
 import { normalizeTargetDomain } from '../../dataforseo-api/shared/targetDomain.js';
 import { DataForSeoApiError, DATAFORSEO_ERROR, hasCredentials } from '../../dataforseo-api/shared/providerErrors.js';
 import { resolveMarket } from '../../dataforseo-api/domain_overview/validator/domainOverviewValidation.js';
@@ -17,8 +17,8 @@ import { fetchKeywordOverview } from './keywordOverviewProvider.js';
 /**
  * Everything one tracked keyword's expanded row shows, in one normalized answer. Sources, in order of cost:
  *  - the project's canonical ranking document (desktop + mobile rank, URLs, Maps) and keyword_ranking_history (the rank charts): our own data;
- *  - DataForSEO Labs keyword_overview: ONE ~$0.01 call per keyword and market, cached KEYWORD_OVERVIEW.ttlMs in the shared DataForSEO
- *    cache, so a second expand (or another user tracking the same keyword in the same market) buys nothing;
+ *  - DataForSEO Labs keyword_overview: the last saved answer for the keyword and market, whatever its age. Opening a row only READS it. The
+ *    user's explicit "get keyword data" (POST .../details/refresh, or a rescan) is what buys one ~$0.01 call, and a fresh saved answer is reused;
  *  - the ranking page's referring domains / backlinks: read from an Organic Keywords response that is ALREADY cached, never bought here.
  * An optional source failing never fails the answer: it is reported in `metadata.dataAvailability` and its figures are null.
  */
@@ -125,15 +125,13 @@ async function loadHistory(projectId, keywordNormalized, device, now) {
  * Resolves to { status, payload, fetchedAt, cached, error }. status: ok | no_data | not_configured | rate_limited | error.
  * Never throws: the caller treats it as an optional section.
  */
-export async function loadKeywordMetrics({ keyword, market, userId, refresh = false }) {
+export async function loadKeywordMetrics({ keyword, market, userId, refresh = false, providerAllowed = false }) {
+  const question = { endpoint: KEYWORD_OVERVIEW.endpoint, target: normalize(keyword), location: market.location_name, language: market.language_name, variant: KEYWORD_OVERVIEW.variant };
+  if (!providerAllowed) return readSavedMetrics(question);
   if (!hasCredentials()) return { status: 'not_configured', payload: null, fetchedAt: null, cached: false, error: null };
   try {
     const result = await getOrFetch({
-      endpoint: KEYWORD_OVERVIEW.endpoint,
-      target: normalize(keyword),
-      location: market.location_name,
-      language: market.language_name,
-      variant: KEYWORD_OVERVIEW.variant,
+      ...question,
       ttlMs: KEYWORD_OVERVIEW.ttlMs,
       refresh,
       // Runs only when a REAL call is about to be bought (never on a cache hit), which is where the budget is spent.
@@ -155,17 +153,30 @@ export async function loadKeywordMetrics({ keyword, market, userId, refresh = fa
   }
 }
 
+/** The last saved answer (fresh or not), or `not_collected`. MongoDB only. */
+async function readSavedMetrics(question) {
+  try {
+    const saved = await getStored(question);
+    if (!saved) return { status: 'not_collected', payload: null, fetchedAt: null, cached: false, error: null };
+    const found = saved.payload?.found === true;
+    return { status: found ? 'ok' : 'no_data', payload: found ? saved.payload : null, fetchedAt: saved.fetchedAt, cached: true, error: null };
+  } catch (err) {
+    LoggerUtil.warn('Tracked keyword details: saved keyword metrics could not be read', { error: err?.message });
+    return { status: 'error', payload: null, fetchedAt: null, cached: false, error: 'DATABASE' };
+  }
+}
+
 // ── the ranking page's backlinks, from data we already paid for ───────────────────────────────────────────────────────
 
 /**
  * Looks for this keyword in the project's CACHED Organic Keywords responses (the same ranked-keywords entries the Domain Overview pages
  * wrote) and returns the ranking page's referring domains and backlinks. Buys nothing: a miss is "unavailable", not zero.
  */
-export async function peekPageBacklinks({ domain, market, keyword, now = new Date() }) {
-  const prefix = `${SECTIONS['ranked-keywords'].endpoint}|${domain}|${market.location_name}|${market.language_name}|`.toLowerCase();
+export async function peekPageBacklinks({ domain, market, keyword }) {
+  const prefix = cacheKey({ endpoint: SECTIONS['ranked-keywords'].endpoint, target: domain, location: market.location_name, language: market.language_name });
   let entries;
   try {
-    entries = await DataForSeoCacheEntry.find({ key: { $regex: `^${escapeRegExp(prefix)}` }, expiresAt: { $gt: now } })
+    entries = await DataForSeoCacheEntry.find({ key: { $regex: `^${escapeRegExp(prefix)}` } })
       .sort({ fetchedAt: -1 })
       .limit(BACKLINK_CACHE_ENTRIES)
       .select('payload.items fetchedAt')
@@ -189,10 +200,10 @@ export async function peekPageBacklinks({ domain, market, keyword, now = new Dat
 // ── the answer ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * @param {{ projectId: string, keywordId: string, userId: string, refresh?: boolean, now?: Date }} args
+ * @param {{ projectId: string, keywordId: string, userId: string, refresh?: boolean, providerAllowed?: boolean, now?: Date }} args `providerAllowed` only for the user's explicit request
  * @throws TrackedKeywordNotFound when the project is not the user's, or the keyword is not tracked in it (one answer for both: nothing leaks)
  */
-export async function getTrackedKeywordDetails({ projectId, keywordId, userId, refresh = false, now = new Date() }) {
+export async function getTrackedKeywordDetails({ projectId, keywordId, userId, refresh = false, providerAllowed = false, now = new Date() }) {
   if (!mongoose.Types.ObjectId.isValid(projectId) || !mongoose.Types.ObjectId.isValid(keywordId)) throw new TrackedKeywordNotFound();
 
   // Ownership is decided here from the session user, never from the request: both documents must belong to userId.
@@ -212,8 +223,8 @@ export async function getTrackedKeywordDetails({ projectId, keywordId, userId, r
   const hasMobile = Boolean(kw.mobile && kw.mobile.last_scan_status);
 
   const [metrics, backlinks, desktopHistory, mobileHistory, desktopPrev, mobilePrev] = await Promise.all([
-    loadKeywordMetrics({ keyword: kw.keyword, market, userId, refresh }),
-    domain ? peekPageBacklinks({ domain, market, keyword: kw.keyword, now }) : Promise.resolve({ status: 'unavailable', referringDomains: null, backlinks: null, pageUrl: null, fetchedAt: null }),
+    loadKeywordMetrics({ keyword: kw.keyword, market, userId, refresh, providerAllowed }),
+    domain ? peekPageBacklinks({ domain, market, keyword: kw.keyword }) : Promise.resolve({ status: 'unavailable', referringDomains: null, backlinks: null, pageUrl: null, fetchedAt: null }),
     loadHistory(projectId, normalized, 'desktop', now).catch((err) => { LoggerUtil.warn('Tracked keyword details: desktop history failed', { error: err?.message }); return null; }),
     hasMobile ? loadHistory(projectId, normalized, 'mobile', now).catch((err) => { LoggerUtil.warn('Tracked keyword details: mobile history failed', { error: err?.message }); return null; }) : Promise.resolve([]),
     deriveHistoricalRanks(projectId, kw.keyword, 'desktop').catch(() => ({ prev_week_rank: null, prev_month_rank: null })),

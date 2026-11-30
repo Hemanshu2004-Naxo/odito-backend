@@ -1,0 +1,34 @@
+import express from 'express';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import auth from '../../user/middleware/auth.js';
+import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
+import { listChanges, getChange, approveChange, rejectChange, undoChange } from '../controller/agentChangeController.js';
+
+/**
+ * AI SEO agent change routes, mounted at /api/projects.
+ *
+ * `auth` is attached to each route, NOT with router.use(auth): several routers share the /projects prefix, and a
+ * router-wide auth would also run for requests meant for routers mounted after this one (same hazard as the
+ * /wordpress mount documented in routes/index.js). validateProjectAccess() checks the :projectId owner and rejects a
+ * request carrying a different project id in its body or query (400 PROJECT_ID_CONFLICT); handlers use req.projectId only.
+ *
+ * Writes (approve = approve + execute, reject, undo) share the existing fix-route budget: 20 per 15 minutes, per user.
+ */
+const writeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => String(req.user?._id || req.user?.id || ipKeyGenerator(req.ip)),
+  message: { success: false, message: 'Too many change actions. Please try again shortly.', code: 'RATE_LIMITED' },
+});
+
+const router = express.Router();
+
+router.get('/:projectId/agent/changes', auth, validateProjectAccess(), listChanges);
+router.get('/:projectId/agent/changes/:changeId', auth, validateProjectAccess(), getChange);
+router.post('/:projectId/agent/changes/:changeId/approve', auth, writeLimiter, validateProjectAccess(), approveChange);
+router.post('/:projectId/agent/changes/:changeId/reject', auth, writeLimiter, validateProjectAccess(), rejectChange);
+router.post('/:projectId/agent/changes/:changeId/undo', auth, writeLimiter, validateProjectAccess(), undoChange);
+
+export default router;

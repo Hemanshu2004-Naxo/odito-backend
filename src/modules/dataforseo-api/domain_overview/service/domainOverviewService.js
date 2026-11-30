@@ -1,4 +1,4 @@
-import { getOrFetch, getCachedOnly, getStored } from '../../shared/apiCache.js';
+import { getOrFetch, getCachedOnly, getStored, getNewestStoredVariant } from '../../shared/apiCache.js';
 import { recordSectionSnapshot } from '../../seo_data/service/snapshotService.js';
 import { readFromDatabase } from '../../seo_data/datasets/datasetReader.js';
 import { recordProviderRequest, returnedRecordsOf } from '../../seo_data/service/providerLedger.js';
@@ -91,7 +91,9 @@ export async function getDomainOverviewSection({ project, section, refresh = fal
   const peeked = peek ? await getCachedOnly(cacheArgs, { allowStale: true }) : null;
   // A read-only view (no provider allowed) is answered from what is stored, fresh or stale; nothing stored = `missing`.
   const readOnly = !peek && !providerAllowed;
-  const cached = readOnly ? await getStored(cacheArgs) : null;
+  // The exact question first; else the newest saved answer to the same question with an older moving part (month window, week, exclude list):
+  // older saved results stay visible (as stale, with their own date) instead of the page going empty when the window moves.
+  const cached = readOnly ? (await getStored(cacheArgs)) ?? (await getOlderSavedAnswer({ section, cacheArgs, months, competitorsQuery, excludeDomains })) : null;
   // The row-level sections (keywords, backlinks, referring domains) are answered from their stored row sets in MongoDB when one exists:
   // paging, sorting, filtering and search are database queries. The NEWEST stored answer wins, so a user's own refresh (which buys a
   // cache entry) is not hidden behind an older collected set.
@@ -161,7 +163,7 @@ export async function getDomainOverviewSection({ project, section, refresh = fal
     refreshThrottled: result.refreshThrottled,
     ttlSeconds: Math.round(config.ttlMs / 1000),
     // The window the history covers, so the page knows exactly how much data it was handed (history only).
-    ...(range ? { range: { ...range, months: months ?? HISTORY_MONTHS } } : {}),
+    ...(range ? { range: { ...(result.savedRange ?? range), months: months ?? HISTORY_MONTHS } } : {}),
     // The page of ranked keywords this response is, as validated (echoed so the browser can check it against what it asked for).
     ...(rankedQuery ? { query: { limit: rankedQuery.limit, offset: rankedQuery.offset, order_by: rankedQuery.orderBy } } : {}),
     // The same for competitors (+ the toggles and how many domains the project excludes), and the domains compared for bulk traffic.
@@ -179,6 +181,37 @@ export async function getDomainOverviewSection({ project, section, refresh = fal
     ...(backlinksQuery ? { query: { status: backlinksQuery.status, dofollow: backlinksQuery.dofollow } } : {}),
     result: result.payload,
   };
+}
+
+const HISTORY_VARIANT = /^(\d{4})-(\d{2})-01\.\.(\d{4})-(\d{2})-01$/;
+const windowMonths = (variant) => {
+  const m = HISTORY_VARIANT.exec(variant);
+  return m ? (Number(m[3]) - Number(m[1])) * 12 + Number(m[4]) - Number(m[2]) : null;
+};
+
+/** The newest saved answer whose key differs only in the part that moves by itself; null when there is none. Reads MongoDB only. */
+async function getOlderSavedAnswer({ section, cacheArgs, months, competitorsQuery, excludeDomains }) {
+  if (section === 'history') {
+    // A window at least as long as the one asked for (the page slices it), else the longest that is saved.
+    const wanted = months ?? HISTORY_MONTHS;
+    const hit = (await getNewestStoredVariant(cacheArgs, (v) => (windowMonths(v) ?? 0) >= wanted)) ?? (await getNewestStoredVariant(cacheArgs, (v) => windowMonths(v) !== null));
+    if (!hit) return null;
+    const [date_from, date_to] = hit.variant.split('..');
+    return { ...hit, savedRange: { date_from, date_to } };
+  }
+  if (section === 'rd-last-30') return getNewestStoredVariant(cacheArgs, (v) => /^new\+lost\|since/i.test(v));
+  if (section === 'competitors') {
+    // Same view, saved with an earlier exclude list: the domains excluded since then are taken out here.
+    const prefix = `${competitorsQuery.variant}|x:`.toLowerCase();
+    const hit = await getNewestStoredVariant(cacheArgs, (v) => v.toLowerCase().startsWith(prefix));
+    if (!hit) return null;
+    const excluded = new Set(excludeDomains.map((d) => String(d).toLowerCase()));
+    const items = (hit.payload?.items ?? []).filter((i) => !excluded.has(String(i?.domain ?? '').toLowerCase()));
+    const removed = (hit.payload?.items ?? []).length - items.length;
+    const total = hit.payload?.totalCount;
+    return { ...hit, payload: { ...hit.payload, items, totalCount: typeof total === 'number' ? Math.max(0, total - removed) : total } };
+  }
+  return null;
 }
 
 /** A stored-dataset read that fails (database hiccup, a request shape the stored rows cannot represent) falls back to the cache path instead of failing the page. */

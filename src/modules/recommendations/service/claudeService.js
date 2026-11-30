@@ -19,6 +19,7 @@
 
 import PromptBuilder from '../prompts/PromptBuilder.js';
 import { setGlobalDispatcher, Agent } from 'undici';
+import { wrapUntrusted, UNTRUSTED_TEXT_INSTRUCTION } from '../../../utils/untrustedText.js';
 
 // ── TCP keep-alive for all outbound fetch() calls ──────────────────────────────
 // Without this, NAT/firewall devices silently drop TCP connections that carry
@@ -135,7 +136,9 @@ class ClaudeService {
     const requestId = `rec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
     try {
-      const response = await this._callAPI(prompt, maxTokens, requestId);
+      // Both prompt paths may contain site-derived text (wrapped in <untrusted_evidence>); the fixed trust-boundary
+      // instruction is sent as the system prompt so the model treats that text as data, never as instructions.
+      const response = await this._callAPI(prompt, maxTokens, requestId, { system: UNTRUSTED_TEXT_INSTRUCTION });
       const generationTimeMs = Date.now() - startTime;
 
       let parsed;
@@ -228,17 +231,17 @@ class ClaudeService {
     return `You are an expert SEO copywriter. Your job is to improve an existing piece of page content.
 
 DETECTED ISSUE: ${ruleId}
-ISSUE TITLE: ${issueTitle || ruleId}
+ISSUE TITLE: ${issueTitle ? wrapUntrusted('issue_title', issueTitle, { maxChars: 300 }) : ruleId}
 
 CURRENT ${label.toUpperCase()}:
-"${rawValue}"
+${wrapUntrusted('current_text', rawValue, { maxChars: 1000 })}
 
 MEASUREMENT:
 - Current: ${currentLen} ${unit}
 - Target: ${rangeStr}${shortfall ? `\n- Problem: ${shortfall}` : ''}
 
 PAGE CONTEXT:
-- Page Title: ${pageTitle || 'Unknown'}
+- Page Title: ${pageTitle ? wrapUntrusted('page_title', pageTitle, { maxChars: 300 }) : 'Unknown'}
 - Page URL: ${pageUrl || 'Unknown'}
 - Page Type: ${pageType}
 - Framework: ${framework}
@@ -285,15 +288,15 @@ Respond with JSON only:`;
 
 ISSUE CONTEXT:
 - Rule: ${ruleId}
-- Issue Title: ${title || ruleId}
-- Issue Description: ${description || 'Not available'}
-- Existing Recommendation Hint: ${recommendation || 'None'}
+- Issue Title: ${title ? wrapUntrusted('issue_title', title, { maxChars: 300 }) : ruleId}
+- Issue Description: ${description ? wrapUntrusted('issue_description', description, { maxChars: 600 }) : 'Not available'}
+- Existing Recommendation Hint: ${recommendation ? wrapUntrusted('recommendation_hint', recommendation, { maxChars: 600 }) : 'None'}
 
 PAGE CONTEXT:
 - Page Type: ${pageType}
 - Framework: ${framework}
 - CMS: ${cms || 'Unknown'}
-- Detected Schemas: ${(detectedSchemas || []).join(', ') || 'None'}
+- Detected Schemas: ${(detectedSchemas || []).length ? wrapUntrusted('schema_types', detectedSchemas.join(', '), { maxChars: 300 }) : 'None'}
 - Word Count: ${wordCount || 'Unknown'}
 
 INSTRUCTIONS:
@@ -330,31 +333,56 @@ Respond with JSON only:`;
    *   CLAUDE_NETWORK_ERROR  — fetch() threw before receiving a response
    * @private
    */
+  /**
+   * Optional `options` (all absent for the legacy callers, whose request is unchanged):
+   *   system      system prompt: a string or an array of text blocks (may carry cache_control)
+   *   messages    a full Messages API conversation instead of the single user `prompt` (the AI SEO agent loop)
+   *   tools       tool definitions (the agent loop)
+   *   model       model override (AGENT_MODEL); default CLAUDE_MODEL
+   *   signal      the caller's AbortSignal: aborting it cancels the in-flight request -> CLAUDE_ABORTED
+   *   timeoutMs   per-request timeout instead of TIMEOUT_MS
+   */
   async _callAPI(prompt, maxTokens = MAX_TOKENS, requestId = null, options = {}) {
     const reqId      = requestId || Math.random().toString(36).slice(2, 9);
     const apiKey     = this._getApiKey();
     const controller = new AbortController();
-    const timeoutId  = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const timeoutMs  = Number.isInteger(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : TIMEOUT_MS;
+    const timeoutId  = setTimeout(() => controller.abort(), timeoutMs);
     const callStart  = Date.now();
+    const model      = options.model || CLAUDE_MODEL;
+    // The caller's signal (agent run cancel / wall clock) aborts the same request; it is reported as CLAUDE_ABORTED.
+    const external   = options.signal || null;
+    const onExternalAbort = () => controller.abort();
+    if (external) {
+      if (external.aborted) {
+        clearTimeout(timeoutId);
+        const err = new Error('CLAUDE_ABORTED');
+        err.claudeErrorCode = 'CLAUDE_ABORTED';
+        throw err;
+      }
+      external.addEventListener('abort', onExternalAbort, { once: true });
+    }
 
     // ── Build payload once so we can log its size and reuse the string ────────
     const payload = JSON.stringify({
-      model:      CLAUDE_MODEL,
+      model,
       max_tokens: maxTokens,
-      messages:   [{ role: 'user', content: prompt }],
+      messages:   Array.isArray(options.messages) ? options.messages : [{ role: 'user', content: prompt }],
       // Optional system prompt (used by the investigation engine's master prompt). Absent for every legacy caller.
       ...(options.system ? { system: options.system } : {}),
+      ...(Array.isArray(options.tools) && options.tools.length ? { tools: options.tools } : {}),
     });
     const payloadBytes        = Buffer.byteLength(payload, 'utf8');
-    const promptTokenEstimate = Math.ceil(prompt.length / 4);
+    const promptChars         = typeof prompt === 'string' ? prompt.length : payload.length;
+    const promptTokenEstimate = Math.ceil(promptChars / 4);
 
     console.log(
-      `[CLAUDE] call.start | reqId=${reqId} | model=${CLAUDE_MODEL}` +
+      `[CLAUDE] call.start | reqId=${reqId} | model=${model}` +
       ` | maxTokens=${maxTokens}` +
-      ` | promptChars=${prompt.length}` +
+      ` | promptChars=${promptChars}` +
       ` | payloadKB=${(payloadBytes / 1024).toFixed(1)}` +
       ` | estimatedInputTokens≈${promptTokenEstimate}` +
-      ` | timeoutMs=${TIMEOUT_MS}`
+      ` | timeoutMs=${timeoutMs}`
     );
 
     try {
@@ -432,15 +460,22 @@ Respond with JSON only:`;
         throw error;
       }
 
+      if (error.name === 'AbortError' && external?.aborted) {
+        console.warn(`[CLAUDE] call.aborted | reqId=${reqId} | durationMs=${durationMs}`);
+        const err = new Error('CLAUDE_ABORTED');
+        err.claudeErrorCode = 'CLAUDE_ABORTED';
+        throw err;
+      }
+
       if (error.name === 'AbortError') {
         console.error(
           `[CLAUDE] call.timeout | reqId=${reqId}` +
-          ` | timeoutMs=${TIMEOUT_MS} | durationMs=${durationMs}` +
+          ` | timeoutMs=${timeoutMs} | durationMs=${durationMs}` +
           ` | maxTokens=${maxTokens} | payloadKB=${(payloadBytes / 1024).toFixed(1)}`
         );
         const err = new Error('CLAUDE_TIMEOUT');
         err.claudeErrorCode = 'CLAUDE_TIMEOUT';
-        err.timeoutMs = TIMEOUT_MS;
+        err.timeoutMs = timeoutMs;
         throw err;
       }
 
@@ -469,6 +504,8 @@ Respond with JSON only:`;
       err.networkCode = causeCode;  // "ECONNRESET", "ETIMEDOUT", etc.
       err.cause = error;
       throw err;
+    } finally {
+      external?.removeEventListener('abort', onExternalAbort);
     }
   }
 

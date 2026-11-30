@@ -1,6 +1,6 @@
-import axios from 'axios';
 import * as cheerio from 'cheerio';
 import wordPressService, { WordPressConnectionError } from './wordPressService.js';
+import { wordPressHttp } from '../net/wordPressHttp.js';
 
 /**
  * The ONE place a page URL is turned into a WordPress post/page.
@@ -189,14 +189,12 @@ async function querySlug(connection, base, slug) {
 async function frontPageFromHtml(connection, siteUrl) {
   let response;
   try {
-    response = await axios.get(siteUrl, {
-      timeout: READ_TIMEOUT_MS, maxRedirects: 3, maxContentLength: 3 * 1024 * 1024, responseType: 'text',
+    // SSRF-guarded (net/wordPressHttp.js): up to 3 redirects, each hop re-validated and kept on the same site.
+    response = await wordPressHttp('GET', siteUrl, {
+      timeout: READ_TIMEOUT_MS, maxContentLength: 3 * 1024 * 1024, responseType: 'text',
       transformResponse: (d) => d, validateStatus: () => true,
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OditoContentCheck/1.0)' },
-      beforeRedirect: (options) => {
-        if (String(options.hostname || '').toLowerCase().replace(/^www\./, '') !== hostOf(new URL(siteUrl))) throw new Error('cross-site redirect');
-      },
-    });
+    }, { maxRedirects: 3, allowRedirect: (to) => hostOf(to) === hostOf(new URL(siteUrl)) });
   } catch {
     return null;
   }
@@ -244,7 +242,8 @@ async function followSameSiteRedirect(pageUrl, siteUrl) {
   for (let hop = 0; hop < MAX_REDIRECT_HOPS; hop += 1) {
     let response;
     try {
-      response = await axios.head(current, { timeout: READ_TIMEOUT_MS, maxRedirects: 0, validateStatus: () => true, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OditoContentCheck/1.0)' } });
+      // One SSRF-guarded hop at a time (net/wordPressHttp.js); the loop below checks each Location stays on the site.
+      response = await wordPressHttp('HEAD', current, { timeout: READ_TIMEOUT_MS, validateStatus: () => true, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OditoContentCheck/1.0)' } });
     } catch {
       return null;
     }

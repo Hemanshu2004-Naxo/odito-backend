@@ -20,7 +20,9 @@ export function createStandardWorker({ service = getStandardService(), config = 
 
   const schedule = () => {
     if (stopping) return;
-    const delay = mode() === 'standard' ? config().workerPollMs : 60_000;
+    // Fast cadence always: Standard answers user Rescans now (results are delivered to waiting keyword rows from tick()). A tick with
+    // nothing active costs a few indexed MongoDB reads and no provider call.
+    const delay = config().workerPollMs;
     timer = setTimeout(run, delay);
     timer.unref?.();
   };
@@ -37,6 +39,10 @@ export function createStandardWorker({ service = getStandardService(), config = 
 }
 
 let embedded = null;
+/** True when a Standard task recorded now will be collected: the embedded worker runs here, or ops run it elsewhere (EMBEDDED=false). */
+export function isStandardWorkerActive() {
+  return embedded !== null || process.env.DATAFORSEO_SERP_STANDARD_WORKER_EMBEDDED === 'false';
+}
 export function startStandardSerpWorker() {
   if (process.env.DATAFORSEO_SERP_STANDARD_WORKER_EMBEDDED === 'false') return null;
   if (embedded) return embedded;

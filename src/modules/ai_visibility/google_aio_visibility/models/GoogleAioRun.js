@@ -58,6 +58,10 @@ const runSchema = new mongoose.Schema({
   target: { type: mongoose.Schema.Types.Mixed, default: null },
   market: { type: mongoose.Schema.Types.Mixed, default: null },
   policy: { type: mongoose.Schema.Types.Mixed, default: null },
+  // What this run was asked to do beyond the five Google searches. claude = the same five questions are also asked to Claude.
+  options: { claude: { type: Boolean, default: false } },
+  // Set when the stored answers were analysed again (services/reanalyseService.js): no provider request is made.
+  reanalysedAt: { type: Date, default: null },
 
   metrics: { type: mongoose.Schema.Types.Mixed, default: null },
   totalCost: { amount: { type: Number, default: null }, unit: { type: String, default: null }, unknownCount: { type: Number, default: 0 } },

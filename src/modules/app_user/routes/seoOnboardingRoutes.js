@@ -10,7 +10,8 @@ import {
   deleteKeywordController,
   resolveWebsiteLocation
 } from '../controller/seoOnboardingController.js';
-import { getTrackedKeywordDetailsController } from '../../keyword_research/controller/trackedKeywordDetailsController.js';
+import { getRankingComparisonController } from '../../keyword_research/controller/rankingComparisonController.js';
+import { getTrackedKeywordDetailsController, refreshTrackedKeywordDetailsController } from '../../keyword_research/controller/trackedKeywordDetailsController.js';
 import auth from '../../user/middleware/auth.js';
 
 const router = express.Router();
@@ -113,6 +114,9 @@ router.post('/save-ranking', saveRanking);
  */
 router.get('/rankings/:projectId', getProjectRankings);
 
+/** GET /api/seo/rankings/:projectId/comparison?range=7d|30d|90d|12m - saved positions now vs. the start of the range (database only) */
+router.get('/rankings/:projectId/comparison', getRankingComparisonController);
+
 /**
  * @route   POST /api/seo/keywords/:projectId/rescan
  * @desc    Re-scan a single keyword and merge result into canonical ranking document
@@ -146,9 +150,17 @@ router.delete('/keywords/:projectId/:keyword', deleteKeywordController);
  * @route   GET /api/seo/keywords/:projectId/:keywordId/details
  * @desc    Everything one tracked keyword's expanded row shows: volume / KD / intent / CPC, rank state + history, SERP features, backlinks
  * @access  Private (project and keyword must belong to the caller; anything else is 404)
- * @cost    At most one ~$0.01 DataForSEO call per keyword and market per 14 days (cached); a per-user budget caps real calls
+ * @cost    None: reads what is saved
  */
 router.get('/keywords/:projectId/:keywordId/details', trackedDetailsRateLimiter, getTrackedKeywordDetailsController);
+
+/**
+ * @route   POST /api/seo/keywords/:projectId/:keywordId/details/refresh
+ * @desc    The user's explicit request for one keyword's search data (volume / KD / intent / CPC); answers like GET .../details
+ * @access  Private (same rules as GET)
+ * @cost    At most one ~$0.01 DataForSEO call per keyword and market per 14 days (cached); a per-user budget caps real calls
+ */
+router.post('/keywords/:projectId/:keywordId/details/refresh', trackedDetailsRateLimiter, refreshTrackedKeywordDetailsController);
 
 /**
  * @route   POST /api/seo/resolve-website-location

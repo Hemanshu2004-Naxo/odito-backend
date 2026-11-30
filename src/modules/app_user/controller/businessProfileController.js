@@ -7,6 +7,7 @@ import BusinessProfileMetadata from '../model/BusinessProfileMetadata.js';
 import BusinessProfileReview from '../model/BusinessProfileReview.js';
 import BusinessProfileMedia from '../model/BusinessProfileMedia.js';
 import SeoProject from '../model/SeoProject.js';
+import { NOT_SYNCED, readReport, saveReports } from '../../../services/googleSavedReports.js';
 import {
   getProjectBusinessProfileData,
   getBusinessProfileAccounts,
@@ -211,10 +212,13 @@ export const syncBusinessProfileData = async (req, res) => {
       googleConnection.business_location_id
     );
 
+    const dailyMetrics = await saveDailyMetrics(googleConnection, projectId);
+
     LoggerUtil.info('Sync completed successfully', {
       projectId,
       dataPoints: dbResult.total,
       dateRange,
+      dailyMetricsSaved: dailyMetrics.saved === 1,
       reviewsCapability: reviewsSyncResult.reviewsCapability
     });
 
@@ -1197,11 +1201,23 @@ export const getBusinessProfileDetailsController = async (req, res) => {
 
 const VALID_TREND_RANGES = { '7': 7, '30': 30, '90': 90, '365': 365 };
 
+const dailyMetricsId = (googleConnection, projectId) => ({ projectId, service: 'business_profile', resourceId: googleConnection.business_location_id, report: 'daily-metrics', range: '365' });
+
+/** Saves the year of daily performance figures the Business Profile page reads. Never throws; a failure keeps the previous copy. */
+async function saveDailyMetrics(googleConnection, projectId) {
+  const endDate = new Date();
+  const startDate = new Date(endDate.getTime() - 365 * 24 * 60 * 60 * 1000);
+  return saveReports([{
+    id: dailyMetricsId(googleConnection, projectId),
+    collect: () => getBusinessProfileDailyMetricsTimeSeries(googleConnection, googleConnection.business_location_id, startDate, endDate)
+  }]);
+}
+
 /**
  * GET /projects/:projectId/business-profile/trends?range=7|30|90|365
  *
  * True day-by-day performance series (Performance API
- * fetchMultiDailyMetricsTimeSeries, live - not the persisted single-snapshot
+ * fetchMultiDailyMetricsTimeSeries, saved by the last sync - not the single-snapshot
  * BusinessProfileData row /data reads). Also returns range totals, computed
  * by summing the same series, so the KPI cards and the trend chart share one
  * request instead of two.
@@ -1227,16 +1243,12 @@ export const getBusinessProfileTrendsController = async (req, res) => {
       return res.status(400).json(ResponseUtil.error('Business Profile not connected for this project', 400));
     }
 
+    // The last synced year of daily figures; a range is a slice of it, ending at the day it was collected. Viewing never asks Google.
+    const saved = await readReport(dailyMetricsId(googleConnection, projectId));
+    if (!saved) return res.status(404).json({ success: false, ...NOT_SYNCED });
     const days = VALID_TREND_RANGES[range];
-    const endDate = new Date();
-    const startDate = new Date(endDate.getTime() - days * 24 * 60 * 60 * 1000);
-
-    const series = await getBusinessProfileDailyMetricsTimeSeries(
-      googleConnection,
-      googleConnection.business_location_id,
-      startDate,
-      endDate
-    );
+    const from = new Date(new Date(saved.fetchedAt).getTime() - days * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const series = (saved.payload || []).filter((row) => String(row.date) >= from);
 
     const totals = series.reduce((acc, row) => {
       acc.search += row.search;
@@ -1248,7 +1260,7 @@ export const getBusinessProfileTrendsController = async (req, res) => {
       return acc;
     }, { search: 0, maps: 0, clicks: 0, calls: 0, directions: 0, bookings: 0 });
 
-    return res.json(ResponseUtil.success({ range, series, totals }));
+    return res.json(ResponseUtil.success({ range, series, totals, savedAt: saved.fetchedAt }));
 
   } catch (error) {
     LoggerUtil.error('Error fetching Business Profile trends', error, { projectId });
@@ -1615,6 +1627,20 @@ export const replyToBusinessProfileReviewController = async (req, res) => {
       return replyFail(res, 409, 'ALREADY_REPLIED', 'This review already has a reply.', { data: { review: review.toObject() } });
     }
 
+    // Optional: the AI agent's draft this reply came from (the person may have edited the text). It must be an OPEN
+    // draft of this project for this very review; it is marked "posted" only after Google accepts the reply. The
+    // reply state is still re-checked above (local copy) and by replyToReview's preflight GET (Google) before posting.
+    let draft = null;
+    const draftId = req.body?.draftId;
+    if (draftId !== undefined && draftId !== null && draftId !== '') {
+      if (typeof draftId !== 'string' || !mongoose.isValidObjectId(draftId)) {
+        return replyFail(res, 400, 'INVALID_DRAFT', 'This draft is not valid.');
+      }
+      const { default: ReviewReplyDraft } = await import('../../agent/model/ReviewReplyDraft.js');
+      draft = await ReviewReplyDraft.findOne({ _id: draftId, projectId, reviewId: review._id, status: 'draft' }, { _id: 1 }).lean();
+      if (!draft) return replyFail(res, 409, 'DRAFT_NOT_OPEN', 'This draft is no longer open (already posted, discarded, or for another review).');
+    }
+
     let reply;
     try {
       reply = await replyToReview(googleConnection, accountId, locationId, reviewId, validated.text);
@@ -1661,7 +1687,20 @@ export const replyToBusinessProfileReviewController = async (req, res) => {
 
     auditReviewReply({ projectId, reviewId, locationId, userId, success: true, googleStatus: reply.googleStatus });
 
+    let draftPosted = false;
+    if (draft) {
+      try {
+        const { default: ReviewReplyDraft } = await import('../../agent/model/ReviewReplyDraft.js');
+        const r = await ReviewReplyDraft.updateOne({ _id: draft._id, status: 'draft' }, { $set: { status: 'posted', postedAt: new Date(), postedBy: userId } });
+        draftPosted = r.modifiedCount === 1;
+      } catch (draftError) {
+        // The reply IS live; the draft simply stays open (and expires after 30 days).
+        LoggerUtil.warn('Reply posted but the agent draft could not be marked posted', { projectId, reviewId, message: draftError?.message });
+      }
+    }
+
     return res.json(ResponseUtil.success({
+      draftPosted,
       review: updatedReview,
       google: {
         status: reply.googleStatus,

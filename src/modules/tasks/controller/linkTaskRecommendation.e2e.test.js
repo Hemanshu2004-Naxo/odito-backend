@@ -210,7 +210,8 @@ describe('getActiveTaskUrls() — includes recommendationId so the frontend can 
       status: 'task_created', origin: 'manual', recommendationId: rec._id,
     });
 
-    const req = { query: { projectId: projectA._id.toString(), issueKey: 'meta_description_missing' } };
+    // req.projectId is what validateProjectAccess() sets; the controller acts on it, never on req.query.projectId.
+    const req = { projectId: projectA._id.toString(), query: { projectId: projectA._id.toString(), issueKey: 'meta_description_missing' } };
     const res = mockRes();
     await getActiveTaskUrls(req, res);
 
@@ -228,7 +229,7 @@ describe('getActiveTaskUrls() — includes recommendationId so the frontend can 
       status: 'task_created', origin: 'manual',
     });
 
-    const req = { query: { projectId: projectA._id.toString(), issueKey: 'meta_description_missing' } };
+    const req = { projectId: projectA._id.toString(), query: { projectId: projectA._id.toString(), issueKey: 'meta_description_missing' } };
     const res = mockRes();
     await getActiveTaskUrls(req, res);
 

@@ -136,6 +136,8 @@ describe('the real odito-seo-bridge source — one authoritative version', () =>
       media_alt: /media alt text|media\/<id>\/alt/i,
       conditional_writes: /conditional/i,
       organization_address: /organization address/i,
+      seo_conditional_write: /seo_conditional_write/i,
+      faq_schema_delete: /faq_schema_delete|DELETE \/odito\/v1\/faq-schema/i,
     };
     assert.deepEqual(Object.keys(keywords).sort(), Object.keys(BRIDGE_CAPABILITY_MIN_VERSIONS).sort());
 

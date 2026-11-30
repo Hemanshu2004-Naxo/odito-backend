@@ -90,6 +90,8 @@ import { startBulkImportRecoveryScheduler } from './src/modules/social_meta/serv
 import { startCalendarRecoveryScheduler } from './src/modules/social_meta/service/calendar/calendarRecoveryScheduler.js';
 import { startAutomationScheduler } from './src/modules/aiCampaign/service/automation/automationScheduler.js';
 import { startInvestigationRecoveryScheduler } from './src/modules/ai-investigation/service/recoveryScheduler.js';
+import { startAgentChangeScheduler } from './src/modules/agent/service/changeScheduler.js';
+import { startAgentRunRecoveryScheduler } from './src/modules/agent/service/agentRunRecovery.js';
 import { startGoogleAioVisibilityScheduler } from './src/modules/ai_visibility/google_aio_visibility/workers/recoveryScheduler.js';
 import { startReviewSnapshotScheduler } from './src/services/businessProfileReviewSnapshotScheduler.js';
 import { startSeoScanWorker } from './src/modules/dataforseo-api/seo_data/worker/seoScanWorker.js';
@@ -316,6 +318,14 @@ const startServer = async () => {
 
   // AI Investigation: fail investigations interrupted by a restart/crash so none stays "running" forever (and none blocks a page's next run).
   startInvestigationRecoveryScheduler();
+
+  // AI SEO agent changes: expire stale proposals/approvals and decide writes or undos interrupted by a crash, by re-reading the
+  // live value only (never writing). Safe on many instances. Opt-out via AGENT_CHANGE_SCHEDULER_ENABLED=false.
+  startAgentChangeScheduler();
+
+  // AI SEO agent runs: a run whose lease expired (process died) becomes "interrupted"; never resumed, no tool call repeated.
+  // Opt-out via AGENT_RUN_RECOVERY_ENABLED=false.
+  startAgentRunRecoveryScheduler();
 
   // Google AI Overview Visibility: same recovery model (queued runs, expired leases). OFF unless GOOGLE_AIO_VISIBILITY_ENABLED=true.
   startGoogleAioVisibilityScheduler();

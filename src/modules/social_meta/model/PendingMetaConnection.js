@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { encryptToken, decryptToken } from './SocialAccount.js';
+import { documentIdOf } from '../../../utils/decryptFailureLog.js';
 
 /**
  * PendingMetaConnection
@@ -61,7 +62,7 @@ const pendingMetaConnectionSchema = new mongoose.Schema({
     type: String,
     required: true,
     set: encryptToken,
-    get: decryptToken,
+    get(value) { return decryptToken(value, { model: 'PendingMetaConnection', field: 'userAccessToken', documentId: documentIdOf(this) }); },
   },
   tokenExpiresAt: {
     type: Date,
@@ -91,7 +92,7 @@ const pendingMetaConnectionSchema = new mongoose.Schema({
         // (task-restricted). It used to fail validation and break the whole
         // Page list; now it is cached, shown as "can't be connected", and
         // refused at selection (selectMetaPage's page_missing_token path).
-        accessToken: { type: String, default: null, set: encryptToken, get: decryptToken },
+        accessToken: { type: String, default: null, set: encryptToken, get(value) { return decryptToken(value, { model: 'PendingMetaConnection', field: 'pages.accessToken', documentId: documentIdOf(this) }); } },
         tasks: { type: [String], default: [] },
         // Where discovery found it: 'accounts' (/me/accounts), 'granted' (in the
         // token's granted Page IDs but not listed), 'business' (a granted

@@ -203,19 +203,12 @@ export async function validateSearchConsoleSiteAccess(googleConnection, siteUrl)
  * @param {number} [options.days=28]
  * @param {string[]} options.dimensions
  * @param {number} [options.rowLimit=50]
+ * @param {string} [options.pageUrl] - optional: only rows for this exact page (dimensionFilterGroups page equals)
  * @returns {Promise<{rows: Array, date_range: {start: string, end: string}}>}
  */
-async function querySearchAnalytics(googleConnection, siteUrl, options = {}) {
-  const {
-    days = 28,
-    dimensions,
-    rowLimit = 50
-  } = options;
-
-  const client = await getAuthenticatedSearchConsoleClient(googleConnection);
-
-  const endDate = new Date();
-  const startDate = new Date();
+export function buildSearchAnalyticsRequest({ days = 28, dimensions, rowLimit = 50, pageUrl = null } = {}, now = new Date()) {
+  const endDate = new Date(now);
+  const startDate = new Date(now);
   startDate.setDate(endDate.getDate() - days);
 
   const startDateStr = startDate.toISOString().split('T')[0];
@@ -228,6 +221,16 @@ async function querySearchAnalytics(googleConnection, siteUrl, options = {}) {
     rowLimit,
     type: 'web'
   };
+  // Additive and optional: existing callers never pass pageUrl, so their request body is unchanged.
+  if (pageUrl) {
+    requestBody.dimensionFilterGroups = [{ filters: [{ dimension: 'page', operator: 'equals', expression: pageUrl }] }];
+  }
+  return { requestBody, startDateStr, endDateStr };
+}
+
+async function querySearchAnalytics(googleConnection, siteUrl, options = {}) {
+  const client = await getAuthenticatedSearchConsoleClient(googleConnection);
+  const { requestBody, startDateStr, endDateStr } = buildSearchAnalyticsRequest(options);
 
   const response = await withRetry(() =>
     client.post(`/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`, requestBody)
@@ -463,19 +466,20 @@ export const BREAKDOWN_DIMENSIONS = ['query', 'country', 'device', 'searchAppear
  * @param {Object} [options]
  * @param {number} [options.days=28]
  * @param {number} [options.rowLimit=25]
+ * @param {string} [options.pageUrl] - optional: the breakdown for this one page only
  */
 export async function getSearchConsoleBreakdownData(googleConnection, siteUrl, dimension, options = {}) {
   if (!BREAKDOWN_DIMENSIONS.includes(dimension)) {
     throw new Error(`Invalid breakdown dimension: ${dimension}. Must be one of: ${BREAKDOWN_DIMENSIONS.join(', ')}`);
   }
 
-  const { days = 28, rowLimit = 25 } = options;
+  const { days = 28, rowLimit = 25, pageUrl = null } = options;
 
   try {
-    console.log('[SEARCH_CONSOLE] Fetching breakdown data', { siteUrl, dimension, days, rowLimit });
+    console.log('[SEARCH_CONSOLE] Fetching breakdown data', { siteUrl, dimension, days, rowLimit, pageFiltered: !!pageUrl });
 
     const { rows: rawData, date_range } =
-      await querySearchAnalytics(googleConnection, siteUrl, { days, dimensions: [dimension], rowLimit });
+      await querySearchAnalytics(googleConnection, siteUrl, { days, dimensions: [dimension], rowLimit, pageUrl });
 
     const normalizeRow = (row) => {
       if (!row || typeof row !== 'object' || !Array.isArray(row.keys) || row.keys.length === 0) {

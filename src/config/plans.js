@@ -23,6 +23,9 @@ export const PLANS = {
     currency: 'usd',
     billingInterval: 'month',
     credits: 1,
+    // AI SEO agent tool calls per month (agent/tools: getAgentAllowance). null = unlimited. A hook only:
+    // nothing is billed or deducted yet; set a number here to cap a plan.
+    agentToolCalls: null,
     pages: 100,
     // Manual Recrawls per billing period (a user-level pool, like credits/pages;
     // resets on renewal via allocateQuotaFromPlan()). Weekly Rechecks and a
@@ -69,6 +72,7 @@ export const PLANS = {
     currency: 'usd',
     billingInterval: 'month',
     credits: 5,
+    agentToolCalls: null,
     pages: 250,
     recrawls: 10,
     keywords: 15,
@@ -106,6 +110,7 @@ export const PLANS = {
     currency: 'usd',
     billingInterval: 'month',
     credits: 10,
+    agentToolCalls: null,
     pages: 500,
     recrawls: 30,
     keywords: 30,
@@ -181,6 +186,26 @@ export function getKeywordLimit(planId) {
  */
 export function getPlanFeatures(planId) {
   return { ...getPlan(planId).features };
+}
+
+/**
+ * The AI SEO agent's allowance for a plan: { allowed, monthlyToolCalls } where monthlyToolCalls null = unlimited.
+ * A user with no plan or an unknown plan id (development and test accounts) is allowed, unlimited — this is a hook,
+ * not billing: nothing is deducted, and no plan is capped until a number is set in PLANS[planId].agentToolCalls.
+ * @param {string|null|undefined} planId
+ */
+export function getAgentAllowance(planId) {
+  const plan = planId && PLANS[planId];
+  if (!plan) return { allowed: true, monthlyToolCalls: null, monthlyRuns: null, monthlyTokens: null };
+  const cap = plan.agentToolCalls;
+  // Agent runs (Phase 4): optional PLANS[planId].agentRunsPerMonth / agentTokensPerMonth, counted in agent_usage_counters.
+  const intOrNull = (v) => (Number.isInteger(v) ? v : null);
+  return {
+    allowed: cap === null || cap === undefined || cap > 0,
+    monthlyToolCalls: intOrNull(cap),
+    monthlyRuns: intOrNull(plan.agentRunsPerMonth),
+    monthlyTokens: intOrNull(plan.agentTokensPerMonth),
+  };
 }
 
 /**

@@ -6,6 +6,11 @@ import wordPressService, { WordPressConnectionError } from './wordPressService.j
 import {
   resolveWordPressResourceByUrl, normalizeUrlIdentity, clearResolverCache, resolutionFailureToError,
 } from './wordPressUrlResolver.js';
+import { __setResolverForTests } from '../net/wordPressHttp.js';
+
+// The WordPress SSRF guard resolves DNS before every request: answer with one fixed public address so this
+// test never performs a real lookup (axios itself is mocked below, so nothing is ever connected to).
+__setResolverForTests(async () => [{ address: '93.184.216.34', family: 4 }]);
 
 /**
  * The shared URL -> WordPress resource resolver, against an in-memory WordPress REST API that

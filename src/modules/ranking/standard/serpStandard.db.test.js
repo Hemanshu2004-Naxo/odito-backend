@@ -65,6 +65,7 @@ const serpTask = (items, over = {}) => serpResponse({ items, ...over }).data.tas
 const baseCfg = () => ({
   ...readStandardConfig({}), workerPollMs: 10, awaitPollMs: 10, waitMs: 1500, pollBaseMs: 1, pollMaxMs: 10, directPollAfterMs: 5, directPollMaxMs: 20,
   retryBaseMs: 40, retryMaxMs: 200, claimLeaseMs: 60_000, taskTimeoutMs: 60_000, reuseMs: 60_000, maxAttempts: 3, breakerOpenMs: 150,
+  highPriorityTimeoutMs: 60_000,
 });
 let service; let cfgOverride;
 const makeService = (over = {}) => createStandardService({ client: dfs.client, config: () => ({ ...baseCfg(), ...cfgOverride }), skipIndexes: false, ...over });
@@ -298,10 +299,24 @@ describe('failure and recovery', () => {
       await SerpStandardTask.updateOne({ _id: id }, { $set: { nextPollAt: new Date(Date.now() - 1), readyHint: true } });
       await service.retrieveDue();
     }
+    // After 3 provider failures at the requested depth the depth steps down as a last resort: one submission at 30, one at 10.
+    for (const [attempt, depth] of [[4, 30], [5, 10]]) {
+      d = await doc(id);
+      assert.equal(d.status, 'retry_scheduled');
+      assert.equal(d.stepDepth, depth);
+      await SerpStandardTask.updateOne({ _id: id }, { $set: { nextAttemptAt: new Date(Date.now() - 1) } });
+      await service.tick();
+      d = await doc(id);
+      assert.equal(d.attempts, attempt);
+      assert.equal(dfs.calls.batches.at(-1)[0].depth, depth);
+      dfs.finish(d.dfsTaskId, { status_code: 40101, status_message: 'Internal SE Server Error.', result: null });
+      await SerpStandardTask.updateOne({ _id: id }, { $set: { nextPollAt: new Date(Date.now() - 1), readyHint: true } });
+      await service.retrieveDue();
+    }
     d = await doc(id);
     assert.equal(d.status, 'failed');
-    assert.equal(d.attempts, 3);
-    assert.equal(d.dfsTaskIds.length, 3);
+    assert.equal(d.attempts, 5);
+    assert.equal(d.dfsTaskIds.length, 5);
     assert.equal(d.activeKey, undefined);
     await assert.rejects(() => service.awaitTask(id, { timeoutMs: 200 }), (e) => e.standardFinal === true && e.code === 'SERP_TASK_FAILED' && e.isApiError === true);
   });
@@ -406,7 +421,7 @@ describe('duplicates, independence, queue, breaker', () => {
 
   test('20/21. Desktop and Mobile keep independent results and failures: one device failing does not touch the other', async (t) => {
     if (!mongoAvailable) return t.skip('MongoDB not available');
-    cfgOverride = { maxAttempts: 1 };
+    cfgOverride = { maxAttempts: 1, stepDown: false }; // this case is about the final failure itself, not the depth step-down
     const serpFetcher = (keyword, locationCode, languageCode, { device }) => fetchSerpViaStandard({ keyword, locationCode, languageCode, device }, { service, waitMs: 3000 });
     const scanning = scanKeywordDevices({ keyword: kw(1), locationCode: 1007785, languageCode: 'en', serpFetcher, mobileEnabled: true });
     await drive(async () => (await SerpStandardTask.countDocuments({ status: { $in: ['submitted', 'processing'] } })) === 2);
@@ -521,7 +536,7 @@ describe('getSerpOrganic dispatch (Live stays available)', () => {
 
   test('final failure: Live is used ONCE only when the fallback is explicitly enabled; otherwise the error stands', async (t) => {
     if (!mongoAvailable) return t.skip('MongoDB not available');
-    cfgOverride = { maxAttempts: 1 };
+    cfgOverride = { maxAttempts: 1, stepDown: false }; // this case is about the final failure itself, not the depth step-down
     const svc = makeService();
     __setStandardServiceForTests(svc);
     set({ DATAFORSEO_SERP_MODE: 'standard', DATAFORSEO_SERP_STANDARD_WAIT_MS: '4000', DATAFORSEO_SERP_FALLBACK_TO_LIVE: 'true' });

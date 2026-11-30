@@ -2,6 +2,11 @@ import { describe, test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
+import { __setResolverForTests } from '../net/wordPressHttp.js';
+
+// The WordPress SSRF guard resolves DNS before every request: answer with one fixed public address so this
+// test never performs a real lookup (axios itself is mocked below, so nothing is ever connected to).
+__setResolverForTests(async () => [{ address: '93.184.216.34', family: 4 }]);
 
 dotenv.config();
 

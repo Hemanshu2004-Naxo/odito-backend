@@ -9,9 +9,14 @@ import * as evidence from '../services/evidenceService.js';
 import { emitGoogleAioEvent } from '../services/events.js';
 import { analyzeOverview, ANALYSIS_VERSION } from '../analysis/overviewAnalysis.js';
 import { computeRunMetrics } from '../analysis/metrics.js';
+import { computeClaudeMetrics } from '../claude/claudeMetrics.js';
+import { fetchClaudeResponse } from '../claude/claudeProvider.js';
+import { getClaudeConfig } from '../claude/claudeConfig.js';
+import { runClaudePass, skipClaudeDisabled } from '../claude/claudeStep.js';
+import * as claudeEv from '../claude/claudeEvidence.js';
 import { requestMetadata } from '../provider/requestBuilder.js';
-import { buildBusinessProfile } from '../../shared/services/businessProfileService.js';
-import { findMentions, normalizeForMatching } from '../../shared/services/brandMatchingService.js';
+import { buildBusinessProfile, deriveDomainAliases } from '../../shared/services/businessProfileService.js';
+import { findMentions, normalizeForMatching, assessNameReliability } from '../../shared/services/brandMatchingService.js';
 import { normalizeHost } from '../../shared/services/citationNormalizationService.js';
 import { containsUrlLike } from '../../shared/utils/text.js';
 
@@ -36,10 +41,27 @@ import { containsUrlLike } from '../../shared/utils/text.js';
 const SERVICE = 'GoogleAioVisibilityWorker';
 export const WORKER_ID = `${os.hostname()}:${process.pid}:${crypto.randomBytes(3).toString('hex')}`;
 
+/**
+ * Names the business is matched by in an answer: the verified name, its derived aliases, and the shorter name the business's own domain
+ * confirms ("ASG Krishna Eye Centre" on krishnaeyecentre.com is also "Krishna Eye Centre"), when that short name can be matched reliably.
+ */
+export function brandNamesFor(profile) {
+  const host = profile.website.targetHost;
+  const context = [profile.business.industry, profile.business.industryLabel, ...(profile.business.services || [])].filter(Boolean);
+  const fromDomain = deriveDomainAliases(profile.business.name, host).filter((a) => assessNameReliability(a, context).reliable);
+  const seen = new Set();
+  return [profile.business.name, ...profile.business.aliases, ...fromDomain].filter((n) => {
+    const key = normalizeForMatching(n);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function buildTarget(profile) {
   const host = profile.website.targetHost;
   return {
-    brandNames: [profile.business.name, ...profile.business.aliases].filter(Boolean),
+    brandNames: brandNamesFor(profile),
     nameSource: profile.business.nameSource,
     nameVerified: profile.business.nameVerified,
     brandMatchReliable: profile.business.nameReliability?.reliable !== false,
@@ -72,6 +94,8 @@ function resolveDeps(d = {}) {
   return {
     config: d.config || getGoogleAioConfig(),
     fetch: d.fetch || fetchGoogleAiOverview,
+    fetchClaude: d.fetchClaude || fetchClaudeResponse,
+    claudeConfig: d.claudeConfig || getClaudeConfig(),
     buildProfile: d.buildProfile || buildBusinessProfile,
     emit: d.emit || emitGoogleAioEvent,
     now: d.now || (() => new Date()),
@@ -99,7 +123,9 @@ const eventExtra = (counters, extra = {}) => ({ succeeded: counters?.stats.succe
 async function summarizeRun(run, d) {
   const [counters, docs] = await Promise.all([evidence.getRunCounters({ runId: run._id, ...withEv(d) }), evidence.loadForMetrics({ runId: run._id, ...withEv(d) })]);
   const metrics = computeRunMetrics(docs, run.target || {}, { questionsPlanned: QUESTIONS_PER_RUN, costUnit: d.config.costUnit });
-  return { counters, metrics };
+  // Claude's figures (null for a run that did not ask Claude) are kept apart: they never change a Google figure or the run's status.
+  const claude = computeClaudeMetrics(docs, run.target || {}, { costUnit: d.config.costUnit });
+  return { counters, metrics: claude ? { ...metrics, claude } : metrics };
 }
 
 async function failOwned(run, d, code, message) {
@@ -272,6 +298,20 @@ export async function processClaimedRun(claimed, deps = {}) {
     else await evidence.skipPending({ runId, errorCode: 'NOT_EXECUTED', errorClass: 'not_executed', now: d.now(), ...withEv(d) });
     LoggerUtil.info(`${SERVICE}: dispatch finished`, { runId, cancelled, fatal: state.fatal, costStop: state.costStop });
 
+    // ── Claude (opt-in) ── the same five questions, once Google has settled them. It never changes the Google part or the run's status.
+    if (run.options?.claude) {
+      if (!d.claudeConfig.allowed) {
+        await skipClaudeDisabled({ runId, now: d.now(), EvidenceModel: d.EvidenceModel });
+      } else {
+        counters = await evidence.getRunCounters({ runId, ...withEv(d) });
+        const settledGoogle = total - counters.stats.pending;
+        await runs.updateProgress({ runId, workerId: d.workerId, completed: settledGoogle, total, stage: 'claude', totalCost: totalCostOf(counters, config.costUnit), questionStats: counters.stats, ...withModel(d) });
+        d.emit('progress', evRun({ status: 'running', progress: { completed: settledGoogle, total, stage: 'claude' } }), eventExtra(counters));
+        const claudeResult = await runClaudePass({ run, d, state, googleSpent: spent });
+        if (claudeResult.lost) return 'lease_lost';
+      }
+    }
+
     // ── finalize (from persisted evidence) ── only when all five are terminal
     let { counters: final, metrics } = await summarizeRun(run, d);
     if (final.stats.pending > 0) {
@@ -302,6 +342,10 @@ export async function finalizeExhaustedRun(run, { config = getGoogleAioConfig(),
   const d = resolveDeps({ config, now, Model, EvidenceModel });
   await evidence.failInterrupted({ runId: run._id, now: now(), ...withEv(d) });
   await evidence.skipPending({ runId: run._id, errorCode: 'RUN_ATTEMPTS_EXHAUSTED', errorClass: 'not_executed', now: now(), ...withEv(d) });
+  if (run.options?.claude) {
+    await claudeEv.failInterruptedClaude({ runId: run._id, now: now(), ...withEv(d) });
+    await claudeEv.skipPendingClaude({ runId: run._id, errorCode: 'RUN_ATTEMPTS_EXHAUSTED', errorClass: 'not_executed', now: now(), ...withEv(d) });
+  }
   const { counters, metrics } = await summarizeRun(run, d);
   const status = deriveStatus({ succeeded: counters.stats.succeeded, total: run.questionSnapshot?.length || 0 }, false);
   const done = await runs.finalizeAbandoned({

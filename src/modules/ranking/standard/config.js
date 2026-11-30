@@ -38,6 +38,12 @@ export function providerFor({ keyword, locationCode, languageCode }, env = proce
 
 export const fallbackToLive = (env = process.env) => flag(env.DATAFORSEO_SERP_FALLBACK_TO_LIVE);
 
+/**
+ * DATAFORSEO_SERP_STANDARD_FIRST (default ON): saved-keyword scans (Rescan, Add keyword, background) post a Standard task and answer from
+ * it asynchronously; a Rescan also sends ONE Live request at the same time as a fast path. "false" restores the Live step-down flow.
+ */
+export const standardFirstEnabled = (env = process.env) => !['false', '0', 'off', 'no'].includes(String(env.DATAFORSEO_SERP_STANDARD_FIRST ?? '').trim().toLowerCase());
+
 export function readStandardConfig(env = process.env) {
   return {
     batchSize: int(env.DATAFORSEO_SERP_STANDARD_BATCH_SIZE, 100, 1, 100), // task_post accepts at most 100 tasks
@@ -50,17 +56,24 @@ export function readStandardConfig(env = process.env) {
     // tasks_ready is limited to 20 calls/minute by the provider: never faster than 3 s, grows to pollMaxMs while nothing is ready.
     pollBaseMs: int(env.DATAFORSEO_SERP_STANDARD_POLL_BASE_MS, 5_000, 3_000, 60_000),
     pollMaxMs: int(env.DATAFORSEO_SERP_STANDARD_POLL_MAX_MS, 60_000, 5_000, 600_000),
-    // Direct task_get (not billed) for a task the ready list has not reported: first after this long, then exponentially.
-    directPollAfterMs: int(env.DATAFORSEO_SERP_STANDARD_DIRECT_POLL_AFTER_MS, 180_000, 1_000, 3_600_000),
+    // Direct task_get (not billed) for a task the ready list has not reported: first after this long, then every 15-20 s.
+    directPollAfterMs: int(env.DATAFORSEO_SERP_STANDARD_DIRECT_POLL_AFTER_MS, 15_000, 1_000, 3_600_000),
+    directPollMinMs: int(env.DATAFORSEO_SERP_STANDARD_DIRECT_POLL_MS, 15_000, 3_000, 600_000),
+    directPollJitterMs: 5_000,
     directPollMaxMs: 5 * 60_000,
     directPollsPerTick: int(env.DATAFORSEO_SERP_STANDARD_DIRECT_POLLS_PER_TICK, 20, 1, 100),
     getConcurrency: int(env.DATAFORSEO_SERP_STANDARD_GET_CONCURRENCY, 5, 1, 20),
-    // A task still not ready this long after submission is checked one last time, then retried or expired.
+    // A task still not ready this long after submission is checked one last time, then retried or expired. High priority (a user's Rescan,
+    // "up to 1 minute on average") gives up after ~10 min; normal priority (background, "~5 minutes", target 45) keeps the long limit.
     taskTimeoutMs: int(env.DATAFORSEO_SERP_STANDARD_TASK_TIMEOUT_MS, 90 * 60_000, 1_000, 24 * 3_600_000),
+    highPriorityTimeoutMs: int(env.DATAFORSEO_SERP_STANDARD_HIGH_TIMEOUT_MS, 10 * 60_000, 1_000, 24 * 3_600_000),
     // Odito-level recovery: total submissions per logical request (each already includes the provider's own retries).
     maxAttempts: int(env.DATAFORSEO_SERP_STANDARD_MAX_ATTEMPTS, 3, 1, 10),
-    retryBaseMs: int(env.DATAFORSEO_SERP_STANDARD_RETRY_BASE_MS, 5 * 60_000, 1, 3_600_000),
-    retryMaxMs: int(env.DATAFORSEO_SERP_STANDARD_RETRY_MAX_MS, 2 * 3_600_000, 1, 24 * 3_600_000),
+    // After maxAttempts provider failures at the requested depth: one more submission each at 30 and 10 (last resort). "false" disables.
+    stepDown: !['false', '0', 'off', 'no'].includes(String(env.DATAFORSEO_SERP_STANDARD_STEP_DOWN ?? '').trim().toLowerCase()),
+    // DataForSEO support (2026-11-30): after 40101 resubmit about 60 s later, not immediately. Flat 60 s (+/-10%), not exponential.
+    retryBaseMs: int(env.DATAFORSEO_SERP_STANDARD_RETRY_BASE_MS, 60_000, 1, 3_600_000),
+    retryMaxMs: int(env.DATAFORSEO_SERP_STANDARD_RETRY_MAX_MS, 60_000, 1, 24 * 3_600_000),
     maxInFlight: int(env.DATAFORSEO_SERP_STANDARD_MAX_IN_FLIGHT, 1000, 1, 100_000),
     // Circuit breaker over the last `breakerWindow` terminal outcomes.
     breakerWindow: int(env.DATAFORSEO_SERP_STANDARD_BREAKER_WINDOW, 20, 4, 200),

@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import crypto from 'crypto';
+import { logDecryptFailure, documentIdOf } from '../../../utils/decryptFailureLog.js';
 
 /**
  * Field-level encryption for refresh_token / access_token.
@@ -34,9 +35,14 @@ export function encryptToken(plainText) {
   return `${ENCRYPTION_PREFIX}${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`;
 }
 
-export function decryptToken(cipherText) {
+/**
+ * @param {string} cipherText
+ * @param {{ field?: string, documentId?: string|null }} [context] where the value came from, for the failure warning only
+ */
+export function decryptToken(cipherText, { field = null, documentId = null } = {}) {
   if (!cipherText || typeof cipherText !== 'string' || !cipherText.startsWith(ENCRYPTION_PREFIX)) {
     // Not encrypted (legacy plaintext row, or null/empty) - return as-is.
+    // scripts/encryptPlaintextCredentials.js encrypts legacy rows.
     return cipherText;
   }
 
@@ -48,7 +54,7 @@ export function decryptToken(cipherText) {
     const decrypted = Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]);
     return decrypted.toString('utf8');
   } catch (error) {
-    console.error('[GOOGLE_CONNECTION] Failed to decrypt token:', error.message);
+    logDecryptFailure({ model: 'GoogleConnection', field, documentId, error });
     return null;
   }
 }
@@ -400,14 +406,14 @@ const googleConnectionSchema = new mongoose.Schema({
     type: String,
     required: [true, 'Refresh token is required'],
     set: encryptToken,
-    get: decryptToken
+    get(value) { return decryptToken(value, { field: 'refresh_token', documentId: documentIdOf(this) }); }
   },
 
   access_token: {
     type: String,
     default: null,
     set: encryptToken,
-    get: decryptToken
+    get(value) { return decryptToken(value, { field: 'access_token', documentId: documentIdOf(this) }); }
   },
 
   token_expires_at: {

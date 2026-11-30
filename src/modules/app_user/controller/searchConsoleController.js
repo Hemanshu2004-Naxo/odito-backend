@@ -5,6 +5,7 @@ import SearchConsoleData from '../model/SearchConsoleData.js';
 import SearchConsoleTrend from '../model/SearchConsoleTrend.js';
 import SearchConsoleBreakdown from '../model/SearchConsoleBreakdown.js';
 import SeoProject from '../model/SeoProject.js';
+import { readReport, saveReports } from '../../../services/googleSavedReports.js';
 import {
   getProjectSearchConsoleData,
   getProjectSearchConsoleTrends,
@@ -44,6 +45,8 @@ const BREAKDOWN_ROW_LIMITS = {
   device: 10,
   searchAppearance: 10
 };
+
+const sitemapsId = (googleConnection, projectId) => ({ projectId, service: 'search_console', resourceId: googleConnection.search_console_site_url, report: 'sitemaps' });
 
 /**
  * Search Console Sync Controller
@@ -274,6 +277,14 @@ export const syncSearchConsoleData = async (req, res) => {
           projectId
         });
       }
+    }
+
+    // Step 4d: the submitted sitemaps the page lists (best-effort; a failure keeps the previous copy).
+    if (googleConnection.search_console_site_url) {
+      await saveReports([{
+        id: sitemapsId(googleConnection, projectId),
+        collect: () => getSearchConsoleSitemaps(googleConnection, googleConnection.search_console_site_url)
+      }]);
     }
 
     LoggerUtil.debug('Step 5: Updating sync metadata and enabling Search Console service...');
@@ -770,7 +781,7 @@ export const getSearchConsoleBreakdown = async (req, res) => {
 
 /**
  * List submitted sitemaps for the project's selected Search Console
- * property. Mirrors getSearchConsoleSitesList's live-fetch pattern.
+ * property, as saved by the last sync.
  *
  * @param {Object} req - Express request object
  * @param {Object} res - Express response object
@@ -796,7 +807,9 @@ export const getSearchConsoleSitemapsList = async (req, res) => {
       return res.status(400).json(ResponseUtil.error('No Search Console property selected for this project', 400));
     }
 
-    const sitemaps = await getSearchConsoleSitemaps(googleConnection, googleConnection.search_console_site_url);
+    // The list saved by the last sync (nothing synced yet = none). Viewing never asks Google.
+    const saved = await readReport(sitemapsId(googleConnection, projectId));
+    const sitemaps = saved?.payload ?? [];
 
     LoggerUtil.info('Sitemaps retrieved', { projectId, count: sitemaps.length });
 

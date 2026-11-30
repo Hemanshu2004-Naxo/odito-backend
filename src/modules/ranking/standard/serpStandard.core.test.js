@@ -86,10 +86,11 @@ describe('timing and breaker', () => {
     const spread = new Set(Array.from({ length: 30 }, () => retryDelayMs(3, cfg)));
     assert.ok(spread.size > 5);
   });
-  test('direct polling backs off exponentially up to its cap', () => {
-    const d = (n) => directPollDelayMs(n, cfg, 15_000, () => 0.5);
-    assert.ok(d(0) < d(1) && d(1) < d(2));
-    assert.ok(d(20) <= 300_000 * 1.15);
+  test('direct polling is a flat 15-20 s, never growing (task_get is free; a high-priority task averages under a minute)', () => {
+    const d = (n, r) => directPollDelayMs(n, cfg, 15_000, () => r);
+    assert.equal(d(0, 0), 15_000);
+    assert.equal(d(20, 1), 20_000);
+    assert.equal(d(1, 0.5), d(9, 0.5));
   });
   test('ready-list polling never goes below its base, doubles while nothing is ready, and resets when something is', () => {
     assert.equal(nextPollIntervalMs(0, false, cfg), 5000);

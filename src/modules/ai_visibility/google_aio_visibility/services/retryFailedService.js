@@ -5,6 +5,7 @@ import { LoggerUtil } from '../../../../utils/LoggerUtil.js';
 import { getGoogleAioConfig } from '../config/googleAioConfig.js';
 import { emitGoogleAioEvent } from './events.js';
 import { kick } from '../workers/runWorker.js';
+import * as claudeEv from '../claude/claudeEvidence.js';
 
 /**
  * Retry ONLY the questions of a finished run whose request failed.
@@ -19,6 +20,9 @@ import { kick } from '../workers/runWorker.js';
  * nothing pending and simply re-finalizes from the stored results.
  *
  * The previous failure of each question is kept in `retryHistory`, so a retry never erases the diagnostics of what went wrong.
+ *
+ * Failed CLAUDE questions are retried the same way (their `claude` part goes back to `pending`, the failure kept in `claude.retryHistory`),
+ * and a finished run whose only failures are Claude's can be retried too. A Claude answer that succeeded is never re-asked.
  */
 
 export const MAX_RETRY_ROUNDS = 3;
@@ -36,19 +40,22 @@ export async function retryFailedQuestions({ projectId, runId, now = () => new D
 
   const run = await Run.findOne({ _id: oid(runId), projectId: oid(projectId) }).lean();
   if (!run) return refuse('RUN_NOT_FOUND');
-  if (!RETRYABLE_RUN_STATUSES.includes(run.status)) {
+  const failedClaude = await claudeEv.listFailedClaude({ runId: run._id, Model: Evidence });
+  // A completed run (all five Google answers in) is retryable only because of Claude failures.
+  const retryableStatuses = failedClaude.length ? [...RETRYABLE_RUN_STATUSES, 'completed'] : RETRYABLE_RUN_STATUSES;
+  if (!retryableStatuses.includes(run.status)) {
     const active = ['queued', 'running'].includes(run.status);
     return refuse(active ? 'ACTIVE_RUN_EXISTS' : 'RUN_NOT_RETRYABLE', { run });
   }
   if ((run.retryCount || 0) >= MAX_RETRY_ROUNDS) return refuse('RETRY_LIMIT_REACHED', { run, limit: MAX_RETRY_ROUNDS });
 
   const failed = await Evidence.find({ runId: run._id, status: 'failed' }).lean();
-  if (!failed.length) return refuse('NO_FAILED_QUESTIONS', { run });
+  if (!failed.length && !failedClaude.length) return refuse('NO_FAILED_QUESTIONS', { run });
 
   let moved;
   try {
     moved = await Run.findOneAndUpdate(
-      { _id: run._id, projectId: oid(projectId), status: { $in: RETRYABLE_RUN_STATUSES },
+      { _id: run._id, projectId: oid(projectId), status: { $in: retryableStatuses },
         // `$not $gte` (not `$lt`): runs created before this field existed have NO retryCount and must stay retryable.
         retryCount: { $not: { $gte: MAX_RETRY_ROUNDS } } },
       {
@@ -84,10 +91,12 @@ export async function retryFailedQuestions({ projectId, runId, now = () => new D
     );
   }
 
-  LoggerUtil.info('Google AI Overview visibility: retrying failed questions', { projectId: String(projectId), runId: String(run._id), questions: failed.length, round: moved.retryCount });
+  for (const e of failedClaude) await claudeEv.resetFailedClaude({ doc: e, at, Model: Evidence });
+
+  LoggerUtil.info('Google AI Overview visibility: retrying failed questions', { projectId: String(projectId), runId: String(run._id), questions: failed.length, claudeQuestions: failedClaude.length, round: moved.retryCount });
   (deps.emit || emitGoogleAioEvent)('started', moved);
   (deps.kick || kick)(String(moved._id));
-  return { scheduled: true, reason: null, run: moved, retried: failed.map((e) => e.questionId) };
+  return { scheduled: true, reason: null, run: moved, retried: failed.map((e) => e.questionId), retriedClaude: failedClaude.map((e) => e.questionId) };
 }
 
 export default { retryFailedQuestions, MAX_RETRY_ROUNDS };

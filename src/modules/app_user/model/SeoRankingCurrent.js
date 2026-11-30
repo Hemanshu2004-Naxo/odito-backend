@@ -50,6 +50,7 @@ const channelScanFields = {
   // Coverage of the requested depth, from the response itself: deepest organic rank_group returned, whether that establishes the depth
   // (coverage_complete), and full | short | partial | no_results | none. `short` = a complete task that returned fewer positions than requested.
   deepest_organic_rank:     { type: Number, min: 0 },
+  depth_reached:            { type: Number, min: 0 },  // = deepest_organic_rank; named for the "checked top N" display
   coverage_complete:        { type: Boolean },
   result_completeness:      { type: String, enum: ['full', 'short', 'partial', 'no_results', 'none'] },
   pages_count:              { type: Number, min: 0 },
@@ -59,7 +60,24 @@ const channelScanFields = {
   error:                    { type: String, default: null },
   retry_count:              { type: Number, default: 0, min: 0 },
   current_rank:             { type: Number, default: null, min: 1, max: 100 },
-  previous_successful_rank: { type: Number, default: null, min: 1, max: 100 }
+  previous_successful_rank: { type: Number, default: null, min: 1, max: 100 },
+  // status 'pending': a Standard task is still answering this device (the rank fields are unchanged until it does).
+  pending_task_id:          { type: String, default: undefined },
+  pending_since:            { type: Date, default: undefined },
+  // true when current_rank is the LAST KNOWN rank kept through a failed scan (date: last_successful_scan_at), false after a completed check.
+  rank_stale:               { type: Boolean },
+  // Effective params of the last organic attempt (serpStepDown.toScanParams): how the scan was actually made after any step-down.
+  scan_params: {
+    type: new mongoose.Schema({
+      method:           { type: String, enum: ['live_advanced', 'standard'] },
+      depth:            { type: Number, min: 1 },
+      configured_depth: { type: Number, min: 1 },
+      location_mode:    { type: String, enum: ['code', 'coordinate'] },
+      step:             { type: Number, min: 1 },
+      attempts:         { type: Number, min: 1 },
+      cost:             { type: Number, min: 0 },
+    }, { _id: false }),
+  }
 };
 const channelScanSchema = new mongoose.Schema(channelScanFields, { _id: false });
 const mapsScanSchema = new mongoose.Schema({

@@ -6,12 +6,14 @@ import wordPressService, { WordPressConnectionError } from './wordPressService.j
 
 /**
  * Wire-level proof of what Odito actually puts on the network. Real axios, real
- * HTTP, against local fake WordPress servers (127.0.0.1 is reachable here only
- * because wpRequest(), the shared authenticated helper that verifyCredentials()
- * mirrors — same buildAuthHeader, same maxRedirects:0, same validateStatus —
- * never re-validates the stored site URL; connectWordPress() still rejects
- * local addresses through validateUrl()).
+ * HTTP, against local fake WordPress servers. wpRequest() goes through the SSRF
+ * guard (net/wordPressHttp.js), which refuses 127.0.0.1 and custom ports, so this
+ * file turns on the dev-only escape hatch (WORDPRESS_ALLOW_PRIVATE_HOSTS) to keep
+ * exercising the real guarded transport (pinned socket, redirects never followed)
+ * against local servers. The refusal itself is tested in net/wordPressHttp.test.js.
  */
+
+process.env.WORDPRESS_ALLOW_PRIVATE_HOSTS = 'true'; // dev escape hatch, this test process only (never honoured in production)
 
 const USER = 'clinic-admin';
 const APP_PASSWORD = 'AbCd EfGh IjKl MnOp QrSt UvWx';

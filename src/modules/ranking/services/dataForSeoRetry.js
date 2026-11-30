@@ -106,6 +106,8 @@ export function classifyDataForSeoError(err, { extraRetryableCodes = new Set() }
   const out = (retryable, kind, extra = {}) => ({ retryable, kind, httpStatus, providerCode, retryAfterMs: null, ...extra });
 
   if (err?.isMalformedResponse) return out(true, 'malformed_response');
+  // A Standard task that is still running is not a failure of any kind: it will answer later (was misreported as provider_permanent).
+  if (err?.code === 'SERP_TASK_PENDING') return out(false, 'pending');
 
   if (httpStatus != null) {
     if (httpStatus === 401 || httpStatus === 403) return out(false, 'auth');

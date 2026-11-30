@@ -1,5 +1,5 @@
-import axios from 'axios';
 import * as cheerio from 'cheerio';
+import { wordPressHttp, SafeFetchError, SSRF_ERROR } from '../net/wordPressHttp.js';
 
 /**
  * Reads what a visitor (and a crawler) actually receives for a page and counts its H1s.
@@ -60,22 +60,20 @@ export async function fetchRenderedHtml(pageUrl, { siteUrl, cacheBust = false } 
   const siteHost = new URL(siteUrl).hostname.toLowerCase();
   let response;
   try {
-    response = await axios.get(target.toString(), {
+    // SSRF-guarded (net/wordPressHttp.js): up to 3 redirects, each hop re-validated and kept on the site's host.
+    response = await wordPressHttp('GET', target.toString(), {
       timeout: TIMEOUT_MS,
-      maxRedirects: 3,
       maxContentLength: MAX_BYTES,
       responseType: 'text',
       transformResponse: (data) => data,
       validateStatus: () => true,
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OditoContentCheck/1.0)', 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
-      beforeRedirect: (options) => {
-        if (String(options.hostname || '').toLowerCase() !== siteHost) {
-          throw new RenderedHtmlError('CROSS_SITE_REDIRECT', 'The page redirected to a different site.');
-        }
-      },
-    });
+    }, { maxRedirects: 3, allowRedirect: (to) => to.hostname.toLowerCase() === siteHost });
   } catch (error) {
     if (error instanceof RenderedHtmlError) throw error;
+    if (error instanceof SafeFetchError && error.code === SSRF_ERROR.CROSS_HOST) {
+      throw new RenderedHtmlError('CROSS_SITE_REDIRECT', 'The page redirected to a different site.');
+    }
     throw new RenderedHtmlError('FETCH_FAILED', `The public page could not be fetched (${error.code || error.message}).`);
   }
 

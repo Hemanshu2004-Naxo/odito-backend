@@ -28,7 +28,28 @@ const schema = new mongoose.Schema({
   locationCode: { type: Number, required: true },
   languageCode: { type: String, required: true },
   depth: { type: Number, required: true },
+  // Depth actually sent. Equals `depth` until the provider has failed (40101 / 40103 / 5xxxx) `maxAttempts` times at it; then it steps down
+  // 100 -> 30 -> 10 as a last resort, one submission per lower depth. stepAttempts counts submissions at the current stepDepth.
+  stepDepth: { type: Number, default: null },
+  stepAttempts: { type: Number, default: 0 },
   priority: { type: Number, default: 1 },
+  // Keyword rows waiting for this task's answer (restart-safe). A Live fast-path success removes its subscriber; when the task ends the
+  // worker delivers the result (or the final failure) to every remaining subscriber and clears deliveryPending.
+  subscribers: {
+    type: [new mongoose.Schema({
+      projectId: { type: mongoose.Schema.Types.ObjectId, required: true },
+      userId: { type: mongoose.Schema.Types.ObjectId, default: null },
+      keyword: { type: String, required: true, maxlength: 700 },  // the tracked keyword text as stored on the ranking row
+      cleanDomain: { type: String, required: true, maxlength: 300 },
+      brandName: { type: String, default: null, maxlength: 300 },
+      alternateDomains: { type: [String], default: [] },
+      scanSource: { type: String, default: 'manual_rescan' },
+      requestedAt: { type: Date, default: null },
+    }, { _id: false })],
+    default: [],
+  },
+  deliveryPending: { type: Boolean, default: false },
+  deliveredAt: { type: Date, default: null },
   dfsTaskId: { type: String, default: null },
   dfsTaskIds: { type: [String], default: [] },
   attempts: { type: Number, default: 0 },          // submissions made
@@ -58,6 +79,7 @@ schema.index({ dfsTaskId: 1 }, { name: 'serp_task_dfs_id', sparse: true });
 schema.index({ dedupeKey: 1, status: 1, completedAt: -1 }, { name: 'serp_task_reuse' });
 schema.index({ projectId: 1, createdAt: -1 }, { name: 'serp_task_project' });
 schema.index({ purgeAt: 1 }, { name: 'serp_task_purge', expireAfterSeconds: 0 });
+schema.index({ deliveryPending: 1 }, { name: 'serp_task_delivery', partialFilterExpression: { deliveryPending: true } });
 
 const SerpStandardTask = mongoose.models.SerpStandardTask || mongoose.model('SerpStandardTask', schema);
 export default SerpStandardTask;

@@ -32,12 +32,14 @@ export function buildTaskPostItem(task, { priority = 1, pingbackBaseUrl = '', pi
     keyword: task.keyword,
     location_code: task.locationCode,
     language_code: task.languageCode,
-    depth: task.depth,
+    // The depth actually requested now (a last-resort step-down lowers it); the logical request keeps `depth`.
+    depth: Number.isInteger(task.stepDepth) ? task.stepDepth : task.depth,
     device: device.device,
     os: device.os,
     tag: String(task._id),
   };
-  if (priority === 2) item.priority = 2;
+  // The task's own priority (2 = high, for a user-clicked Rescan) wins over the configured default.
+  if ((task.priority ?? priority) === 2) item.priority = 2;
   if (pingbackBaseUrl && pingbackSecret) {
     // $id / $tag are replaced by DataForSEO; the secret proves the call is ours (it only hints "ready": the fetch still verifies).
     item.pingback_url = `${pingbackBaseUrl}/api/serp-standard/pingback?id=$id&tag=$tag&token=${encodeURIComponent(pingbackSecret)}`;
@@ -85,10 +87,20 @@ export function retryDelayMs(attempt, { retryBaseMs, retryMaxMs }, random = Math
   return Math.max(1, Math.round(exp * (0.75 + random() * 0.5)));
 }
 
-/** Delay before the next direct task_get of a task that is still processing (exponential from pollCount, capped). */
-export function directPollDelayMs(pollCount, { directPollMaxMs }, base = 15_000, random = Math.random) {
-  const exp = Math.min(directPollMaxMs, base * 2 ** Math.min(pollCount, 10));
-  return Math.round(exp * (0.85 + random() * 0.3));
+/**
+ * Delay before the next direct task_get of a task that is still processing: a flat 15-20 s (task_get is free; DataForSEO asks for a
+ * retry about a minute after 40101, and a high-priority task averages under a minute, so backing off to minutes only delays the answer).
+ */
+export function directPollDelayMs(pollCount, { directPollMinMs = 15_000, directPollJitterMs = 5_000 } = {}, _base = 15_000, random = Math.random) {
+  return Math.round(directPollMinMs + random() * directPollJitterMs);
+}
+
+/** The next, shallower depth after the provider failed `maxAttempts` times at `depth` (100 -> 30 -> 10), or null at 10 or below. */
+export function nextStepDepth(depth) {
+  if (!Number.isInteger(depth)) return null;
+  if (depth > 30) return 30;
+  if (depth > 10) return 10;
+  return null;
 }
 
 /** Next ready-list poll interval: back to the base after something was ready, doubling (capped) while nothing is. */

@@ -33,6 +33,9 @@ import myCompetitorsRoutes from '../modules/competitors/routes/myCompetitorsRout
 import competitorAssessmentRoutes from '../modules/competitors/routes/assessmentRoutes.js';
 import localCompetitorRoutes from '../modules/competitors/routes/localRoutes.js';
 import businessInfoRoutes from '../modules/app_user/routes/businessInfoRoutes.js';
+import agentChangeRoutes from '../modules/agent/routes/agentChangeRoutes.js';
+import agentRunRoutes from '../modules/agent/routes/agentRunRoutes.js';
+import agentSettingsRoutes from '../modules/agent/routes/agentSettingsRoutes.js';
 import verificationHistoryRoutes from '../modules/verification/routes/verificationHistoryRoutes.js';
 import pagespeedRoutes from '../modules/pagespeed/routes/pagespeedRoutes.js';
 import aiHubRoutes from '../modules/ai_hub/routes/aiHubRoutes.js';
@@ -144,6 +147,12 @@ router.use('/projects', competitorAssessmentRoutes);
 router.use('/projects', localCompetitorRoutes);
 // Project Settings → Business Information (identity, confirmed business location, Places address search): /projects/:projectId/business-info.
 router.use('/projects', businessInfoRoutes);
+// AI SEO agent changes (list / get / approve+execute / reject / undo): /projects/:projectId/agent/changes. See modules/agent/.
+router.use('/projects', agentChangeRoutes);
+// AI SEO agent runs (start / list / get / cancel): /projects/:projectId/agent/runs. See modules/agent/service/agentRunner.js.
+router.use('/projects', agentRunRoutes);
+// AI SEO agent settings (tools availability, policies, review reply drafts): /projects/:projectId/agent/*.
+router.use('/projects', agentSettingsRoutes);
 // PageSpeed standalone rescan routes
 router.use('/pagespeed', pagespeedRoutes);
 // AISO Hub V2 routes

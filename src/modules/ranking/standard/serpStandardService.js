@@ -6,6 +6,7 @@ import { createStandardClient } from './serpStandardClient.js';
 import { readStandardConfig } from './config.js';
 import {
   dedupeKeyOf, buildTaskPostItem, classifyPostItem, classifyTaskGet, retryDelayMs, directPollDelayMs, nextPollIntervalMs, breakerShouldOpen,
+  nextStepDepth,
 } from './serpStandardCore.js';
 import { summarizeOrganicResponse, assessOrganicOutcome, ORGANIC_OUTCOMES } from '../services/serpResponseOutcome.js';
 import { resolveSerpDevice, resolveSerpDepth } from '../services/serpDevices.js';
@@ -66,6 +67,8 @@ const ensureIndexes = () => {
 export function createStandardService({
   client = createStandardClient(), now = () => new Date(), random = Math.random, config = () => readStandardConfig(),
   Task = SerpStandardTask, Control = SerpStandardControl, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), skipIndexes = false,
+  // Called by the worker for every ended task that still has subscribers: (task) => Promise. Errors leave deliveryPending set (retried).
+  deliver = (task) => defaultDeliver(task),
 } = {}) {
   const add = (d, ms) => new Date(d.getTime() + ms);
   const log = (level, msg, fields) => LoggerUtil[level](msg, fields);
@@ -95,23 +98,32 @@ export function createStandardService({
    * Records (or joins) the logical request. Returns { task, reused: 'active'|'completed'|null }.
    * Identical = same keyword, market, device and depth. The project / keyword ids only label the first request that created the task.
    */
-  async function requestTask({ keyword, locationCode, languageCode, device, depth = resolveSerpDepth(), projectId = null, keywordId = null }) {
+  /**
+   * `priority` 2 (high) for a user-clicked Rescan, 1 (normal, the cheaper queue) otherwise; default: DATAFORSEO_SERP_STANDARD_PRIORITY.
+   * `subscriber` ({ projectId, userId, keyword, cleanDomain, brandName, alternateDomains, scanSource }) is the keyword row that wants the
+   * answer: added to the task (new or joined; one entry per project + keyword), and delivered by the worker when the task ends.
+   * `reuse: false` skips the recently-completed reuse (a Rescan wants a fresh answer).
+   */
+  async function requestTask({ keyword, locationCode, languageCode, device, depth = resolveSerpDepth(), projectId = null, keywordId = null, priority = null, subscriber = null, reuse = true }) {
     if (!skipIndexes) await ensureIndexes();
     const cfg = config();
     const dev = resolveSerpDevice(device);
     const spec = { keyword: String(keyword), locationCode, languageCode: String(languageCode).toLowerCase(), device: dev.device, depth };
     const dedupeKey = dedupeKeyOf(spec);
     const t = now();
+    const prio = priority === 2 ? 2 : priority === 1 ? 1 : cfg.priority;
+    const sub = normalizeSubscriber(subscriber, t);
 
-    if (cfg.reuseMs > 0) {
+    if (reuse && cfg.reuseMs > 0) {
       const done = await Task.findOne({ dedupeKey, status: 'completed', completedAt: { $gte: new Date(t.getTime() - cfg.reuseMs) } }).sort({ completedAt: -1 }).lean();
       if (done) return { task: done, reused: 'completed' };
     }
     const active = await Task.findOne({ activeKey: dedupeKey }).lean();
-    if (active) return { task: active, reused: 'active' };
+    if (active) return { task: await joinActive(active, sub, prio), reused: 'active' };
     try {
       const created = await Task.create({
-        ...spec, os: dev.os, dedupeKey, activeKey: dedupeKey, status: 'pending_submission', nextAttemptAt: t, priority: cfg.priority,
+        ...spec, os: dev.os, dedupeKey, activeKey: dedupeKey, status: 'pending_submission', nextAttemptAt: t, priority: prio,
+        stepDepth: depth, stepAttempts: 0, subscribers: sub ? [sub] : [],
         projectId: mongoose.isValidObjectId(projectId) ? projectId : null, keywordId: mongoose.isValidObjectId(keywordId) ? keywordId : null,
       });
       emitTaskEvent(created);
@@ -119,9 +131,38 @@ export function createStandardService({
     } catch (err) {
       if (err?.code !== DUPLICATE_KEY) throw err;
       const again = await Task.findOne({ activeKey: dedupeKey }).lean();
-      if (again) return { task: again, reused: 'active' };
+      if (again) return { task: await joinActive(again, sub, prio), reused: 'active' };
       throw err;
     }
+  }
+
+  function normalizeSubscriber(s, t) {
+    if (!s || !mongoose.isValidObjectId(s.projectId) || typeof s.keyword !== 'string' || !s.keyword.trim() || typeof s.cleanDomain !== 'string' || !s.cleanDomain) return null;
+    return {
+      projectId: new mongoose.Types.ObjectId(String(s.projectId)), userId: mongoose.isValidObjectId(s.userId) ? new mongoose.Types.ObjectId(String(s.userId)) : null,
+      keyword: s.keyword.slice(0, 700), cleanDomain: s.cleanDomain.slice(0, 300), brandName: typeof s.brandName === 'string' ? s.brandName.slice(0, 300) : null,
+      alternateDomains: Array.isArray(s.alternateDomains) ? s.alternateDomains.filter((d) => typeof d === 'string').slice(0, 20) : [],
+      scanSource: typeof s.scanSource === 'string' ? s.scanSource : 'manual_rescan', requestedAt: t,
+    };
+  }
+
+  /** Joins an active task: adds the subscriber (once per project + keyword) and raises a not-yet-submitted task to high priority if asked. */
+  async function joinActive(task, sub, prio) {
+    const update = {};
+    if (sub) {
+      await Task.updateOne({ _id: task._id }, { $pull: { subscribers: { projectId: sub.projectId, keyword: sub.keyword } } });
+      update.$push = { subscribers: sub };
+    }
+    if (prio === 2 && task.priority !== 2 && task.status === 'pending_submission') update.$set = { priority: 2 };
+    if (!Object.keys(update).length) return task;
+    return (await Task.findOneAndUpdate({ _id: task._id }, update, { new: true }).lean()) ?? task;
+  }
+
+  /** A subscriber no longer wants this task's answer (its Live fast path already answered). The task itself keeps running. */
+  async function unsubscribe(taskId, { projectId, keyword }) {
+    if (!mongoose.isValidObjectId(taskId) || !mongoose.isValidObjectId(projectId)) return false;
+    const r = await Task.updateOne({ _id: taskId }, { $pull: { subscribers: { projectId: new mongoose.Types.ObjectId(String(projectId)), keyword } } });
+    return (r.modifiedCount ?? r.nModified ?? 0) > 0;
   }
 
   /** Waits (reading MongoDB only) for the task to end. Completed -> the task; failed / expired -> SerpTaskError(final); still running -> SERP_TASK_PENDING. */
@@ -146,17 +187,28 @@ export function createStandardService({
   }
 
   // ── terminal transitions ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-  const ended = (cfg, status) => ({ $unset: { activeKey: 1 }, $set: { status, claimUntil: null, claimToken: null, nextAttemptAt: null, nextPollAt: null, readyHint: false, purgeAt: add(now(), status === 'completed' ? cfg.purgeCompletedMs : cfg.purgeFailedMs) } });
+  // deliveryPending is set on EVERY end; the delivery step clears it at once for a task nobody subscribed to.
+  const ended = (cfg, status) => ({ $unset: { activeKey: 1 }, $set: { status, claimUntil: null, claimToken: null, nextAttemptAt: null, nextPollAt: null, readyHint: false, deliveryPending: true, purgeAt: add(now(), status === 'completed' ? cfg.purgeCompletedMs : cfg.purgeFailedMs) } });
 
   /** The provider finally gave up on this attempt: schedule Odito-level recovery (backoff + jitter) or end the request. */
   async function failAttempt(task, { code, message, kind }, { finalStatus = 'failed', permanent = false } = {}) {
     const cfg = config();
     const lastError = { code: String(code ?? 'UNKNOWN').slice(0, 60), message: String(message ?? '').slice(0, 300), kind, at: now() };
     await recordOutcome(false);
-    const canRetry = !permanent && task.attempts < cfg.maxAttempts;
-    const update = canRetry
-      ? { $set: { status: 'retry_scheduled', lastError, nextAttemptAt: add(now(), retryDelayMs(task.attempts, cfg, random)), claimUntil: null, claimToken: null, nextPollAt: null, readyHint: false, providerStatusCode: Number.isFinite(code) ? code : null } }
+    // Retry policy (DataForSEO support, 2026-11-30): resubmit ~60 s later, at most maxAttempts submissions at the requested depth. Only
+    // after that, and only for a provider-side failure (40101 / 40103 / 5xxxx), step the depth down 100 -> 30 -> 10, one submission each.
+    const stepDepth = Number.isInteger(task.stepDepth) ? task.stepDepth : task.depth;
+    const stepAttempts = Number.isInteger(task.stepAttempts) ? task.stepAttempts : task.attempts;
+    const limitAtDepth = stepDepth === task.depth ? cfg.maxAttempts : 1;
+    const lower = kind === 'retryable' && cfg.stepDown !== false ? nextStepDepth(stepDepth) : null;
+    const retrySameDepth = !permanent && stepAttempts < limitAtDepth;
+    const stepDown = !permanent && !retrySameDepth && lower !== null;
+    const delay = Math.max(1, Math.round(cfg.retryBaseMs * (0.9 + random() * 0.2)));
+    const update = retrySameDepth || stepDown
+      ? { $set: { status: 'retry_scheduled', lastError, nextAttemptAt: add(now(), delay), claimUntil: null, claimToken: null, nextPollAt: null, readyHint: false, providerStatusCode: Number.isFinite(code) ? code : null,
+          ...(stepDown ? { stepDepth: lower, stepAttempts: 0 } : {}) } }
       : (() => { const e = ended(cfg, finalStatus); return { $set: { ...e.$set, lastError, providerStatusCode: Number.isFinite(code) ? code : null }, $unset: e.$unset }; })();
+    if (stepDown) log('warn', 'SERP standard: stepping depth down after repeated provider failures', { taskId: String(task._id), from: stepDepth, to: lower, code });
     const out = await Task.findOneAndUpdate({ _id: task._id, status: { $in: ['submitted', 'processing', 'pending_submission'] } }, update, { new: true }).lean();
     if (out) emitTaskEvent(out);
     return out;
@@ -218,11 +270,11 @@ export function createStandardService({
         stats.submitted += 1;
         sub.push({ updateOne: { filter: { _id: task._id, claimToken: task.claimToken }, update: {
           $set: { status: 'submitted', dfsTaskId: v.id, submittedAt: t, nextPollAt: add(t, cfg.directPollAfterMs), pollCount: 0, readyHint: false, claimUntil: null, claimToken: null, submitAttemptedAt: null, nextAttemptAt: null },
-          $inc: { attempts: 1, cost: v.cost }, $push: { dfsTaskIds: v.id },
+          $inc: { attempts: 1, stepAttempts: 1, cost: v.cost }, $push: { dfsTaskIds: v.id },
         } } });
       } else if (v.kind === 'rejected') {
         stats.rejected += 1;
-        await failAttempt({ ...task, attempts: task.attempts + 1 }, { code: v.code, message: v.message ?? 'The provider rejected the task.', kind: 'rejected' }, { permanent: true });
+        await failAttempt({ ...task, attempts: task.attempts + 1, stepAttempts: (task.stepAttempts ?? 0) + 1 }, { code: v.code, message: v.message ?? 'The provider rejected the task.', kind: 'rejected' }, { permanent: true });
       } else {
         stats.throttled += 1;
         rel.push({ ...task, __refused: true });
@@ -307,7 +359,7 @@ export function createStandardService({
     const verdict = classifyTaskGet(got);
 
     if (verdict.kind === 'ready') {
-      const summary = summarizeOrganicResponse({ status_code: 20000, tasks: [got] }, { requestedDepth: task.depth });
+      const summary = summarizeOrganicResponse({ status_code: 20000, tasks: [got] }, { requestedDepth: Number.isInteger(task.stepDepth) ? task.stepDepth : task.depth });
       const outcome = assessOrganicOutcome(summary);
       if (outcome === ORGANIC_OUTCOMES.PARTIAL_WITHOUT_RESULTS) {
         return failAttempt(task, { code: verdict.code, message: 'Partial results with no organic items (40106).', kind: 'partial_results' });
@@ -330,7 +382,8 @@ export function createStandardService({
 
   /** Still running: poll again later with backoff; past the task timeout it is retried (or expired) instead. */
   async function afterPending(task, cfg, t, { status }) {
-    if (task.submittedAt && t.getTime() - new Date(task.submittedAt).getTime() > cfg.taskTimeoutMs) {
+    const timeoutMs = task.priority === 2 ? cfg.highPriorityTimeoutMs : cfg.taskTimeoutMs;
+    if (task.submittedAt && t.getTime() - new Date(task.submittedAt).getTime() > timeoutMs) {
       return failAttempt(task, { code: 'TASK_TIMEOUT', message: 'The task was not ready within the allowed time.', kind: 'timeout' }, { finalStatus: 'expired' });
     }
     const out = await Task.findOneAndUpdate(
@@ -356,6 +409,27 @@ export function createStandardService({
     return { retrieved: tasks.length, completed: results.filter((r) => r?.status === 'completed').length };
   }
 
+  /**
+   * Hands every ended task with deliveryPending to `deliver` (the keyword rows waiting for it), at most `limit` per tick. A task nobody is
+   * waiting for is just marked delivered. Restart-safe: the flag is in MongoDB, a crash before it is cleared means one more (idempotent)
+   * delivery, never a lost one.
+   */
+  async function deliverDue({ limit = 20 } = {}) {
+    const cfg = config();
+    const due = await claim({ deliveryPending: true, status: { $in: ['completed', 'failed', 'expired'] } }, limit, cfg.claimLeaseMs);
+    let delivered = 0;
+    for (const task of due) {
+      try {
+        if (task.subscribers?.length) { await deliver(task); delivered += 1; }
+        await Task.updateOne({ _id: task._id, claimToken: task.claimToken }, { $set: { deliveryPending: false, deliveredAt: now(), claimUntil: null, claimToken: null } });
+      } catch (err) {
+        log('error', 'SERP standard: delivery failed (will retry)', { taskId: String(task._id), message: err.message });
+        await Task.updateOne({ _id: task._id }, { $set: { claimUntil: null, claimToken: null } });
+      }
+    }
+    return { delivered, claimed: due.length };
+  }
+
   async function promoteRetries() {
     const r = await Task.updateMany({ status: 'retry_scheduled', nextAttemptAt: { $lte: now() } }, { $set: { status: 'pending_submission', dfsTaskId: null, readyHint: false, nextPollAt: null } });
     return r.modifiedCount ?? r.nModified ?? 0;
@@ -364,7 +438,7 @@ export function createStandardService({
   /** One worker step. Never throws; each stage is independent. */
   async function tick() {
     const out = {};
-    for (const [name, fn] of [['promoted', promoteRetries], ['submit', submitDue], ['poll', pollReady], ['retrieve', retrieveDue]]) {
+    for (const [name, fn] of [['promoted', promoteRetries], ['submit', submitDue], ['poll', pollReady], ['retrieve', retrieveDue], ['deliver', deliverDue]]) {
       try { out[name] = await fn(); } catch (err) { out[name] = { error: err.message }; log('error', `SERP standard: ${name} failed`, { message: err.message }); }
     }
     return out;
@@ -376,7 +450,16 @@ export function createStandardService({
     return rows.map((r) => ({ status: r._id.status, device: r._id.device, tasks: r.tasks, submissions: r.attempts, reportedCost: r.cost }));
   }
 
-  return { requestTask, awaitTask, tick, submitDue, pollReady, retrieveDue, promoteRetries, markReadyByDfsId, applyReady, breakerState, costSummary, ACTIVE_TASK_STATUSES };
+  return { requestTask, awaitTask, tick, submitDue, pollReady, retrieveDue, promoteRetries, deliverDue, unsubscribe, markReadyByDfsId, applyReady, breakerState, costSummary, ACTIVE_TASK_STATUSES };
+}
+
+// The default delivery target is registered by the module that knows how to write ranking rows (serpStandardDelivery.js), so this
+// service does not import the ranking persistence layer (and its tests can run without it).
+let deliveryHandler = null;
+export function setStandardDeliveryHandler(fn) { deliveryHandler = typeof fn === 'function' ? fn : null; }
+async function defaultDeliver(task) {
+  if (!deliveryHandler) throw new Error('no SERP delivery handler registered');
+  return deliveryHandler(task);
 }
 
 let shared = null;
