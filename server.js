@@ -170,23 +170,16 @@ const startServer = async () => {
 
   // Socket.IO connection handling with authentication
 
-  io.use(async (socket, next) => {
-    // 🔒 SECURITY: Extract and verify JWT from socket handshake
-    try {
-      const token = socket.handshake.auth?.token || socket.handshake.query?.token;
-      if (token) {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        socket.userId = decoded.id || decoded._id || decoded.userId;
-        console.log(`🔌 Socket authenticated | socketId=${socket.id} | userId=${socket.userId}`);
-      } else {
-        console.warn(`⚠️ Socket connected without auth token | socketId=${socket.id}`);
-        // Allow connection but mark as unauthenticated (backward compatibility)
-        socket.userId = null;
-      }
-    } catch (err) {
-      console.warn(`⚠️ Socket auth failed | socketId=${socket.id} | error=${err.message}`);
-      socket.userId = null;
-    }
+  // 🔒 SECURITY: room joins are authorized in src/socket/roomAuthorization.js (verified, active, current-version
+  // user who owns the project / the job's project). Connections without a token stay allowed, but they can join nothing.
+  const { resolveSocketIdentity, authorizeProjectRoom, authorizeAuditRoom, mongoLookups } = await import('./src/socket/roomAuthorization.js');
+  const roomLookups = await mongoLookups();
+
+  io.use((socket, next) => {
+    const token = socket.handshake.auth?.token || socket.handshake.query?.token;
+    socket.identity = resolveSocketIdentity(token);
+    socket.userId = socket.identity?.userId || null;
+    if (token && !socket.identity) console.warn(`⚠️ Socket auth failed | socketId=${socket.id}`);
     next();
   });
 
@@ -194,49 +187,27 @@ const startServer = async () => {
 
     console.log(`🔌 Client connected: ${socket.id} | userId=${socket.userId || 'anonymous'}`);
 
-    
-
     // Join job-specific rooms for progress updates
 
     socket.on('join-audit', async (jobId) => {
-      try {
-        // 🔒 SECURITY: Verify socket user owns the job's project before joining room
-        if (socket.userId) {
-          const job = await Job.findById(jobId).select('project_id').lean();
-          if (!job) {
-            console.warn(`⚠️ Socket join-audit rejected: job not found | socketId=${socket.id} | jobId=${jobId}`);
-            return;
-          }
-          const project = await SeoProject.findById(job.project_id).select('user_id').lean();
-          if (!project || project.user_id.toString() !== socket.userId.toString()) {
-            console.warn(`⚠️ Socket join-audit rejected: ownership mismatch | socketId=${socket.id} | jobId=${jobId}`);
-            return;
-          }
-        }
-        socket.join(`audit-${jobId}`);
-        console.log(`📊 Client ${socket.id} joined audit room for job: ${jobId}`);
-      } catch (err) {
-        console.error(`❌ Socket join-audit error | socketId=${socket.id} | jobId=${jobId} | error=${err.message}`);
-        // Fallback: allow join if DB lookup fails (prevents breaking real-time updates)
-        socket.join(`audit-${jobId}`);
+      const result = await authorizeAuditRoom(socket.identity, jobId, roomLookups);
+      if (!result.ok) {
+        console.warn(`⚠️ Socket join-audit refused | socketId=${socket.id} | reason=${result.reason}`);
+        return;
       }
+      socket.join(`audit-${jobId}`);
+      console.log(`📊 Client ${socket.id} joined audit room for job: ${jobId}`);
     });
 
     // 🔒 Join project-scoped room for completion/error events
     socket.on('join-project', async (projectId) => {
-      try {
-        if (socket.userId) {
-          const project = await SeoProject.findById(projectId).select('user_id').lean();
-          if (!project || project.user_id.toString() !== socket.userId.toString()) {
-            console.warn(`⚠️ Socket join-project rejected: ownership mismatch | socketId=${socket.id} | projectId=${projectId}`);
-            return;
-          }
-        }
-        socket.join(`project-${projectId}`);
-        console.log(`📊 Client ${socket.id} joined project room: ${projectId}`);
-      } catch (err) {
-        console.error(`❌ Socket join-project error | socketId=${socket.id} | projectId=${projectId} | error=${err.message}`);
+      const result = await authorizeProjectRoom(socket.identity, projectId, roomLookups);
+      if (!result.ok) {
+        console.warn(`⚠️ Socket join-project refused | socketId=${socket.id} | reason=${result.reason}`);
+        return;
       }
+      socket.join(`project-${projectId}`);
+      console.log(`📊 Client ${socket.id} joined project room: ${projectId}`);
     });
 
     // Leave project room
