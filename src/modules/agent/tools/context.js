@@ -3,7 +3,9 @@
  *
  *   ctx = { projectId, project: { id, name, mainUrl, industry }, userId, runId, plan: { id, status },
  *           connections: { wordpress: { connected, bridgeInstalled, bridgeVersion },
- *                          searchConsole: { connected, siteUrl }, businessProfile: { connected } } }
+ *                          wix: { connected, homepageUrl, siteUrl },
+ *                          searchConsole: { connected, siteUrl }, analytics: { connected }, businessProfile: { connected } },
+ *           site: { platform, platformSource } }
  *
  * ctx holds FACTS about connections (connected or not, Bridge version, the selected Search Console property), never a
  * connection document, token or password. A handler that needs a connection loads it again by projectId through the
@@ -19,14 +21,19 @@ const deepFreeze = (o) => {
   return o;
 };
 
-async function defaultLoadConnections({ projectId, userId }) {
-  const [{ default: WordPressConnection }, { default: GoogleConnection }] = await Promise.all([
+async function defaultLoadConnections({ projectId, userId, mainUrl = null }) {
+  const [{ default: WordPressConnection }, { default: GoogleConnection }, { default: WixConnection }, { detectSitePlatform }] = await Promise.all([
     import('../../external_integration/model/WordPressConnection.js'),
     import('../../app_user/model/GoogleConnection.js'),
+    import('../../external_integration/model/WixConnection.js'),
+    import('../../external_integration/service/sitePlatform.js'),
   ]);
-  const [wp, sc, gbp] = await Promise.all([
+  const [wp, wix, sc, ga, gbp] = await Promise.all([
     WordPressConnection.findOne({ project_id: projectId, status: 'connected' }),
+    // Projection without api_key: ctx never holds a credential.
+    WixConnection.findOne({ project_id: projectId }, { status: 1, site_url: 1, 'homepage.url': 1, 'homepage.item_id': 1 }).lean(),
     GoogleConnection.findOne({ user_id: userId, project_id: projectId, purpose: 'search_console', status: 'active' }, { search_console_site_url: 1 }).lean(),
+    GoogleConnection.findOne({ user_id: userId, project_id: projectId, purpose: 'analytics', status: 'active' }, { analytics_property_id: 1 }).lean(),
     GoogleConnection.findOne({ user_id: userId, project_id: projectId, purpose: 'business_profile', status: 'active' }, { business_location_id: 1 }).lean(),
   ]);
   let bridge = { installed: false, version: null };
@@ -37,9 +44,19 @@ async function defaultLoadConnections({ projectId, userId }) {
       bridge = { installed: !!status.installed, version: status.bridgeVersion || null };
     } catch { /* site unreachable now: treat as no Bridge; WordPress tools needing it are simply not listed */ }
   }
+  // Wix counts as connected only once Test Connection matched the homepage (the only page Odito can write on Wix).
+  const wixConnected = wix?.status === 'connected' && !!wix?.homepage?.item_id;
+  let site = { platform: 'unknown', platformSource: 'none' };
+  try {
+    const p = await detectSitePlatform({ projectId, mainUrl, wixConnected: !!wix, wordpressConnected: !!wp });
+    site = { platform: p.platform, platformSource: p.source };
+  } catch { /* unknown */ }
   return {
+    site,
     wordpress: { connected: !!wp, bridgeInstalled: bridge.installed, bridgeVersion: bridge.version },
+    wix: { connected: wixConnected, saved: !!wix, homepageUrl: wixConnected ? wix.homepage.url || null : null, siteUrl: wixConnected ? wix.site_url || wix.homepage.url || null : null },
     searchConsole: { connected: !!sc?.search_console_site_url, siteUrl: sc?.search_console_site_url || null },
+    analytics: { connected: !!ga?.analytics_property_id },
     businessProfile: { connected: !!gbp?.business_location_id },
   };
 }
@@ -61,7 +78,7 @@ export async function buildToolContext({ project, user, runId = null, loadConnec
   if (project.user_id && String(project.user_id) !== String(user._id)) throw new Error('The project does not belong to this user.');
   const projectId = String(project._id);
   const userId = String(user._id);
-  const connections = await loadConnections({ projectId, userId });
+  const connections = await loadConnections({ projectId, userId, mainUrl: project.main_url ?? null });
   return deepFreeze({
     projectId,
     project: { id: projectId, name: project.project_name ?? null, mainUrl: project.main_url ?? null, industry: project.industry ?? null },
@@ -70,9 +87,12 @@ export async function buildToolContext({ project, user, runId = null, loadConnec
     plan: { id: user.subscription?.plan ?? null, status: user.subscription?.status ?? null },
     connections: {
       wordpress: { connected: false, bridgeInstalled: false, bridgeVersion: null, ...(connections?.wordpress || {}) },
+      wix: { connected: false, saved: false, homepageUrl: null, siteUrl: null, ...(connections?.wix || {}) },
       searchConsole: { connected: false, siteUrl: null, ...(connections?.searchConsole || {}) },
+      analytics: { connected: false, ...(connections?.analytics || {}) },
       businessProfile: { connected: false, ...(connections?.businessProfile || {}) },
     },
+    site: { platform: 'unknown', platformSource: 'none', ...(connections?.site || {}) },
   });
 }
 

@@ -47,6 +47,24 @@ export function validateProfileFields(body = {}) {
 const CREATE_IDEMPOTENCY_WINDOW_MS = 10 * 60 * 1000;
 
 // Create a new SEO project
+/**
+ * Background, best effort: a new project's Domain Overview datasets are queued on the SEO scan queue (pageDataService.collectOnCreate: same lock,
+ * freshness and dataset list as the page's own "Collect data"). Runs after the response; it can never delay or fail the creation.
+ */
+export function queueCollectionOnCreate(project, userId, { load = () => import('../../dataforseo-api/seo_data/service/pageDataService.js') } = {}) {
+  return Promise.resolve()
+    .then(load)
+    .then(({ collectOnCreate }) => collectOnCreate({ project: typeof project.toObject === 'function' ? project.toObject() : project, userId }))
+    .then((out) => {
+      LoggerUtil.info('SEO collection on project create', { projectId: String(project._id), accepted: out.accepted, reason: out.reason ?? null, scanId: out.scan?.id ?? null });
+      return out;
+    })
+    .catch((err) => {
+      LoggerUtil.error('SEO collection on project create failed to queue', err, { projectId: String(project._id) });
+      return { accepted: false, reason: 'ERROR' };
+    });
+}
+
 const createSeoProject = async (req, res) => {
   const { 
     project_name, 
@@ -268,6 +286,9 @@ const createSeoProject = async (req, res) => {
         projectId: savedProject._id
       }
     });
+
+    // After the response: queue the Domain Overview collection on the SEO scan queue, so the page has saved data on the first visit.
+    queueCollectionOnCreate(savedProject, req.user._id);
 
   } catch (error) {
     LoggerUtil.error('Error creating SEO project', error, { userId: req.user?._id });

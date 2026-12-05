@@ -54,7 +54,7 @@ describe('Issue 1: which provider is used', () => {
     assert.equal(providerFor({ keyword: 'k', locationCode: 1, languageCode: 'en' }, { DATAFORSEO_SERP_MODE: 'standard', DATAFORSEO_SERP_STANDARD_ROLLOUT_PERCENT: '0' }), 'live', 'a 0% rollout is Live too');
     stubProvider({ desktop: () => serpResponse({ items: organicItems(10) }), mobile: () => serpResponse({ items: organicItems(10), device: 'mobile' }) });
     await scanKeywordDevices({ keyword: 'regression keyword', locationCode: 1007785, languageCode: 'en', mobileEnabled: true });
-    assert.deepEqual([...posts.urls], ['https://api.dataforseo.com/v3/serp/google/organic/live/advanced']);
+    assert.deepEqual([...posts.urls], ['https://api.dataforseo.com/v3/serp/google/organic/live/regular']);
   });
 });
 

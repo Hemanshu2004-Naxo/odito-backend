@@ -4,12 +4,14 @@
  * service or provider. The model is NOT pinned in code:
  *   SOCIAL_AI_STRATEGY_MODEL -> CLAUDE_MODEL (what the other Claude integrations use) -> a default.
  */
+import { socialStrategy } from '../../../../config/llmModels.js';
+
 const num = (v, dflt) => {
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? n : dflt;
 };
 
-export const STRATEGY_MODEL = process.env.SOCIAL_AI_STRATEGY_MODEL || process.env.CLAUDE_MODEL || 'claude-sonnet-4-6';
+export const STRATEGY_MODEL = socialStrategy(); // resolved in config/llmModels.js
 /** Ceiling for ONE streamed call. A strategy is a long answer (6-10k tokens, 2-3 min), so this is not the limit that detects a dead connection - the idle timeout below is. */
 export const STRATEGY_TIMEOUT_MS = num(process.env.SOCIAL_AI_STRATEGY_TIMEOUT_MS, 300_000);
 /** Streamed calls only: how long the model may produce nothing at all before the call is treated as hung. */

@@ -31,4 +31,7 @@ export const MAIL_TYPES = {
 
   // WordPress Lead Capture (Phase 3C)
   NEW_WORDPRESS_LEAD: 'new_wordpress_lead',
+
+  // Weekly Tasks (Step 2B): the week's plan is ready — task titles only, owner only, with an unsubscribe link.
+  WEEKLY_PLAN_READY: 'weekly_plan_ready',
 };

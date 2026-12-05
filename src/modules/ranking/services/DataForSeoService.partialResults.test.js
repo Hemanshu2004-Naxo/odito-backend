@@ -10,6 +10,7 @@ import {
   serpResponse, organicItems, organicItem, localPack, mapsSearch, peopleAlsoAsk, aiOverview,
 } from './fixtures/organicSerpFixtures.js';
 
+
 /**
  * DataForSEO organic task outcomes end to end through the real client (axios mocked: no network, no paid calls):
  * 20000 / 40106 partial / 40102 no results / 40101 retry, organic extraction from mixed SERPs, per-device independence.
@@ -43,7 +44,7 @@ async function settle(promise) {
 async function scanBoth(script) {
   const calls = { desktop: 0, mobile: 0 };
   mock.method(axios, 'post', async (_url, payload) => {
-    const device = payload[0].device;
+    const device = payload[0].device ?? 'desktop'; // desktop sends no device field (DataForSEO default)
     const list = script[device];
     const resp = list[Math.min(calls[device]++, list.length - 1)];
     return typeof resp === 'function' ? resp() : resp;
@@ -77,13 +78,13 @@ describe('organic task outcomes', () => {
     assert.equal(desktop.tracked_depth, 80, 'tracked depth is what came back, not what was asked for');
   });
 
-  test('3. 40106 with 20 returned results and the site absent: retried ONCE, still partial -> not_ranked_partial (an update, not a scan error)', async () => {
+  test('3. 40106 with 20 returned results and the site absent: NOT re-requested (a completed answer is one request) -> not_ranked_partial', async () => {
     const { calls, desktop } = await scanBoth({
       desktop: [serpResponse({ code: 40106, items: organicItems(20) })],
       mobile:  [serpResponse({ items: organicItems(100), device: 'mobile' })],
     });
-    assert.equal(calls.desktop, 2, 'one retry, not more');
-    assert.equal(desktop.attempts, 2);
+    assert.equal(calls.desktop, 1, 'a completed (partial) answer is never re-requested');
+    assert.equal(desktop.attempts, 1);
     assert.equal(desktop.scan_error, null);
     assert.equal(desktop.rank_state, 'not_ranked_partial');
     assert.equal(desktop.ranking_status, 'unknown', 'not a verified not-found');
@@ -94,15 +95,15 @@ describe('organic task outcomes', () => {
     assert.equal(desktop.tracked_depth, 20, 'N = the deepest rank actually returned');
   });
 
-  test('3c. 40106 without the site, then the retry returns the complete SERP: the complete answer is used', async () => {
+  test('3c. 40106 without the site: the partial answer stands, no second request is sent', async () => {
     const { calls, desktop } = await scanBoth({
       desktop: [serpResponse({ code: 40106, items: organicItems(20) }), serpResponse({ items: organicItems(100, { 31: SITE }) })],
       mobile:  [serpResponse({ items: organicItems(100), device: 'mobile' })],
     });
-    assert.equal(calls.desktop, 2);
-    assert.equal(desktop.rank_state, 'ranked');
-    assert.equal(desktop.best_rank, 31);
-    assert.equal(desktop.serp.outcome, 'complete');
+    assert.equal(calls.desktop, 1);
+    assert.equal(desktop.rank_state, 'not_ranked_partial');
+    assert.equal(desktop.best_rank, null);
+    assert.equal(desktop.serp.outcome, 'partial');
   });
 
   test('3d. a partial that already contains the site is NOT retried', async () => {
@@ -177,14 +178,14 @@ describe('organic task outcomes', () => {
     assert.equal(desktop.attempts, 3);
   });
 
-  test('6. three consecutive 40101: retries exhausted, scan_error, no fourth request', async () => {
+  test('6. persistent 40101: 1 request + 3 retries, then scan_error, no fifth request', async () => {
     const { calls, mobile } = await scanBoth({
       desktop: [serpResponse({ items: organicItems(100) })],
       mobile:  [serpResponse({ code: 40101, items: null, device: 'mobile' })],
     });
-    assert.equal(calls.mobile, 3);
+    assert.equal(calls.mobile, 4);
     assert.match(mobile.scan_error, /Internal SE Server Error/);
-    assert.equal(mobile.attempts, 3);
+    assert.equal(mobile.attempts, 4);
     assert.equal(mobile.serp, undefined, 'no provider outcome is invented for a failed request');
   });
 

@@ -48,6 +48,14 @@ import {
   getRecoverySummary,
   getWorkerHealth,
 } from '../controller/systemAdminVerificationOpsController.js';
+import {
+  getAiUsageSummary,
+  listAiUsageUsers,
+  listAiUsageRuns,
+  getAiUsageRunDetail,
+  listAiUsageCalls,
+  getAiUsageFilters,
+} from '../controller/systemAdminAiUsageController.js';
 import auth from '../../user/middleware/auth.js';
 import { requireSystemAdmin } from '../../../middleware/auth.middleware.js';
 
@@ -170,6 +178,20 @@ router.get('/system-admin/payments/:paymentId', auth, requireSystemAdmin(), getP
  * @access  Private (roleId === 1 only)
  */
 router.get('/system-admin/jobs', auth, requireSystemAdmin(), listJobs);
+
+/**
+ * @route   GET /api/system-admin/ai-usage/summary | /users | /runs | /runs/:runId | /calls | /filters
+ * @desc    AI cost tracking (Claude calls logged in llm_calls by src/services/llm.js): totals, per-user, per-run and
+ *          per-call views. Query: from, to (default last 7 days, max 90); users: sort, dir, page, limit, search;
+ *          runs: userId, projectId, model, status, page, limit.
+ * @access  Private (roleId === 1 only)
+ */
+router.get('/system-admin/ai-usage/summary', auth, requireSystemAdmin(), getAiUsageSummary);
+router.get('/system-admin/ai-usage/users', auth, requireSystemAdmin(), listAiUsageUsers);
+router.get('/system-admin/ai-usage/runs', auth, requireSystemAdmin(), listAiUsageRuns);
+router.get('/system-admin/ai-usage/runs/:runId', auth, requireSystemAdmin(), getAiUsageRunDetail);
+router.get('/system-admin/ai-usage/calls', auth, requireSystemAdmin(), listAiUsageCalls);
+router.get('/system-admin/ai-usage/filters', auth, requireSystemAdmin(), getAiUsageFilters);
 
 /**
  * @route   GET /api/system-admin/jobs/summary

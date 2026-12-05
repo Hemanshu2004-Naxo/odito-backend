@@ -1,4 +1,5 @@
 import { toolConfig } from './tools/toolConfig.js';
+import { agentLegacy } from '../../config/llmModels.js';
 
 /**
  * Agent change settings. Every value has a safe default; env variables only tune them.
@@ -36,8 +37,8 @@ const int = (raw, fallback, { min = 1, max = Number.MAX_SAFE_INTEGER } = {}) => 
  */
 export function agentRunConfig(env = process.env) {
   return Object.freeze({
-    /** Model for agent runs: AGENT_MODEL, else the platform's CLAUDE_MODEL, else claude-sonnet-4-6 (claudeService's default). */
-    model: String(env.AGENT_MODEL || env.CLAUDE_MODEL || 'claude-sonnet-4-6').slice(0, 100),
+    /** Model for agent runs: AGENT_MODEL, else the platform's CLAUDE_MODEL, else claude-haiku-5-5 (claudeService's default). */
+    model: agentLegacy(env),
     /** Model calls per run. */
     maxSteps: int(env.AGENT_MAX_STEPS, 15, { max: 100 }),
     /** Tool calls per run: Phase 3's per-run cap (AGENT_MAX_TOOL_CALLS_PER_RUN, default 40) is the single source. */

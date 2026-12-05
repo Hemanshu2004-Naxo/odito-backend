@@ -20,6 +20,8 @@
 import PromptBuilder from '../prompts/PromptBuilder.js';
 import { setGlobalDispatcher, Agent } from 'undici';
 import { wrapUntrusted, UNTRUSTED_TEXT_INSTRUCTION } from '../../../utils/untrustedText.js';
+import { recommendations as recommendationsModel, assertAllowedModel } from '../../../config/llmModels.js';
+import { callClaude } from '../../../services/llm.js';
 
 // ── TCP keep-alive for all outbound fetch() calls ──────────────────────────────
 // Without this, NAT/firewall devices silently drop TCP connections that carry
@@ -35,8 +37,7 @@ setGlobalDispatcher(new Agent({
   },
 }));
 
-const CLAUDE_API_URL = 'https://api.anthropic.com/v1/messages';
-const CLAUDE_MODEL   = process.env.CLAUDE_MODEL || 'claude-sonnet-4-6';
+const CLAUDE_MODEL   = recommendationsModel(); // CLAUDE_MODEL -> claude-haiku-5-5 (config/llmModels.js)
 const MAX_TOKENS     = 1500;   // legacy path default; context-aware path uses GroupRegistry values
 const TIMEOUT_MS     = 90000;  // 90s: covers Sonnet 4.6 worst-case queue + inference + network
 
@@ -138,7 +139,7 @@ class ClaudeService {
     try {
       // Both prompt paths may contain site-derived text (wrapped in <untrusted_evidence>); the fixed trust-boundary
       // instruction is sent as the system prompt so the model treats that text as data, never as instructions.
-      const response = await this._callAPI(prompt, maxTokens, requestId, { system: UNTRUSTED_TEXT_INSTRUCTION });
+      const response = await this._callAPI(prompt, maxTokens, requestId, { system: UNTRUSTED_TEXT_INSTRUCTION, purpose: 'recommendations:issue_fix' });
       const generationTimeMs = Date.now() - startTime;
 
       let parsed;
@@ -343,6 +344,9 @@ Respond with JSON only:`;
    *   timeoutMs   per-request timeout instead of TIMEOUT_MS
    */
   async _callAPI(prompt, maxTokens = MAX_TOKENS, requestId = null, options = {}) {
+    // Model policy: only Claude Sonnet / Haiku are ever sent (a model stored on an older agent run included).
+    // Throws CLAUDE_MODEL_NOT_ALLOWED before any request is made; no caller retries it.
+    assertAllowedModel(options.model || CLAUDE_MODEL);
     const reqId      = requestId || Math.random().toString(36).slice(2, 9);
     const apiKey     = this._getApiKey();
     const controller = new AbortController();
@@ -371,6 +375,10 @@ Respond with JSON only:`;
       // Optional system prompt (used by the investigation engine's master prompt). Absent for every legacy caller.
       ...(options.system ? { system: options.system } : {}),
       ...(Array.isArray(options.tools) && options.tools.length ? { tools: options.tools } : {}),
+      // Optional thinking control (agent cost controls): { type: 'disabled' | 'adaptive' } or { type: 'enabled', budget_tokens }
+      // and output_config ({ effort }). Absent for every other caller, so their request body is unchanged.
+      ...(options.thinking ? { thinking: options.thinking } : {}),
+      ...(options.outputConfig ? { output_config: options.outputConfig } : {}),
     });
     const payloadBytes        = Buffer.byteLength(payload, 'utf8');
     const promptChars         = typeof prompt === 'string' ? prompt.length : payload.length;
@@ -386,14 +394,15 @@ Respond with JSON only:`;
     );
 
     try {
-      const response = await fetch(CLAUDE_API_URL, {
-        method: 'POST',
+      // Central usage log (src/services/llm.js): one llm_calls row per request. options.llmContext names the caller
+      // ({ purpose, runId, userId, projectId, step, attempt }); legacy callers pass options.purpose or nothing.
+      const llmCtx = { purpose: options.purpose || 'claude:unspecified', ...(options.llmContext || {}) };
+      const response = await callClaude(payload, llmCtx, {
         headers: {
           'Content-Type':      'application/json',
           'x-api-key':         apiKey,
           'anthropic-version': '2023-06-01',
         },
-        body:   payload,
         signal: controller.signal,
       });
 
@@ -431,6 +440,8 @@ Respond with JSON only:`;
         const err = new Error(`CLAUDE_HTTP_${response.status}`);
         err.claudeErrorCode = `CLAUDE_HTTP_${response.status}`;
         err.httpStatus = response.status;
+        // A fixed reason code (never the provider's text) so callers can tell "out of credit" from a bad request.
+        err.providerReason = /credit balance is too low/i.test(errorBody) ? 'credit_balance' : null;
         throw err;
       }
 

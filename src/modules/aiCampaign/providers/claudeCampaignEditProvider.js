@@ -22,7 +22,8 @@
  */
 
 import { setGlobalDispatcher, Agent } from 'undici';
-import { CLAUDE_API_URL, ANTHROPIC_VERSION } from '../constants/generationConfig.js';
+import { callClaude } from '../../../services/llm.js';
+import { ANTHROPIC_VERSION } from '../constants/generationConfig.js';
 import {
   CLAUDE_EDIT_MODEL,
   EDIT_TIMEOUT_MS,
@@ -142,14 +143,13 @@ export class ClaudeCampaignEditProvider {
     });
 
     try {
-      const res = await fetch(CLAUDE_API_URL, {
-        method: 'POST',
+      // Central usage log (src/services/llm.js): one llm_calls row per attempt.
+      const res = await callClaude(body, { purpose: 'campaign:edit', attempt }, {
         headers: {
           'content-type': 'application/json',
           'x-api-key': apiKey,
           'anthropic-version': ANTHROPIC_VERSION,
         },
-        body,
         signal: controller.signal,
       });
       clearTimeout(timeoutId);

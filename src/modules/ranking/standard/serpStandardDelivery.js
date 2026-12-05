@@ -57,14 +57,17 @@ export async function deliverStandardTask(task, { emit = emitRankUpdate, now = (
       continue;
     }
     const r = buildDeviceResult(scan, sub.cleanDomain, { brandName: sub.brandName ?? null, alternateDomains: sub.alternateDomains ?? [] });
+    // Ordering: this answer belongs to THIS subscriber's request (its requestedAt; the task's creation for a subscriber stored without one).
+    // standard_task_id lets the answer replace a partial live answer that stayed subscribed to this very task (awaiting_task_id).
+    const ordering = { requested_at: sub.requestedAt ? new Date(sub.requestedAt) : (task.createdAt ? new Date(task.createdAt) : null), standard_task_id: String(task._id) };
     const devicePart = {
       ranking_urls: r.ranking_urls, scan_error: r.scan_error, rank_state: r.rank_state, attempts: r.attempts,
-      scanned_at: r.scanned_at, serp: r.serp ?? null, scan_params: r.scan_params ?? null,
+      scanned_at: r.scanned_at, serp: r.serp ?? null, scan_params: r.scan_params ?? null, ...ordering,
     };
     const keywordResult = task.device === 'desktop'
       ? { keyword: stored.keyword, ...devicePart }
       // mobile only: the desktop half is a no-op (status fields only, never written because onlyDevice = 'mobile')
-      : { keyword: stored.keyword, scan_error: 'not part of this delivery', mobile: { ...r } };
+      : { keyword: stored.keyword, scan_error: 'not part of this delivery', mobile: { ...r, ...ordering } };
     await mergeSingleKeywordRescan({
       projectId: sub.projectId, userId: sub.userId, domain: doc.domain, keywordResult, scanSource: sub.scanSource || 'manual_rescan', onlyDevice: task.device,
     });

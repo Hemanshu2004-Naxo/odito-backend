@@ -4,6 +4,7 @@ import { mongoRunStore } from '../service/scanRunStore.js';
 import { executeRun } from '../service/seoScanService.js';
 import { SCAN_LEASE_MS, SCAN_MAX_ATTEMPTS, WORKER } from '../config.js';
 import { LoggerUtil } from '../../../../utils/LoggerUtil.js';
+import { withLlmContext } from '../../../../services/llm.js';
 
 /**
  * The SEO scan worker: claims queued scans from MongoDB and runs them, apart from the web request that queued them.
@@ -44,9 +45,11 @@ export function createScanWorker({
         await store.finish(run._id, { status: 'failed', error: { code: 'PROJECT_NOT_FOUND' }, now: now() });
         return 'finished';
       }
-      return await executeRun(run, {
-        project, userId: run.requestedBy ? String(run.requestedBy) : null, store, workerId, now, leaseMs, maxAttempts, isStopping: () => stopping, ...runOptions,
-      });
+      const userId = run.requestedBy ? String(run.requestedBy) : null;
+      // usage log: every DataForSEO request this scan buys is charged to its project (and requester, else the project's owner)
+      return await withLlmContext({ userId, projectId: project._id ?? run.projectId }, () => executeRun(run, {
+        project, userId, store, workerId, now, leaseMs, maxAttempts, isStopping: () => stopping, ...runOptions,
+      }));
     } catch (err) {
       LoggerUtil.error('SEO scan worker: a scan could not be processed', err, { scanId: String(run._id) });
       return 'error';

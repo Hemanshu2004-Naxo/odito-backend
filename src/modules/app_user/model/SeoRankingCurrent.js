@@ -64,12 +64,19 @@ const channelScanFields = {
   // status 'pending': a Standard task is still answering this device (the rank fields are unchanged until it does).
   pending_task_id:          { type: String, default: undefined },
   pending_since:            { type: Date, default: undefined },
+  // When the scan that wrote this state was REQUESTED (Live: the scan's start; Standard delivery: the subscriber's request time, else the
+  // task's creation). A result whose request is older than this one is not written (rankingHistoryService.mergeSingleKeywordRescan).
+  // Absent on rows written before 2026-12-02: those keep the older last-result-time ordering.
+  requested_at:             { type: Date, default: undefined },
+  // Standard task id this device still waits on after a PARTIAL (40106) live answer: that task's complete answer may replace the partial one
+  // (whatever its request time); cleared by the next write.
+  awaiting_task_id:         { type: String, default: undefined },
   // true when current_rank is the LAST KNOWN rank kept through a failed scan (date: last_successful_scan_at), false after a completed check.
   rank_stale:               { type: Boolean },
   // Effective params of the last organic attempt (serpStepDown.toScanParams): how the scan was actually made after any step-down.
   scan_params: {
     type: new mongoose.Schema({
-      method:           { type: String, enum: ['live_advanced', 'standard'] },
+      method:           { type: String, enum: ['live_regular', 'live_advanced', 'standard'] }, // live_advanced: rows written before 2026-12-02
       depth:            { type: Number, min: 1 },
       configured_depth: { type: Number, min: 1 },
       location_mode:    { type: String, enum: ['code', 'coordinate'] },

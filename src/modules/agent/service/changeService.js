@@ -11,17 +11,23 @@
  *   - Execute re-reads the live value first; if it is no longer exactly `before`, nothing is written (LIVE_VALUE_CHANGED).
  *   - Undo re-reads first; if it is no longer exactly what was written (`afterObserved`), nothing is written
  *     (rollback_conflict): a human edit is never overwritten.
+ *   - Reapply (put an undone change back) re-reads first; if it is no longer exactly `before` (what the undo restored),
+ *     nothing is written (REAPPLY_CONFLICT) and the change stays rolled_back.
  *   - A write whose outcome is unknown (timeout, dropped connection) is apply_uncertain, never failed; only reading the
  *     site decides it later (reconcile / recovery), never writing again.
  *   - Every agent write needs the Odito SEO Bridge (config.minBridgeVersion, 1.5.0) or what the writer needs for that exact
- *     change; otherwise BRIDGE_REQUIRED. There is no core-REST fallback.
+ *     change; otherwise BRIDGE_REQUIRED. There is no core-REST fallback. A writer for another platform (Wix) declares
+ *     requiresBridge:false and gets its own site context (siteContext(projectId, tool)).
+ *   - Writers may add a preflight (refuse before writing), buildAfter (the full value to write, built from the value
+ *     read) and verifyLive (the public page must show the value before a change counts as verified; recheckLive
+ *     re-runs it later). A 'partial' write (Wix: draft saved, publish failed) ends `executed` with the error.
  *   - Logs carry ids, statuses and codes only, never a value.
  */
 import crypto from 'node:crypto';
 import os from 'node:os';
 import mongoose from 'mongoose';
 
-import AgentChange, { OPEN_STATUSES } from '../model/AgentChange.js';
+import AgentChange, { OPEN_STATUSES, PROPOSER_KINDS } from '../model/AgentChange.js';
 import { agentConfig } from '../config.js';
 import { WriterError, writeFailureKind, canonicalJson, sameValue } from '../tools/writerContract.js';
 import { WRITERS } from '../tools/writers/index.js';
@@ -50,8 +56,15 @@ export function changeFingerprint({ projectId, tool, target, before, after }) {
   return crypto.createHash('sha256').update(material).digest('hex');
 }
 
-/** The real site context: the project's WordPress connection and its Bridge status (loaded only when used). */
-export async function defaultSiteContext(projectId) {
+/**
+ * The real site context for a tool: the project's WordPress connection and its Bridge status, or for a Wix tool the
+ * project's Wix connection and decrypted credentials (loaded only when used).
+ */
+export async function defaultSiteContext(projectId, tool = null) {
+  if (tool === 'wix_homepage_seo' || tool === 'wix_page_seo') {
+    const { default: wixService } = await import('../../external_integration/wix/wixService.js');
+    return wixService.getSiteContext(projectId);
+  }
   const [{ default: wordPressService }, { default: bridge }] = await Promise.all([
     import('../../external_integration/service/wordPressService.js'),
     import('../../external_integration/service/oditoSeoBridgeService.js'),
@@ -85,6 +98,10 @@ export function createChangeService({
   function requiredBridge(writer, values) {
     return higherVersion(config.minBridgeVersion, writer.minBridgeVersion?.(values) || null);
   }
+  function assertBridgeFor(writer, site, values) {
+    if (writer.requiresBridge === false) return;
+    assertBridge(site, values === null ? config.minBridgeVersion : requiredBridge(writer, values));
+  }
   function assertBridge(site, min) {
     const version = site?.bridge?.version || null;
     if (!site?.bridge?.installed || !isVersionAtLeast(version, min, { unknownIs: false })) {
@@ -97,7 +114,29 @@ export function createChangeService({
     try {
       return await writer.readLive(site, target);
     } catch (error) {
+      if (error instanceof WriterError && error.kind === 'refused') throw new ChangeError(error.code || 'READ_REFUSED', 422, error.message, error.details);
       throw new ChangeError(error?.code || 'READ_FAILED', 502, 'The live value could not be read from the site.', { kind: writeFailureKind(error) });
+    }
+  }
+
+  /** A writer's own "is it safe to write now?" check. Throws ChangeError; nothing has been written. */
+  async function preflight(writer, site, target) {
+    if (typeof writer.preflight !== 'function') return;
+    try {
+      await writer.preflight(site, target);
+    } catch (error) {
+      if (error instanceof WriterError && error.kind === 'refused') throw new ChangeError(error.code || 'PREFLIGHT_REFUSED', 409, error.message, error.details);
+      throw new ChangeError(error?.code || 'PREFLIGHT_FAILED', 502, 'The site could not be checked before writing; nothing was written.');
+    }
+  }
+
+  /** What the public page shows (verifyLive writers). Never throws: a failed check is state 'unreadable'. */
+  async function checkLive(writer, site, target, value, previous, options = {}) {
+    if (typeof writer.verifyLive !== 'function') return null;
+    try {
+      return await writer.verifyLive(site, target, value, { previous, ...options });
+    } catch {
+      return { ok: false, state: 'unreadable', observed: null, at: now() };
     }
   }
 
@@ -134,10 +173,10 @@ export function createChangeService({
    */
   async function propose({ projectId, tool, target, after, proposedBy, runId = null, reason = null, review = null }) {
     if (!mongoose.isValidObjectId(projectId)) throw new ChangeError('INVALID_PROJECT', 400, 'A valid project is required.');
-    if (!proposedBy || !['agent', 'system', 'test'].includes(proposedBy.kind)) throw new ChangeError('INVALID_PROPOSER', 400, 'proposedBy.kind must be agent, system or test.');
+    if (!proposedBy || !PROPOSER_KINDS.includes(proposedBy.kind)) throw new ChangeError('INVALID_PROPOSER', 400, `proposedBy.kind must be one of: ${PROPOSER_KINDS.join(', ')}.`);
     const writer = writerFor(tool);
-    const site = await siteContext(projectId);
-    assertBridge(site, config.minBridgeVersion);
+    const site = await siteContext(projectId, tool);
+    assertBridgeFor(writer, site, null);
 
     let resolved;
     try {
@@ -159,8 +198,17 @@ export function createChangeService({
     }
 
     const before = await readLive(writer, site, resolved);
-    assertBridge(site, requiredBridge(writer, { before, after }));
+    if (typeof writer.buildAfter === 'function') {
+      try {
+        after = writer.buildAfter(before, after);
+      } catch (error) {
+        if (error instanceof WriterError) throw new ChangeError(error.code || 'INVALID_VALUE', 422, error.message, error.details);
+        throw error;
+      }
+    }
+    assertBridgeFor(writer, site, { before, after });
     if (eq(writer, before, after)) throw new ChangeError('NO_CHANGE', 409, 'The site already has this value.');
+    await preflight(writer, site, resolved);
 
     const t = now();
     const fingerprint = changeFingerprint({ projectId, tool, target: resolved, before, after });
@@ -173,7 +221,7 @@ export function createChangeService({
         expiresAt: new Date(t.getTime() + config.proposalTtlMs),
         reason: typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 500) : null,
         review: { humanRequired: review?.humanRequired === true, note: typeof review?.note === 'string' ? review.note.slice(0, 200) : null },
-        bridgeVersion: site.bridge.version,
+        bridgeVersion: site.bridge?.version ?? null,
         history: [{ status: 'proposed', at: t, by: null, code: null }],
       });
       event('proposed', change);
@@ -249,8 +297,8 @@ export function createChangeService({
 
     let site;
     try {
-      site = await siteContext(projectId);
-      assertBridge(site, requiredBridge(writer, { before: started.before, after: started.after }));
+      site = await siteContext(projectId, started.tool);
+      assertBridgeFor(writer, site, { before: started.before, after: started.after });
     } catch (error) {
       return fail(error.code || 'SITE_UNAVAILABLE', error.code === 'BRIDGE_REQUIRED' ? error.message : 'The site could not be prepared for this change.');
     }
@@ -258,28 +306,52 @@ export function createChangeService({
     let live;
     try { live = await readLive(writer, site, started.target); } catch (error) { return fail(error.code || 'READ_FAILED', 'The live value could not be read; nothing was written.'); }
     if (!eq(writer, live, started.before)) return fail('LIVE_VALUE_CHANGED', 'The live value changed since this change was proposed; nothing was written.');
+    try { await preflight(writer, site, started.target); } catch (error) { return fail(error.code || 'PREFLIGHT_FAILED', error.message); }
 
     const values = { before: started.before, after: started.after };
     const conditional = conditionalFor(writer, site, values);
-    await Model.updateOne({ _id: started._id, status: 'executing' }, { $set: { writeState: 'in_flight', writeMode: conditional ? 'conditional' : 'read_then_write', bridgeVersion: site.bridge.version } });
+    await Model.updateOne({ _id: started._id, status: 'executing' }, { $set: { writeState: 'in_flight', writeMode: conditional ? 'conditional' : 'read_then_write', bridgeVersion: site.bridge?.version ?? null } });
     try {
       await writer.write(site, started.target, started.after, { expected: started.before, conditional });
     } catch (error) {
       const kind = writeFailureKind(error);
       if (kind === 'conflict') return fail('LIVE_VALUE_CHANGED', 'The site refused the write because the value changed; nothing was written.');
-      if (kind === 'refused') return fail(error.code || 'WRITE_REFUSED', 'The site refused this change; nothing was written.');
+      if (kind === 'refused') return fail(error.code || 'WRITE_REFUSED', error.message && writer.platform ? error.message : 'The site refused this change; nothing was written.');
+      if (kind === 'partial') return finishPartial(finish, writer, site, started, error);
       return finish('apply_uncertain', { writeState: 'unknown', error: { code: error?.code || 'WRITE_OUTCOME_UNKNOWN', message: 'The write may or may not have landed; the site will be re-read to decide.' } }, 'WRITE_OUTCOME_UNKNOWN');
     }
 
+    return finishLanded(finish, writer, site, started, {});
+  }
+
+  /** After a confirmed write: read back, check the public page (verifyLive writers), then verified | executed. */
+  async function finishLanded(finish, writer, site, started, extra, code = null) {
     const at = now();
+    let observed;
     try {
-      const observed = await writer.readLive(site, started.target);
-      const ok = eq(writer, observed, started.after);
-      return finish(ok ? 'verified' : 'executed', { afterObserved: observed, writeState: 'landed', executedAt: at, verification: { ok, at, observed } });
+      observed = await writer.readLive(site, started.target);
     } catch {
       // The write was confirmed but could not be read back: executed, unverified. Undo compares against what was written.
-      return finish('executed', { afterObserved: started.after, writeState: 'landed', executedAt: at, verification: { ok: null, at, observed: null } });
+      const live = await checkLive(writer, site, started.target, started.after, started.before);
+      return finish('executed', { ...extra, afterObserved: started.after, writeState: 'landed', executedAt: at, verification: { ok: null, at, observed: null, live } }, code);
     }
+    const stored = eq(writer, observed, started.after);
+    const live = stored ? await checkLive(writer, site, started.target, started.after, started.before) : null;
+    const ok = stored && (live ? live.ok === true : true);
+    return finish(ok ? 'verified' : 'executed', { ...extra, afterObserved: observed, writeState: 'landed', executedAt: at, verification: { ok, at, observed, live } }, code);
+  }
+
+  /** Part of the change landed (Wix: draft saved, not published): executed with the error, re-checkable later. */
+  async function finishPartial(finish, writer, site, started, error, extra = {}) {
+    const at = now();
+    let observed = null;
+    try { observed = await writer.readLive(site, started.target); } catch { /* recorded as unknown */ }
+    return finish('executed', {
+      ...extra,
+      afterObserved: observed ?? started.after, writeState: 'landed', executedAt: at,
+      error: { code: error.code || 'PARTIALLY_APPLIED', message: error.message || 'Only part of the change was applied.' },
+      verification: { ok: false, at, observed, live: { ok: false, state: 'draft_only', observed: null, at } },
+    }, error.code || 'PARTIALLY_APPLIED');
   }
 
   // ── undo ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -311,8 +383,8 @@ export function createChangeService({
 
     let site;
     try {
-      site = await siteContext(projectId);
-      assertBridge(site, requiredBridge(writer, values));
+      site = await siteContext(projectId, started.tool);
+      assertBridgeFor(writer, site, values);
     } catch (error) {
       return backToPrior(error.code || 'SITE_UNAVAILABLE', error.code === 'BRIDGE_REQUIRED' ? error.message : 'The site could not be prepared for the undo.');
     }
@@ -322,14 +394,16 @@ export function createChangeService({
     if (!eq(writer, live, started.afterObserved)) return conflict('The value was edited after this change was made; it was not overwritten.');
 
     const conditional = conditionalFor(writer, site, values);
+    let partialError = null;
     try {
       await writer.restore(site, started.target, started.before, { expected: started.afterObserved, conditional });
     } catch (error) {
       const kind = writeFailureKind(error);
       if (kind === 'conflict') return conflict('The site refused the undo because the value changed; nothing was written.');
-      if (kind === 'refused') return backToPrior(error.code || 'RESTORE_REFUSED', 'The site refused the undo; nothing was written.');
+      if (kind === 'refused') return backToPrior(error.code || 'RESTORE_REFUSED', writer.platform && error.message ? error.message : 'The site refused the undo; nothing was written.');
+      if (kind === 'partial') partialError = error; // part of the undo landed (Wix: draft restored, not published): read below
       // Unknown outcome: decide by reading only. If even that fails, the change stays rolling_back and recovery decides.
-      try {
+      else try {
         const now2 = await writer.readLive(site, started.target);
         if (eq(writer, now2, started.before)) return to('rolled_back', { 'rollback.ok': true, 'rollback.at': now(), 'rollback.restoredValue': now2 });
         if (eq(writer, now2, started.afterObserved)) return backToPrior('RESTORE_NOT_APPLIED', 'The undo did not land; nothing changed.');
@@ -341,17 +415,144 @@ export function createChangeService({
 
     try {
       const restored = await writer.readLive(site, started.target);
-      return to('rolled_back', { 'rollback.ok': eq(writer, restored, started.before), 'rollback.at': now(), 'rollback.restoredValue': restored });
+      const stored = eq(writer, restored, started.before);
+      const live = stored && !partialError ? await checkLive(writer, site, started.target, started.before, started.afterObserved, { reference: started.after }) : null;
+      const set = { 'rollback.ok': stored && !partialError && (live ? live.ok === true : true), 'rollback.at': now(), 'rollback.restoredValue': restored, 'rollback.live': live };
+      if (partialError) set['rollback.error'] = { code: partialError.code || 'PARTIALLY_RESTORED', message: partialError.message || 'Only part of the undo was applied.' };
+      else if (live && !live.ok) set['rollback.error'] = undoLiveError(live);
+      return to('rolled_back', set);
     } catch {
-      return to('rolled_back', { 'rollback.ok': null, 'rollback.at': now(), 'rollback.restoredValue': null });
+      return to('rolled_back', { 'rollback.ok': null, 'rollback.at': now(), 'rollback.restoredValue': null, ...(partialError ? { 'rollback.error': { code: partialError.code, message: partialError.message } } : {}) });
     }
+  }
+
+  function undoLiveError(live) {
+    if (live.state === 'pending') return { code: 'UNDO_NOT_LIVE_YET', message: 'The previous values are restored in the site, but the public page does not show them yet.' };
+    if (live.state === 'unreadable') return { code: 'UNDO_LIVE_UNREADABLE', message: 'The previous values are restored in the site, but the public page could not be read to confirm it.' };
+    return { code: 'UNDO_LIVE_MISMATCH', message: 'The previous values are restored in the site, but the public page shows something else.' };
+  }
+
+  // ── reapply ──────────────────────────────────────────────────────────────────────────────────────────────────────
+  /**
+   * Puts an undone change back: writes `after` again, only from rolled_back, and only if the live value is still
+   * exactly `before` (what the undo restored). The same safe path as execute: Bridge check, read-before-write,
+   * conditional write where the Bridge supports it, read-back verification. The click is the person's approval of this
+   * one write (reapply.by); there is no stored approval to reuse.
+   * Returns the change in its final status: verified | executed | apply_uncertain, or rolled_back with reapply.error
+   * when nothing was written (REAPPLY_CONFLICT when the page was edited after the undo).
+   */
+  async function reapply({ projectId, changeId, userId }) {
+    if (!userId) throw new ChangeError('UNAUTHENTICATED', 401, 'A signed-in user is required.');
+    const change = await loadOwned(projectId, changeId);
+    if (change.status !== 'rolled_back') throw new ChangeError('NOT_REAPPLIABLE', 409, `A change that is ${change.status} cannot be reapplied.`, { status: change.status });
+    if (!intact(change)) throw new ChangeError('PROPOSAL_CHANGED', 409, 'The stored change no longer matches its fingerprint.');
+    const writer = writerFor(change.tool);
+
+    const t0 = now();
+    const started = await Model.transition({
+      id: change._id, projectId, from: 'rolled_back', to: 'executing', by: userId, code: 'REAPPLY', now: t0,
+      filter: { fingerprint: change.fingerprint },
+      set: {
+        'lease.holder': holder, 'lease.until': leaseUntil(), writeState: 'pending', error: null,
+        'reapply.by': userId, 'reapply.at': t0, 'reapply.inFlight': true, 'reapply.error': null,
+      },
+    });
+    if (!started) throw new ChangeError('NOT_REAPPLIABLE', 409, 'This change is already being reapplied or was changed.');
+    event('reapplying', started);
+
+    const finish = async (to, set = {}, code = null) => {
+      const done = await Model.transition({ id: started._id, projectId, from: 'executing', to, by: userId, code, now: now(), set: { 'reapply.inFlight': false, ...set } });
+      if (done) event(to === 'rolled_back' ? 'reapply_stopped' : to, done, code ? { code } : {});
+      return done;
+    };
+    // Nothing was written: the change stays undone, with the reason.
+    const stop = (code, message) => finish('rolled_back', { 'reapply.error': { code, message }, writeState: 'not_written' }, code);
+
+    let site;
+    try {
+      site = await siteContext(projectId, started.tool);
+      assertBridgeFor(writer, site, { before: started.before, after: started.after });
+    } catch (error) {
+      return stop(error.code || 'SITE_UNAVAILABLE', error.code === 'BRIDGE_REQUIRED' ? error.message : 'The site could not be prepared for the reapply; nothing was written.');
+    }
+
+    let live;
+    try { live = await readLive(writer, site, started.target); } catch { return stop('READ_FAILED', 'The live value could not be read; nothing was written.'); }
+    if (!eq(writer, live, started.before)) return stop('REAPPLY_CONFLICT', 'The value was edited after the undo; it was not overwritten.');
+    try { await preflight(writer, site, started.target); } catch (error) { return stop(error.code || 'PREFLIGHT_FAILED', error.message); }
+
+    const values = { before: started.before, after: started.after };
+    const conditional = conditionalFor(writer, site, values);
+    await Model.updateOne({ _id: started._id, status: 'executing' }, { $set: { writeState: 'in_flight', writeMode: conditional ? 'conditional' : 'read_then_write', bridgeVersion: site.bridge?.version ?? null } });
+    try {
+      await writer.write(site, started.target, started.after, { expected: started.before, conditional });
+    } catch (error) {
+      const kind = writeFailureKind(error);
+      if (kind === 'conflict') return stop('REAPPLY_CONFLICT', 'The site refused the reapply because the value changed; nothing was written.');
+      if (kind === 'refused') return stop(error.code || 'WRITE_REFUSED', 'The site refused the reapply; nothing was written.');
+      if (kind === 'partial') {
+        return finishPartial(finish, writer, site, started, error, { executedBy: userId, 'reapply.count': (started.reapply?.count || 0) + 1, 'rollback.error': null });
+      }
+      // Outcome unknown: reapply.inFlight stays true so recovery (reading only) decides rolled_back vs verified.
+      const done = await Model.transition({ id: started._id, projectId, from: 'executing', to: 'apply_uncertain', by: userId, code: 'WRITE_OUTCOME_UNKNOWN', now: now(), set: { writeState: 'unknown', error: { code: error?.code || 'WRITE_OUTCOME_UNKNOWN', message: 'The write may or may not have landed; the site will be re-read to decide.' } } });
+      if (done) event('apply_uncertain', done, { code: 'WRITE_OUTCOME_UNKNOWN' });
+      return done;
+    }
+
+    return finishLanded(finish, writer, site, started, { executedBy: userId, 'reapply.count': (started.reapply?.count || 0) + 1, 'rollback.error': null }, 'REAPPLIED');
+  }
+
+  // ── re-check the public page (verifyLive writers) ────────────────────────────────────────────────────────────────
+  /**
+   * Looks again at the public page for a change that landed but was not seen live yet (verification delay, draft-only
+   * save that was published since, or an undo not visible yet). Never writes to the site.
+   *   executed    -> verified when the stored value and the public page both match `after`; else the new observation is kept
+   *   rolled_back -> rollback.ok / rollback.live updated when the public page shows `before` again
+   */
+  async function recheckLive({ projectId, changeId, userId }) {
+    if (!userId) throw new ChangeError('UNAUTHENTICATED', 401, 'A signed-in user is required.');
+    const change = await loadOwned(projectId, changeId);
+    const writer = writerFor(change.tool);
+    if (typeof writer.verifyLive !== 'function') throw new ChangeError('NOT_RECHECKABLE', 409, 'This kind of change has no public-page check.');
+    if (!['executed', 'rolled_back'].includes(change.status)) throw new ChangeError('NOT_RECHECKABLE', 409, `A change that is ${change.status} has nothing to re-check.`, { status: change.status });
+
+    let site;
+    try { site = await siteContext(projectId, change.tool); } catch (error) { throw new ChangeError(error.code || 'SITE_UNAVAILABLE', 502, 'The site could not be reached for the re-check.'); }
+    const stored = await readLive(writer, site, change.target);
+    const at = now();
+
+    if (change.status === 'rolled_back') {
+      const ok = eq(writer, stored, change.before);
+      const live = ok ? await checkLive(writer, site, change.target, change.before, change.afterObserved, { attempts: 1, reference: change.after }) : null;
+      const fine = ok && live?.ok === true;
+      await Model.updateOne({ _id: change._id, projectId, status: 'rolled_back' }, { $set: {
+        'rollback.ok': fine, 'rollback.live': live, 'rollback.restoredValue': stored,
+        'rollback.error': fine ? null : (live && !live.ok ? undoLiveError(live) : { code: 'UNDO_LIVE_MISMATCH', message: 'The site no longer has the previous values.' }),
+      } });
+      event('rechecked', change, { code: fine ? 'UNDO_LIVE' : 'UNDO_NOT_LIVE' });
+      return Model.findById(change._id);
+    }
+
+    const ok = eq(writer, stored, change.after);
+    const live = await checkLive(writer, site, change.target, change.after, change.before, { attempts: 1 });
+    if (ok && live?.ok === true) {
+      const done = await Model.transition({
+        id: change._id, projectId, from: 'executed', to: 'verified', by: userId, code: 'RECHECK_LIVE', now: at,
+        set: { afterObserved: stored, error: null, verification: { ok: true, at, observed: stored, live } },
+      });
+      if (done) { event('verified', done, { code: 'RECHECK_LIVE' }); return done; }
+      return Model.findById(change._id);
+    }
+    await Model.updateOne({ _id: change._id, projectId, status: 'executed' }, { $set: { 'verification.at': at, 'verification.observed': stored, 'verification.live': live } });
+    event('rechecked', change, { code: live?.state || 'not_live' });
+    return Model.findById(change._id);
   }
 
   // ── recovery and expiry (scheduled; also safe to call by hand) ─────────────────────────────────────────────────
   /**
    * Decides ONE interrupted change by reading the live value. Never writes to the site.
-   * executing / apply_uncertain: live == before -> failed (not written); live == after -> verified; otherwise -> apply_uncertain
-   * (inconclusive, left for a human). rolling_back: live == before -> rolled_back; live == afterObserved -> back to
+   * executing / apply_uncertain: live == before -> failed (not written), or back to rolled_back for an interrupted reapply;
+   * live == after -> verified; otherwise -> apply_uncertain (inconclusive, left for a human). rolling_back: live == before -> rolled_back; live == afterObserved -> back to
    * executed/verified with rollback.error; otherwise -> rollback_conflict.
    * @returns {Promise<{ outcome: string, change?: object }>}
    */
@@ -360,7 +561,7 @@ export function createChangeService({
     if (!writer) return { outcome: 'skipped_unknown_tool' };
     let live;
     try {
-      const site = await siteContext(change.projectId);
+      const site = await siteContext(change.projectId, change.tool);
       live = await writer.readLive(site, change.target);
     } catch {
       return { outcome: 'skipped_read_failed' };
@@ -368,13 +569,18 @@ export function createChangeService({
     const from = change.status;
     const base = { id: change._id, projectId: change.projectId, from, now: now(), filter: from === 'apply_uncertain' ? {} : { 'lease.until': { $lt: now() } } };
     let done = null; let outcome;
-    if (from === 'executing' || from === 'apply_uncertain') {
+    const reapplying = change.reapply?.inFlight === true;
+    if ((from === 'executing' || from === 'apply_uncertain') && reapplying && eq(writer, live, change.before)) {
+      // An interrupted reapply that never landed: the change is still undone, not failed.
+      outcome = 'reapply_not_written';
+      done = await Model.transition({ ...base, to: 'rolled_back', code: 'REAPPLY_INTERRUPTED', set: { writeState: 'not_written', error: null, 'reapply.inFlight': false, 'reapply.error': { code: 'REAPPLY_INTERRUPTED', message: 'The reapply stopped before it landed; the page still has the original value.' } } });
+    } else if (from === 'executing' || from === 'apply_uncertain') {
       if (eq(writer, live, change.before)) {
         outcome = 'failed_not_written';
         done = await Model.transition({ ...base, to: 'failed', code: 'INTERRUPTED_NOT_WRITTEN', set: { writeState: 'not_written', error: { code: 'INTERRUPTED_NOT_WRITTEN', message: 'The process stopped before the write landed; the site still has the original value.' } } });
       } else if (eq(writer, live, change.after)) {
         outcome = 'verified_landed';
-        done = await Model.transition({ ...base, to: 'verified', code: 'RECONCILED', set: { afterObserved: live, writeState: 'landed', executedAt: now(), verification: { ok: true, at: now(), observed: live }, error: null } });
+        done = await Model.transition({ ...base, to: 'verified', code: 'RECONCILED', set: { afterObserved: live, writeState: 'landed', executedAt: now(), verification: { ok: true, at: now(), observed: live }, error: null, ...(reapplying ? { 'reapply.inFlight': false, 'reapply.count': (change.reapply?.count || 0) + 1, 'rollback.error': null } : {}) } });
       } else if (from === 'executing') {
         outcome = 'inconclusive';
         done = await Model.transition({ ...base, to: 'apply_uncertain', code: 'RECONCILE_INCONCLUSIVE', set: { writeState: 'unknown', error: { code: 'RECONCILE_INCONCLUSIVE', message: 'The live value is neither the original nor the written value; a person must check it.' } } });
@@ -425,7 +631,7 @@ export function createChangeService({
     return expired;
   }
 
-  return { propose, approve, reject, execute, undo, recoverOne, recoverStale, expireStale, changeFingerprint };
+  return { propose, approve, reject, execute, undo, reapply, recheckLive, recoverOne, recoverStale, expireStale, changeFingerprint };
 }
 
 let defaultService = null;

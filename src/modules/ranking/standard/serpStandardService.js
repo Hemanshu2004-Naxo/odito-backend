@@ -115,7 +115,12 @@ export function createStandardService({
     const sub = normalizeSubscriber(subscriber, t);
 
     if (reuse && cfg.reuseMs > 0) {
-      const done = await Task.findOne({ dedupeKey, status: 'completed', completedAt: { $gte: new Date(t.getTime() - cfg.reuseMs) } }).sort({ completedAt: -1 }).lean();
+      // Only an answer at the FULL requested depth is reused: a task that stepped down (100 -> 30 -> 10 after provider failures) keeps
+      // `depth` (and so the dedupe key) of the request, but its answer covers only `stepDepth` results.
+      const done = await Task.findOne({
+        dedupeKey, status: 'completed', completedAt: { $gte: new Date(t.getTime() - cfg.reuseMs) },
+        $or: [{ stepDepth: depth }, { stepDepth: { $exists: false } }, { stepDepth: null }],
+      }).sort({ completedAt: -1 }).lean();
       if (done) return { task: done, reused: 'completed' };
     }
     const active = await Task.findOne({ activeKey: dedupeKey }).lean();
@@ -247,7 +252,10 @@ export function createStandardService({
 
     let res;
     try {
-      res = await client.postTasks(tasks.map((x) => buildTaskPostItem(x, cfg)));
+      res = await client.postTasks(tasks.map((x) => buildTaskPostItem(x, cfg)), {
+        // usage log: each task is charged to its own project / first subscriber, never to whoever's tick ran this batch
+        attribution: tasks.map((x) => ({ projectId: x.projectId ?? null, userId: x.subscribers?.[0]?.userId ?? null })),
+      });
     } catch (err) {
       const code = err?.apiStatusCode ?? err?.response?.status ?? err?.code ?? 'NETWORK';
       // Envelope-level refusals (auth, payment, paused account) mean nothing was accepted: release without an attempt and stop for a while.

@@ -53,8 +53,11 @@ export async function getToolsHandler(req, res) {
     return res.json({
       success: true,
       data: {
+        // The site's platform (connection > address > crawl generator), so the UI offers the right connection.
+        site: { platform: ctx.site?.platform || 'unknown', platformSource: ctx.site?.platformSource || 'none' },
         connections: {
           wordpress: { connected: !!wp.connected },
+          wix: { connected: !!ctx.connections.wix?.connected, saved: !!ctx.connections.wix?.saved, homepageUrl: ctx.connections.wix?.homepageUrl || null },
           searchConsole: { connected: !!ctx.connections.searchConsole.connected },
           businessProfile: { connected: !!ctx.connections.businessProfile.connected },
         },

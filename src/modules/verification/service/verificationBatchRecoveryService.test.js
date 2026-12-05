@@ -28,10 +28,16 @@ import {
 // fresh from Mongo).
 
 let mongoAvailable = false;
+// A THROWAWAY database on MONGO_URI's server (dropped afterwards), never the database MONGO_URI names: that is the dev database
+// (odito_dev), and these tests clear whole collections (deleteMany({})).
+const TEST_DB = `odito_test_verification_recovery_${process.pid}_${Date.now()}`;
 
 before(async () => {
+  const uri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017';
+  if (/oditoai\.com/i.test(uri)) return; // never against production
   try {
-    await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 1500 });
+    await mongoose.connect(uri, { dbName: TEST_DB, serverSelectionTimeoutMS: 1500 });
+    if (mongoose.connection.db.databaseName !== TEST_DB) throw new Error(`Refusing to run against database "${mongoose.connection.db.databaseName}"`);
     mongoAvailable = true;
   } catch {
     mongoAvailable = false;
@@ -39,7 +45,7 @@ before(async () => {
 });
 
 after(async () => {
-  if (mongoAvailable) await mongoose.connection.close();
+  if (mongoAvailable) { await mongoose.connection.dropDatabase(); await mongoose.connection.close(); }
 });
 
 afterEach(async () => {

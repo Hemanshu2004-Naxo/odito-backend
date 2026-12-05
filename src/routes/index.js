@@ -36,6 +36,8 @@ import businessInfoRoutes from '../modules/app_user/routes/businessInfoRoutes.js
 import agentChangeRoutes from '../modules/agent/routes/agentChangeRoutes.js';
 import agentRunRoutes from '../modules/agent/routes/agentRunRoutes.js';
 import agentSettingsRoutes from '../modules/agent/routes/agentSettingsRoutes.js';
+import weeklyTaskRoutes from '../modules/weekly_tasks/routes/weeklyTaskRoutes.js';
+import weeklyPublicRoutes from '../modules/weekly_tasks/routes/weeklyPublicRoutes.js';
 import verificationHistoryRoutes from '../modules/verification/routes/verificationHistoryRoutes.js';
 import pagespeedRoutes from '../modules/pagespeed/routes/pagespeedRoutes.js';
 import aiHubRoutes from '../modules/ai_hub/routes/aiHubRoutes.js';
@@ -51,6 +53,7 @@ import leadRoutes from '../modules/lead/routes/leadRoutes.js';
 import auditIqRoutes from '../modules/auditiq_requests/routes/auditIqRoutes.js';
 import wordPressRoutes from '../modules/external_integration/routes/wordPressRoutes.js';
 import wordPressPluginRoutes from '../modules/external_integration/routes/wordPressPluginRoutes.js';
+import wixRoutes from '../modules/external_integration/routes/wixRoutes.js';
 import metaRoutes from '../modules/social_meta/routes/metaRoutes.js';
 import socialAccountRoutes from '../modules/social_meta/routes/socialAccountRoutes.js';
 import facebookRoutes from '../modules/social_meta/routes/facebookRoutes.js';
@@ -70,6 +73,8 @@ const router = express.Router();
 
 router.use('/auth', authRoutes);
 router.use('/auth/oauth', oauthRoutes);
+// Weekly Tasks email: one-click unsubscribe with a signed token (no sign-in). POST /api/weekly-email/unsubscribe
+router.use('/weekly-email', weeklyPublicRoutes);
 // All project-related routes (including project data)
 router.use('/app_user', seoProjectRoutes);
 // Business verification routes
@@ -153,6 +158,7 @@ router.use('/projects', agentChangeRoutes);
 router.use('/projects', agentRunRoutes);
 // AI SEO agent settings (tools availability, policies, review reply drafts): /projects/:projectId/agent/*.
 router.use('/projects', agentSettingsRoutes);
+router.use('/projects', weeklyTaskRoutes);
 // PageSpeed standalone rescan routes
 router.use('/pagespeed', pagespeedRoutes);
 // AISO Hub V2 routes
@@ -195,6 +201,8 @@ router.use('/wordpress/plugin', wordPressPluginRoutes);
 // WordPress connection layer (Phase 2 — connect/verify/status/disconnect
 // only, no lead capture yet; see modules/external_integration/)
 router.use('/wordpress', wordPressRoutes);
+// Wix connection (API key + site ID, project-scoped) and the homepage SEO title/description editor.
+router.use('/wix', wixRoutes);
 // Meta (Facebook + Instagram) OAuth foundation (Phase 1 — connection
 // round-trip only: no token persistence, no Page/Instagram discovery, no
 // analytics yet; see modules/social_meta/). Each route sets its own auth

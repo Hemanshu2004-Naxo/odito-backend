@@ -174,6 +174,33 @@ describe('agent change routes', () => {
     assert.equal((await call('POST', `${changesPath(projects.a1, changes.a1._id)}/undo`, { as: users.a })).status, 409);
   });
 
+  test('reapply: puts the undone change back, records it, and it can be undone again', async (t) => {
+    if (skip(t)) return;
+    const r = await call('POST', `${changesPath(projects.a1, changes.a1._id)}/reapply`, { as: users.a, body: { after: 'EVIL VALUE FROM THE CLIENT' } });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.data.status, 'verified');
+    assert.equal(store.get('1'), AFTER, 'the stored after value, never a body field');
+    assert.equal(r.json.data.reapply.by, String(users.a._id));
+    assert.equal(r.json.data.reapply.count, 1);
+    assert.equal(r.json.data.reapply.error, null);
+    assert.deepEqual(r.json.data.history.slice(-2).map((h) => [h.status, h.code]), [['executing', 'REAPPLY'], ['verified', 'REAPPLIED']]);
+    assert.equal((await call('POST', `${changesPath(projects.a1, changes.a1._id)}/reapply`, { as: users.a })).status, 409, 'only an undone change can be reapplied');
+    assert.equal((await call('POST', `${changesPath(projects.a1, changes.a1._id)}/undo`, { as: users.a })).json.data.status, 'rolled_back');
+    assert.equal(store.get('1'), BEFORE);
+  });
+
+  test('reapply after a human edit: stays undone with REAPPLY_CONFLICT, nothing overwritten; another user is 404', async (t) => {
+    if (skip(t)) return;
+    store.set('1', 'A person edited this meta description by hand after the undo happened.');
+    const r = await call('POST', `${changesPath(projects.a1, changes.a1._id)}/reapply`, { as: users.a });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.data.status, 'rolled_back');
+    assert.equal(r.json.data.reapply.error.code, 'REAPPLY_CONFLICT');
+    assert.equal(store.get('1'), 'A person edited this meta description by hand after the undo happened.');
+    assert.equal((await call('POST', `${changesPath(projects.a1, changes.b._id)}/reapply`, { as: users.a })).status, 404);
+    store.set('1', BEFORE);
+  });
+
   test('reject: the change can never be approved afterwards', async (t) => {
     if (skip(t)) return;
     const change = await propose(projects.a1, 10);

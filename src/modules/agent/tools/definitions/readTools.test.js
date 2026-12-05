@@ -69,12 +69,12 @@ const parse = (r) => JSON.parse(r.content);
 
 describe('listing: a missing connection hides the tool, it is not an error', () => {
   const names = async (c) => (await registry(fakes().deps).reg.listTools(c)).map((t) => t.name);
-  test('no connections: only read_issues', async () => assert.deepEqual(await names(ctx()), ['read_issues']));
+  test('no connections: read_issues and read_crawled_page (Odito\'s own data)', async () => assert.deepEqual(await names(ctx()), ['read_crawled_page', 'read_issues']));
   test('WordPress without the Bridge does not list read_page_seo', async () => {
-    assert.deepEqual(await names(ctx({ wordpress: { connected: true, bridgeInstalled: false } })), ['read_issues']);
+    assert.deepEqual(await names(ctx({ wordpress: { connected: true, bridgeInstalled: false } })), ['read_crawled_page', 'read_issues']);
   });
-  test('everything connected: all five', async () => {
-    assert.deepEqual(await names(ALL), ['read_index_status', 'read_issues', 'read_page_seo', 'read_reviews', 'read_search_console']);
+  test('everything connected: all six', async () => {
+    assert.deepEqual(await names(ALL), ['read_crawled_page', 'read_index_status', 'read_issues', 'read_page_seo', 'read_reviews', 'read_search_console']);
   });
   test('calling an unlisted read tool is NOT_AVAILABLE and touches nothing', async () => {
     const { deps, calls } = fakes();
@@ -400,5 +400,30 @@ describe('read_search_console cache', () => {
       assert.notEqual(searchConsoleCacheKey({ ...base, ...change }), k, JSON.stringify(change));
     }
     assert.equal(searchConsoleCacheKey({ ...base }), k);
+  });
+});
+
+describe('read_crawled_page (needs no WordPress)', () => {
+  const page = { url: 'https://shop.example/about/', scraped_at: '2026-11-20T08:30:00', title: 'About us', html_lang: 'en-US',
+    meta_tags: { description: ['Cataract surgery recovery time varies from person to person.'] }, canonical: 'https://shop.example/about/',
+    content: { headings: ['Recovery tips', { text: 'Week one' }], text: `  First   paragraph. ${'x'.repeat(4000)}`, word_count: 812 },
+    images: [{ src: 'https://shop.example/a.webp', alt: 'Doctor' }, { src: 'javascript:alert(1)', alt: 'bad' }] };
+  test('with nothing connected it is listed and returns the crawl values, site text wrapped, text capped', async () => {
+    const { deps, calls } = fakes({ findCrawledPageContent: async (q) => { calls.push(['content', q]); return page; } });
+    const r = await registry(deps).reg.runTool(ctx(), 'read_crawled_page', { pageUrl: 'https://shop.example/about' });
+    assert.ok(!r.isError, r.content);
+    const out = parse(r);
+    assert.equal(out.found, true); assert.equal(out.crawledAt, '2026-11-20T08:30:00.000Z'); assert.equal(out.wordCount, 812);
+    assert.match(out.metaDescription, /untrusted/); assert.match(out.metaDescription, /Cataract surgery recovery/);
+    assert.equal(out.headings.length, 2); assert.match(out.headings[1], /Week one/);
+    assert.equal(out.textTruncated, true); assert.match(out.text, /First paragraph\./);
+    assert.deepEqual(out.images.map((i) => i.src), ['https://shop.example/a.webp']);
+    assert.ok(!calls.some(([n]) => ['wordPressConnection', 'readSeoData'].includes(n)), 'never touches WordPress');
+    assert.ok(calls.find(([n]) => n === 'content')[1].pageUrls.includes('https://shop.example/about/'), 'slash variant looked up');
+  });
+  test('a page the crawl never saw: found false, no error', async () => {
+    const { deps } = fakes({ findCrawledPageContent: async () => null });
+    const out = parse(await registry(deps).reg.runTool(ctx(), 'read_crawled_page', { pageUrl: 'https://shop.example/new' }));
+    assert.equal(out.found, false); assert.deepEqual(out.headings, []);
   });
 });

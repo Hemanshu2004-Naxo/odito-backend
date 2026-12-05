@@ -12,7 +12,9 @@ import { classifyDataForSeoError } from '../services/dataForSeoRetry.js';
 import { serpResponse, organicItems } from '../services/fixtures/organicSerpFixtures.js';
 import { saveCanonicalRanking, mergeSingleKeywordRescan } from '../../../services/rankingHistoryService.js';
 import SeoRankingCurrent from '../../app_user/model/SeoRankingCurrent.js';
+import KeywordRankingHistory from '../../app_user/model/KeywordRankingHistory.js';
 import { SerpTaskError } from './serpStandardService.js';
+
 
 /**
  * Standard-first organic scans (DataForSEO support advice, 2026-11-30): a Standard task for every saved-keyword scan, ONE Live attempt
@@ -135,7 +137,7 @@ describe('Standard flow (posted -> pending -> ready) with delivery to the keywor
     const task = await SerpStandardTask.findById(scan.pending.taskId).lean();
     assert.equal(task.status, 'submitted');
     assert.equal(dfs.calls.items[0].priority, 2);
-    assert.equal(dfs.calls.items[0].depth, 10, '"near me": page 1');
+    assert.equal(dfs.calls.items[0].depth, 100, '"near me" keywords are requested at depth 100 too');
 
     for (let i = 0; i < 2; i += 1) { await pollNow(); await service.retrieveDue(); }
     assert.equal((await SerpStandardTask.findById(task._id).lean()).status, 'processing', '40602 twice: still pending');
@@ -168,6 +170,63 @@ describe('Standard flow (posted -> pending -> ready) with delivery to the keywor
     assert.equal((await SerpStandardTask.findById(task._id).lean()).status, 'completed');
     assert.equal(emitted.length, 0);
     assert.equal((await row(projectId)).mobile.current_rank, 5, 'untouched by the Standard answer (the rescan itself would have saved the live #1)');
+  });
+
+  /** A live answer with the given provider outcome, carrying the non-enumerable dfsSerpMeta getSerpOrganic attaches. */
+  const liveAnswer = (outcome, items) => {
+    const data = serpResponse({ code: outcome === 'partial' ? 40106 : 20000, items }).data;
+    Object.defineProperty(data, 'dfsSerpMeta', { value: { outcome, provider_code: outcome === 'partial' ? 40106 : 20000, requested_depth: 100, returned_results: items.length }, enumerable: false });
+    return data;
+  };
+
+  test('live PARTIAL (40106): the partial answer is returned now, and the row stays subscribed to the Standard task', async (t) => {
+    if (!mongoAvailable) return t.skip('MongoDB not available');
+    const { projectId, userId } = await seedRow(5);
+    const unsubscribe = mock.method(service, 'unsubscribe');
+    const scan = await scanDeviceStandardFirst({ keyword: KW, locationCode: 1007785, languageCode: 'en', device: 'mobile', trigger: 'manual_rescan', subscriber: subscriberFor(projectId, userId), service, liveFetch: async () => liveAnswer('partial', organicItems(9)) });
+    assert.equal(unsubscribe.mock.callCount(), 0, 'a partial live answer must not unsubscribe the row');
+    assert.equal(scan.via, 'live');
+    assert.equal(scan.serpMeta.outcome, 'partial');
+    assert.equal(scan.serpMeta.provider_code, 40106);
+    assert.equal((await SerpStandardTask.findOne({}).lean()).subscribers.length, 1, 'still subscribed');
+  });
+
+  test('live COMPLETE: unsubscribe is called (unchanged behaviour)', async (t) => {
+    if (!mongoAvailable) return t.skip('MongoDB not available');
+    const { projectId, userId } = await seedRow(5);
+    const unsubscribe = mock.method(service, 'unsubscribe');
+    const scan = await scanDeviceStandardFirst({ keyword: KW, locationCode: 1007785, languageCode: 'en', device: 'mobile', trigger: 'manual_rescan', subscriber: subscriberFor(projectId, userId), service, liveFetch: async () => liveAnswer('complete', organicItems(10, { 1: SITE })) });
+    assert.equal(unsubscribe.mock.callCount(), 1);
+    assert.equal(scan.via, 'live');
+  });
+
+  test('live partial, then the still-subscribed Standard task completes with 98 organic results without the site: the row gets "not in top 98"', async (t) => {
+    if (!mongoAvailable) return t.skip('MongoDB not available');
+    // A generic keyword (depth 100), not KW ("near me" requests page 1 only).
+    const keyword = 'best eye care center in sion';
+    const projectId = new mongoose.Types.ObjectId(), userId = new mongoose.Types.ObjectId();
+    await saveCanonicalRanking({ projectId, userId, domain: SITE, location: 'Mumbai', locationCode: 1007785, country: 'IN', language: 'en', seoScope: 'local', scanSource: 'onboarding',
+      keywords: [{ keyword, ranking_urls: [], scan_error: null, attempts: 1, scanned_at: new Date(Date.now() - 3_600_000) }] });
+    dfs.outcomes.push({ ready: organicItems(98) });
+    const subscriber = { projectId, userId, keyword, cleanDomain: SITE, scanSource: 'manual_add' };
+    const scan = await scanDeviceStandardFirst({ keyword, locationCode: 1007785, languageCode: 'en', device: 'mobile', trigger: 'manual_add', subscriber, service, liveFetch: async () => liveAnswer('partial', organicItems(9)) });
+    // The add / rescan saves the partial live answer first ("Not in top 9 (partial)").
+    const m = buildDeviceResult(scan, SITE);
+    assert.equal(m.rank_state, 'not_ranked_partial');
+    await mergeSingleKeywordRescan({ projectId, userId, domain: SITE, scanSource: 'manual_add', keywordResult: { keyword, scan_error: 'not part of this delivery', mobile: m }, onlyDevice: 'mobile' });
+    assert.equal((await row(projectId)).mobile.tracked_depth, 9);
+    const awaited = String((await SerpStandardTask.findOne({ keyword }).lean())._id);
+    assert.equal((await row(projectId)).mobile.scan.awaiting_task_id, awaited, 'the partial answer records the task it still waits on');
+
+    await new Promise((res) => setImmediate(res));
+    await pollNow(); await service.retrieveDue(); await service.deliverDue();
+    const kw = await row(projectId);
+    assert.deepEqual(emitted.map((e) => [e.device, e.status, e.rank]), [['mobile', 'not_ranked', null]]);
+    assert.equal(kw.mobile.current_rank, null);
+    assert.equal(kw.mobile.tracked_depth, 98, 'the complete Standard answer replaced the partial one: "Not in top 98"');
+    assert.equal(kw.mobile.scan.status, 'not_found');
+    assert.equal(kw.mobile.scan.scan_params.method, 'standard');
+    assert.equal(kw.mobile.scan.awaiting_task_id, null, 'cleared by that delivery');
   });
 
   test('desktop and mobile are independent: desktop is saved and pushed while mobile is still pending', async (t) => {
@@ -270,4 +329,149 @@ describe('delivery shape', () => {
     assert.deepEqual(s.scanParams, { method: 'standard', depth: 30, configured_depth: 100, location_mode: 'code', step: 4, attempts: 4, cost: 0.0042 });
     assert.equal(s.serpMeta.requested_depth, 30);
   });
+});
+
+describe('write ordering by request time (requested_at) and history points', () => {
+  const T = (secondsAgo) => new Date(Date.now() - secondsAgo * 1000);
+  const scanOf = (kw, device) => (device === 'desktop' ? kw.desktop_scan : kw.mobile.scan);
+  const rankOf = (kw, device) => (device === 'desktop' ? kw.current_rank : kw.mobile.current_rank);
+  const historyOf = (projectId, device) => KeywordRankingHistory.find({ project_id: projectId, ...(device === 'mobile' ? { device: 'mobile' } : { device: { $ne: 'mobile' } }) }).sort({ scanned_at: 1 }).lean();
+
+  /** A Live answer saved the way Rescan saves it (one device), with its request time. */
+  async function liveWrite({ projectId, userId, device, rank, requestedAt, scannedAt = new Date(), partial = false, awaiting = null }) {
+    const r = buildDeviceResult({ device, serpData: serpResponse({ items: organicItems(10, rank ? { [rank]: SITE } : {}) }).data, serpError: null, attempts: 1,
+      serpMeta: { outcome: partial ? 'partial' : 'complete', provider_code: partial ? 40106 : 20000, requested_depth: 10, returned_results: 10 },
+      scanned_at: scannedAt, requested_at: requestedAt, ...(awaiting ? { awaiting_task_id: awaiting } : {}) }, SITE);
+    const keywordResult = device === 'desktop'
+      ? { keyword: KW, ranking_urls: r.ranking_urls, scan_error: r.scan_error, rank_state: r.rank_state, attempts: 1, scanned_at: r.scanned_at, serp: r.serp ?? null, requested_at: r.requested_at, awaiting_task_id: r.awaiting_task_id ?? null }
+      : { keyword: KW, scan_error: 'not part of this delivery', mobile: r };
+    await mergeSingleKeywordRescan({ projectId, userId, domain: SITE, scanSource: 'manual_rescan', keywordResult, onlyDevice: device });
+  }
+  /** A completed Standard task as the worker hands it to delivery; its one subscriber requested it at `requestedAt`. */
+  const completedTask = ({ projectId, userId, device, rank, requestedAt, createdAt = requestedAt, completedAt = new Date(), id = new mongoose.Types.ObjectId(), count = 10 }) => ({
+    _id: id, device, status: 'completed', depth: count > 10 ? 100 : 10, stepDepth: count > 10 ? 100 : 10, attempts: 1, cost: 0, createdAt, completedAt,
+    result: serpResponse({ items: organicItems(count, rank ? { [rank]: SITE } : {}), depth: count > 10 ? 100 : 10 }).data.tasks[0],
+    subscribers: [{ projectId, userId, keyword: KW, cleanDomain: SITE, scanSource: 'manual_rescan', ...(requestedAt ? { requestedAt } : {}) }],
+  });
+  const deliver = (task) => deliverStandardTask(task, { emit: (p) => emitted.push(p) });
+
+  for (const device of ['desktop', 'mobile']) {
+    test(`${device}: an OLDER request (T1) that finishes after a newer one (T2) is not written and adds no history point`, async (t) => {
+      if (!mongoAvailable) return t.skip('MongoDB not available');
+      const { projectId, userId } = await seedRow(5);
+      const t2 = T(30);
+      await liveWrite({ projectId, userId, device, rank: 3, requestedAt: t2 }); // result time: now (the seeded row is legacy: newest result time decides)
+      const before = await historyOf(projectId, device);
+      // T1 < T2, but the task completed later: the old rule (newest result time wins) would have written it.
+      await deliver(completedTask({ projectId, userId, device, rank: 8, requestedAt: T(60), completedAt: new Date(Date.now() + 5_000) }));
+      const kw = await row(projectId);
+      assert.equal(rankOf(kw, device), 3, 'the newer request keeps the row');
+      assert.equal(scanOf(kw, device).requested_at.getTime(), t2.getTime(), 'the stored request time is still T2');
+      assert.equal((await historyOf(projectId, device)).length, before.length, 'no history point for a refused write');
+    });
+
+    test(`${device}: a NEWER request (T3 > T2) is written, even when its result time is earlier; its history point carries the scan's own time`, async (t) => {
+      if (!mongoAvailable) return t.skip('MongoDB not available');
+      const { projectId, userId } = await seedRow(5);
+      const t2 = T(30), t3 = T(20), completedAt = T(25);
+      await liveWrite({ projectId, userId, device, rank: 3, requestedAt: t2, scannedAt: new Date(Date.now() + 5_000) });
+      const before = await historyOf(projectId, device);
+      await deliver(completedTask({ projectId, userId, device, rank: 7, requestedAt: t3, completedAt }));
+      const kw = await row(projectId);
+      assert.equal(rankOf(kw, device), 7);
+      assert.equal(scanOf(kw, device).requested_at.getTime(), t3.getTime());
+      assert.equal(scanOf(kw, device).awaiting_task_id, null);
+      const after = await historyOf(projectId, device);
+      assert.equal(after.length, before.length + 1);
+      const point = after.find((h) => h.current_rank === 7);
+      assert.equal(point.scanned_at.getTime(), completedAt.getTime(), 'stamped with the scan time (task completedAt), not the write time');
+    });
+
+    test(`${device}: a subscriber stored without requestedAt is ordered by the task's creation time`, async (t) => {
+      if (!mongoAvailable) return t.skip('MongoDB not available');
+      const { projectId, userId } = await seedRow(5);
+      await liveWrite({ projectId, userId, device, rank: 3, requestedAt: T(30) });
+      await deliver(completedTask({ projectId, userId, device, rank: 8, requestedAt: null, createdAt: T(60) }));
+      assert.equal(rankOf(await row(projectId), device), 3, 'task created before the stored request: refused');
+      const created = T(5);
+      await deliver(completedTask({ projectId, userId, device, rank: 8, requestedAt: null, createdAt: created }));
+      const kw = await row(projectId);
+      assert.equal(rankOf(kw, device), 8, 'task created after the stored request: written');
+      assert.equal(scanOf(kw, device).requested_at.getTime(), created.getTime());
+    });
+
+    test(`${device}: partial live answer -> awaiting_task_id is stored; that task's complete answer replaces it even with an older request time, then the field is cleared`, async (t) => {
+      if (!mongoAvailable) return t.skip('MongoDB not available');
+      const { projectId, userId } = await seedRow(5);
+      const taskId = new mongoose.Types.ObjectId();
+      await liveWrite({ projectId, userId, device, rank: 4, requestedAt: T(30), partial: true, awaiting: String(taskId) });
+      assert.equal(scanOf(await row(projectId), device).awaiting_task_id, String(taskId));
+      // Another task with the same old request time is refused (the exception is for the awaited task only).
+      await deliver(completedTask({ projectId, userId, device, rank: 9, requestedAt: T(40) }));
+      assert.equal(rankOf(await row(projectId), device), 4);
+      const oldReq = T(40);
+      await deliver(completedTask({ projectId, userId, device, rank: 6, requestedAt: oldReq, id: taskId }));
+      const kw = await row(projectId);
+      assert.equal(rankOf(kw, device), 6, 'the awaited task replaced the partial answer');
+      assert.equal(scanOf(kw, device).awaiting_task_id, null, 'cleared after that delivery');
+      assert.equal(scanOf(kw, device).requested_at.getTime(), oldReq.getTime());
+    });
+
+    test(`${device}: partial -> full: exactly ONE history point for that scan (not ranked, 98 results); the full answer updates the partial's point`, async (t) => {
+      if (!mongoAvailable) return t.skip('MongoDB not available');
+      const { projectId, userId } = await seedRow(5);
+      const base = (await historyOf(projectId, device)).length;
+      const taskId = new mongoose.Types.ObjectId();
+      await liveWrite({ projectId, userId, device, rank: null, requestedAt: T(30), partial: true, awaiting: String(taskId) });
+      const afterPartial = await historyOf(projectId, device);
+      assert.equal(afterPartial.length, base + 1);
+      assert.equal(afterPartial.at(-1).standard_task_id, String(taskId), 'the partial point carries the task it waits on');
+      const completedAt = new Date(Date.now() + 5_000);
+      await deliver(completedTask({ projectId, userId, device, rank: null, requestedAt: T(30), completedAt, id: taskId, count: 98 }));
+      const kw = await row(projectId);
+      assert.equal(rankOf(kw, device), null);
+      assert.equal(scanOf(kw, device).status, 'not_found', 'not ranked (complete answer)');
+      if (device === 'mobile') assert.equal(kw.mobile.tracked_depth, 98);
+      else assert.equal(kw.desktop_scan.returned_results, 98);
+      const after = await historyOf(projectId, device);
+      assert.equal(after.length, base + 1, 'exactly one point for the partial -> full scan');
+      const point = after.find((h) => h.standard_task_id === String(taskId));
+      assert.equal(point.current_rank, null);
+      assert.equal(point.scanned_at.getTime(), completedAt.getTime(), 'the point now holds the full answer (its scan time), not the partial one');
+    });
+
+    test(`${device}: partial point skipped by the duplicate check -> the full answer adds a new point as usual`, async (t) => {
+      if (!mongoAvailable) return t.skip('MongoDB not available');
+      const { projectId, userId } = await seedRow(5);
+      // A complete "not found" first: the partial "not found" right after is a duplicate of it and writes no point.
+      await liveWrite({ projectId, userId, device, rank: null, requestedAt: T(40) });
+      const base = await historyOf(projectId, device);
+      const taskId = new mongoose.Types.ObjectId();
+      await liveWrite({ projectId, userId, device, rank: null, requestedAt: T(30), partial: true, awaiting: String(taskId) });
+      assert.equal((await historyOf(projectId, device)).length, base.length, 'partial point skipped');
+      await deliver(completedTask({ projectId, userId, device, rank: 6, requestedAt: T(30), id: taskId }));
+      const after = await historyOf(projectId, device);
+      assert.equal(after.length, base.length + 1, 'nothing to update: one new point');
+      assert.equal(after.at(-1).current_rank, 6);
+      assert.equal(after.at(-1).standard_task_id, undefined);
+      assert.deepEqual(after.slice(0, base.length).map((h) => String(h._id)), base.map((h) => String(h._id)), 'earlier points untouched');
+    });
+
+    test(`${device}: LEGACY row (no requested_at stored) keeps the previous rule: newest result time wins`, async (t) => {
+      if (!mongoAvailable) return t.skip('MongoDB not available');
+      const { projectId, userId, seededAt } = await seedRow(5);
+      const scanPath = device === 'desktop' ? 'keywords.0.desktop_scan' : 'keywords.0.mobile.scan';
+      await SeoRankingCurrent.collection.updateOne({ project_id: projectId }, { $unset: { [`${scanPath}.requested_at`]: '', [`${scanPath}.awaiting_task_id`]: '' } });
+      assert.equal(scanOf(await row(projectId), device).requested_at, undefined, 'legacy shape');
+      // Result time older than the stored one: refused, exactly as before (request time is not consulted on a legacy row).
+      await deliver(completedTask({ projectId, userId, device, rank: 8, requestedAt: new Date(), completedAt: new Date(seededAt.getTime() - 60_000) }));
+      assert.equal(rankOf(await row(projectId), device), 5);
+      // Result time newer: written, and from now on the row has a request time.
+      const req = new Date();
+      await deliver(completedTask({ projectId, userId, device, rank: 2, requestedAt: req, completedAt: new Date() }));
+      const kw = await row(projectId);
+      assert.equal(rankOf(kw, device), 2);
+      assert.equal(scanOf(kw, device).requested_at.getTime(), req.getTime());
+    });
+  }
 });

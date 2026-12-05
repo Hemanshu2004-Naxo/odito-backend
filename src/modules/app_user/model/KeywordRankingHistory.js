@@ -56,7 +56,11 @@ const keywordRankingHistorySchema = new mongoose.Schema({
   // real scan history.
   scan_source:  { type: String, enum: ['onboarding', 'manual_rescan', 'scheduled', 'dev_seed', 'manual_add'], default: 'onboarding' },
 
-  ranking_urls: [rankingUrlSchema]
+  ranking_urls: [rankingUrlSchema],
+
+  // Set only on a point written from a PARTIAL (40106) live answer that still waits on this Standard task: when that task's complete
+  // answer is written, it updates this point instead of adding a second one for the same scan. Absent on every other point.
+  standard_task_id: { type: String, trim: true }
 });
 
 // Primary history lookup — project + normalized keyword + time desc

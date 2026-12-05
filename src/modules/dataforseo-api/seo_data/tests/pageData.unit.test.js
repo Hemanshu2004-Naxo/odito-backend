@@ -1,6 +1,6 @@
 import { describe, test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { describePage, refreshPage, attemptsOf, assertPage } from '../service/pageDataService.js';
+import { describePage, refreshPage, attemptsOf, assertPage, collectOnCreate } from '../service/pageDataService.js';
 import { startScan } from '../service/seoScanService.js';
 import { lastErrorOf } from '../service/freshnessService.js';
 import { freshMsOf, freshnessPolicy } from '../service/freshnessPolicy.js';
@@ -251,5 +251,76 @@ describe('explicit refresh', () => {
     const out = await refreshPage({ project: other, userId: 'u1', page: 'traffic', now: clock }, deps());
     assert.equal(out.accepted, true);
     assert.equal(store.runs.size, 2);
+  });
+});
+
+describe('collection when a project is created', () => {
+  const ON = { enabled: true, page: 'domain-overview' };
+  const create = (over = {}, p = project) => collectOnCreate({ project: p, userId: 'u1', now: clock }, deps({ config: ON, ...over }));
+
+  test('queues ONE automatic scan of exactly the Domain Overview datasets, buys nothing on the request, never forced', async () => {
+    const out = await create();
+    assert.equal(out.accepted, true);
+    const run = store.runs.get(out.scan.id);
+    assert.equal(run.triggerType, 'auto');
+    assert.equal(run.force, false);
+    assert.deepEqual(run.datasets.map((d) => d.id).sort(), [...PAGE_DATASETS['domain-overview']].sort());
+    assert.equal(purchases.length, 0);
+    await drain();
+    assert.equal(purchases.length, PAGE_DATASETS['domain-overview'].length - 1, 'tp-fix-first is skipped when there are no error pages');
+    const page = await view('domain-overview');
+    assert.equal(page.state, 'fresh');
+    assert.equal(page.hasData, true);
+  });
+
+  test('the page shows it as collecting while it is queued', async () => {
+    await create();
+    const page = await view('domain-overview');
+    assert.equal(page.activity, 'queued');
+    assert.ok(page.scan);
+    assert.equal(page.hasData, false);
+  });
+
+  test('"Collect data" clicked while it runs joins it: every dataset is bought once', async () => {
+    const auto = await create();
+    const clicks = await Promise.all([refresh('domain-overview'), refresh('domain-overview')]);
+    for (const c of clicks) { assert.equal(c.accepted, true); assert.equal(c.joined, true); assert.equal(c.scan.id, auto.scan.id); }
+    assert.equal(store.runs.size, 1);
+    await drain();
+    const bought = purchases.map((p) => p.section);
+    assert.equal(new Set(bought.map((s, i) => `${s}:${purchases[i].variant}`)).size, bought.length, 'no section bought twice');
+  });
+
+  test('a replayed create is idempotent: one scan while it runs, nothing new once the data is fresh', async () => {
+    const results = await Promise.all([create(), create(), create()]);
+    assert.equal(store.runs.size, 1);
+    assert.equal(results.filter((r) => r.accepted && !r.joined).length, 1);
+    await drain();
+    const after = await create();
+    assert.equal(after.accepted, false);
+    assert.equal(after.reason, 'UP_TO_DATE');
+    assert.equal(store.runs.size, 1);
+  });
+
+  test('a domain whose data is already saved and fresh costs nothing; only what is missing is queued', async () => {
+    storePage('domain-overview');
+    assert.equal((await create()).reason, 'UP_TO_DATE');
+    stored.delete(worldKey('p1', 'history'));
+    const out = await create();
+    assert.deepEqual(store.runs.get(out.scan.id).datasets.map((d) => d.id), ['history']);
+  });
+
+  test('leaves a running scan alone', async () => {
+    await refresh('offpage-overview');
+    const out = await create();
+    assert.equal(out.accepted, false);
+    assert.equal(out.reason, 'SCAN_IN_PROGRESS');
+    assert.equal(store.runs.size, 1);
+  });
+
+  test('switched off or not configured: nothing queued', async () => {
+    assert.equal((await create({ config: { ...ON, enabled: false } })).reason, 'DISABLED');
+    assert.equal((await create({ canBuy: () => false })).reason, 'UNAVAILABLE');
+    assert.equal(store.runs.size, 0);
   });
 });

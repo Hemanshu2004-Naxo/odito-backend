@@ -99,6 +99,44 @@ export const rescanPageSpeed = async (req, res) => {
 // Returns current scan status from seo_domain_performance metadata.
 // Used by the frontend to poll or display accurate status.
 // ---------------------------------------------------------------------------
+/**
+ * Pure: the status payload from the saved scan doc (or null) and the in-flight
+ * DOMAIN_PERFORMANCE job (or null). A first scan has an active job but no doc
+ * yet; it must read as running, not "no_data", or the page offers a scan that
+ * is already going and never polls for it to finish.
+ */
+export function buildPageSpeedStatus(doc, activeJob) {
+  if (!doc) {
+    if (activeJob) {
+      return {
+        scan_status: 'running',
+        is_running:  true,
+        job_id:      activeJob._id,
+        message:     'PageSpeed scan in progress',
+      };
+    }
+    return {
+      scan_status: 'no_data',
+      message:     'No PageSpeed scan has been run yet',
+    };
+  }
+  return {
+    scan_status:            activeJob ? 'running' : (doc.scan_status || 'completed'),
+    mobile_status:          doc.mobile_status,
+    desktop_status:         doc.desktop_status,
+    last_run_at:            doc.last_run_at,
+    last_successful_run_at: doc.last_successful_run_at,
+    last_error:             doc.last_error,
+    mobile_error:           doc.mobile_error,
+    desktop_error:          doc.desktop_error,
+    retry_count:            doc.retry_count,
+    duration_ms:            doc.duration_ms,
+    job_id:                 activeJob ? activeJob._id : doc.job_id,
+    tested_at:              doc.tested_at,
+    is_running:             !!activeJob,
+  };
+}
+
 export const getPageSpeedStatus = async (req, res) => {
   const { projectId } = req.params;
 
@@ -124,17 +162,7 @@ export const getPageSpeedStatus = async (req, res) => {
       },
     );
 
-    if (!doc) {
-      return res.json({
-        success: true,
-        data: {
-          scan_status: 'no_data',
-          message:     'No PageSpeed scan has been run yet',
-        },
-      });
-    }
-
-    // Also check if there is an active job in-flight
+    // Check for an in-flight job even when nothing is saved yet (first scan).
     const Job      = mongoose.model('Job');
     const activeJob = await Job.findOne({
       project_id: new mongoose.Types.ObjectId(projectId),
@@ -142,24 +170,7 @@ export const getPageSpeedStatus = async (req, res) => {
       status:     { $in: ['pending', 'processing'] },
     });
 
-    return res.json({
-      success: true,
-      data: {
-        scan_status:            activeJob ? 'running' : (doc.scan_status || 'completed'),
-        mobile_status:          doc.mobile_status,
-        desktop_status:         doc.desktop_status,
-        last_run_at:            doc.last_run_at,
-        last_successful_run_at: doc.last_successful_run_at,
-        last_error:             doc.last_error,
-        mobile_error:           doc.mobile_error,
-        desktop_error:          doc.desktop_error,
-        retry_count:            doc.retry_count,
-        duration_ms:            doc.duration_ms,
-        job_id:                 activeJob ? activeJob._id : doc.job_id,
-        tested_at:              doc.tested_at,
-        is_running:             !!activeJob,
-      },
-    });
+    return res.json({ success: true, data: buildPageSpeedStatus(doc, activeJob) });
 
   } catch (err) {
     LoggerUtil.error('PageSpeed status endpoint error', err, { projectId });

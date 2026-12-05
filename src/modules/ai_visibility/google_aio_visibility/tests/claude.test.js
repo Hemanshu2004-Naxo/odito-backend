@@ -34,24 +34,27 @@ const taskError = (code, message) => Object.assign(new Error(`DataForSEO task er
 const cfg = (env = {}) => getClaudeConfig({ GOOGLE_AIO_VISIBILITY_MAX_RETRIES: '1', ...env });
 
 describe('claude config', () => {
-  test('defaults match the manual check: claude-sonnet-4-5, 1500 tokens, 0.3, web search on, on by default', () => {
+  test('defaults: claude-haiku-5-5, 1500 tokens, no temperature (Haiku 5.5 rejects a non-default one), web search on, on by default', () => {
     const c = getClaudeConfig({});
-    assert.deepEqual([c.allowed, c.modelName, c.maxOutputTokens, c.temperature, c.webSearch], [true, 'claude-sonnet-4-5', 1500, 0.3, true]);
+    assert.deepEqual([c.allowed, c.modelName, c.maxOutputTokens, c.temperature, c.webSearch], [true, 'claude-haiku-5-5', 1500, null, true]);
     assert.equal(CLAUDE_ENDPOINT, 'https://api.dataforseo.com/v3/ai_optimization/claude/llm_responses/live');
     assert.equal(CLAUDE_ENDPOINT_PATH, 'ai_optimization/claude/llm_responses/live');
   });
   test('the operator can switch it off, change the model and tune within safe bounds', () => {
-    const c = getClaudeConfig({ GOOGLE_AIO_CLAUDE_ENABLED: 'false', GOOGLE_AIO_CLAUDE_MODEL: 'claude-haiku-4-5', GOOGLE_AIO_CLAUDE_MAX_OUTPUT_TOKENS: '999999', GOOGLE_AIO_CLAUDE_TEMPERATURE: '7', GOOGLE_AIO_CLAUDE_WEB_SEARCH: 'no' });
-    assert.deepEqual([c.allowed, c.modelName, c.webSearch], [false, 'claude-haiku-4-5', false]);
+    const c = getClaudeConfig({ GOOGLE_AIO_CLAUDE_ENABLED: 'false', GOOGLE_AIO_CLAUDE_MODEL: 'claude-haiku-5-5', GOOGLE_AIO_CLAUDE_MAX_OUTPUT_TOKENS: '999999', GOOGLE_AIO_CLAUDE_TEMPERATURE: '7', GOOGLE_AIO_CLAUDE_WEB_SEARCH: 'no' });
+    assert.deepEqual([c.allowed, c.modelName, c.webSearch], [false, 'claude-haiku-5-5', false]);
     assert.equal(c.maxOutputTokens, 1500, 'an out-of-range value falls back to the default');
-    assert.equal(c.temperature, 0.3);
+    assert.equal(c.temperature, null, 'an out-of-range temperature is not sent');
+    assert.equal(getClaudeConfig({ GOOGLE_AIO_CLAUDE_TEMPERATURE: '0.5' }).temperature, 0.5);
+    assert.equal(getClaudeConfig({ GOOGLE_AIO_CLAUDE_MODEL: 'claude-sonnet-4-5' }).modelName, 'claude-haiku-5-5', 'only Haiku 5.5 is allowed');
   });
 });
 
 describe('claude request', () => {
   test('is exactly the manual check body plus the market country, and carries nothing else', () => {
     const body = buildClaudeRequest({ question: '  Which Eye hospitals should I consider in parel?  ', countryIso: 'in', config: cfg() });
-    assert.deepEqual(body, { user_prompt: 'Which Eye hospitals should I consider in parel?', model_name: 'claude-sonnet-4-5', max_output_tokens: 1500, temperature: 0.3, web_search: true, web_search_country_iso_code: 'IN' });
+    assert.deepEqual(body, { user_prompt: 'Which Eye hospitals should I consider in parel?', model_name: 'claude-haiku-5-5', max_output_tokens: 1500, web_search: true, web_search_country_iso_code: 'IN' });
+    assert.equal(buildClaudeRequest({ question: 'q?', config: cfg({ GOOGLE_AIO_CLAUDE_TEMPERATURE: '0.5' }) }).temperature, 0.5, 'sent only when the operator sets one');
     assert.ok(!('tag' in body) && !('system_message' in body), 'no extra fields the endpoint may reject');
   });
   test('the country is left out when web search is off or the code is not two letters', () => {
@@ -66,7 +69,7 @@ describe('claude request', () => {
   test('the stored request metadata never holds the prompt', () => {
     const meta = claudeRequestMetadata(buildClaudeRequest({ question: 'secret question?', countryIso: 'IN', config: cfg() }));
     assert.ok(!JSON.stringify(meta).includes('secret question'));
-    assert.deepEqual([meta.method, meta.endpoint, meta.model_name, meta.web_search], ['POST', CLAUDE_ENDPOINT_PATH, 'claude-sonnet-4-5', true]);
+    assert.deepEqual([meta.method, meta.endpoint, meta.model_name, meta.web_search], ['POST', CLAUDE_ENDPOINT_PATH, 'claude-haiku-5-5', true]);
   });
 });
 
@@ -116,7 +119,7 @@ describe('claude provider', () => {
     const r = await fetchClaudeResponse({ question: 'Which eye hospitals?', countryIso: 'IN' }, { config: cfg(), ...fast, send: async (body, o) => { sent += 1; assert.equal(body.user_prompt, 'Which eye hospitals?'); assert.equal(o.timeoutMs, 120_000); return claudeResponse(); } });
     assert.equal(sent, 1);
     assert.deepEqual([r.attempts, r.attemptLog.length, r.attemptLog[0].outcome], [1, 1, 'ok']);
-    assert.equal(r.request.model_name, 'claude-sonnet-4-5');
+    assert.equal(r.request.model_name, 'claude-haiku-5-5');
   });
   test('a transient search-engine error is retried once, then succeeds', async () => {
     let n = 0;

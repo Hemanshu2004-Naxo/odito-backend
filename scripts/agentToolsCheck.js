@@ -58,6 +58,7 @@ export function readToolCalls(pageUrl) {
     calls.push(
       { tool: 'read_issues', input: { pageUrl, limit: 5 } },
       { tool: 'read_page_seo', input: { pageUrl } },
+      { tool: 'read_crawled_page', input: { pageUrl } },
       { tool: 'read_search_console', input: { pageUrl, days: 28, limit: 5 } },
       { tool: 'read_index_status', input: { pageUrl } },
     );

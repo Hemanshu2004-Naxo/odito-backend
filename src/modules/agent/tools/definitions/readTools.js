@@ -70,11 +70,18 @@ export function urlVariants(url) {
 // ── default dependencies (lazy) ─────────────────────────────────────────────────────────────────────────────────────
 const oid = (id) => new mongoose.Types.ObjectId(String(id));
 
+/** "internal_pages" -> /^internal[ _-]+pages$/i, so it matches the stored "Internal Pages" (letters/underscores only). */
+export function categoryMatcher(category) {
+  const words = String(category).toLowerCase().split('_').filter((w) => /^[a-z]+$/.test(w));
+  return words.length ? new RegExp(`^${words.join('[ _-]+')}$`, 'i') : String(category);
+}
+
 export const defaultReadDeps = Object.freeze({
   async findIssues({ projectId, severity, category, pageUrls, limit }) {
     const match = { projectId: oid(projectId), status: { $ne: 'excluded' } };
     if (severity) match.severity = severity;
-    if (category) match.category = category;
+    // Stored categories are words like "Content" or "Internal Pages"; the tool takes lower_snake_case (content, internal_pages).
+    if (category) match.category = categoryMatcher(category);
     if (pageUrls) match.page_url = { $in: pageUrls };
     const rank = { $switch: { branches: SEVERITIES.map((s, i) => ({ case: { $eq: ['$severity', s] }, then: i })), default: 9 } };
     const coll = mongoose.connection.db.collection('seo_page_issues');
@@ -94,6 +101,16 @@ export const defaultReadDeps = Object.freeze({
     return mongoose.connection.db.collection('seo_page_data').findOne(
       { projectId: oid(projectId), url: { $in: pageUrls } },
       { projection: { url: 1, images: 1, scraped_at: 1, scrapedAt: 1 } },
+    );
+  },
+  /** The newest crawl record of one page with its text (read_crawled_page). The full HTML is never read. */
+  async findCrawledPageContent({ projectId, pageUrls }) {
+    return mongoose.connection.db.collection('seo_page_data').findOne(
+      { projectId: oid(projectId), url: { $in: pageUrls } },
+      {
+        sort: { _id: -1 },
+        projection: { url: 1, title: 1, 'meta_tags.description': 1, canonical: 1, html_lang: 1, 'content.headings': 1, 'content.text': 1, 'content.word_count': 1, images: 1, scraped_at: 1, scrapedAt: 1 },
+      },
     );
   },
   async wordPressConnection(projectId) {
@@ -169,7 +186,7 @@ export function createReadTools(overrides = {}, { config = toolConfig() } = {}) 
     requires: [],
     inputSchema: obj({
       severity: { type: 'string', enum: SEVERITIES },
-      category: S(40, { pattern: '^[a-z_]+$', description: 'e.g. on_page, technical, performance, security, ai' }),
+      category: S(40, { pattern: '^[a-z_]+$', description: 'e.g. content, images, schema, eeat, accessibility, internal_pages' }),
       pageUrl: URL_INPUT,
       limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
     }),
@@ -239,6 +256,44 @@ export function createReadTools(overrides = {}, { config = toolConfig() } = {}) 
         imagesSource: crawled ? 'crawl' : 'not_crawled',
         // The crawler stores scraped_at (ISO string) and/or scrapedAt; partial crawl records have neither.
         imagesCrawledAt: isoOrNull(crawled?.scraped_at || crawled?.scrapedAt) || 'unknown',
+      };
+    },
+  };
+
+  // Needs nothing connected: Odito's own crawl. Without WordPress this is how the agent sees a page before suggesting a
+  // title, meta description, alt text or FAQ (run 6b10190b… could not read the page and suggested nothing).
+  const readCrawledPage = {
+    name: 'read_crawled_page',
+    description: 'Reads one page as Odito\'s last site crawl saw it: title, meta description, canonical, language, headings, the start of the visible text, word count and the images with their alt text. Needs no WordPress connection. Use it to understand what a page is about before suggesting a title, meta description, alt text or FAQ. The values are from the crawl date shown (crawledAt), not live. It cannot change anything.',
+    kind: 'read',
+    risk: 'low',
+    requires: [],
+    inputSchema: obj({ pageUrl: URL_INPUT }, ['pageUrl']),
+    urlFields: { pageUrl: 'site' },
+    outputFields: ['pageUrl', 'found', 'crawledAt', 'language', 'title', 'metaDescription', 'canonical', 'headings', 'text', 'textTruncated', 'wordCount', 'images'],
+    siteTextFields: ['title', 'metaDescription', 'canonical', 'headings[]', 'text', 'images[].alt'],
+    maxResultChars: 12_000,
+    async handler(ctx, input, call) {
+      const pageUrl = call.urls.pageUrl;
+      const page = await d.findCrawledPageContent({ projectId: ctx.projectId, pageUrls: urlVariants(pageUrl) });
+      if (!page) return { pageUrl, found: false, crawledAt: null, language: null, title: null, metaDescription: null, canonical: null, headings: [], text: null, textTruncated: false, wordCount: 0, images: [] };
+      const md = page.meta_tags?.description;
+      const rawText = typeof page.content?.text === 'string' ? page.content.text.replace(/\s+/g, ' ').trim() : '';
+      const headings = (Array.isArray(page.content?.headings) ? page.content.headings : []).slice(0, 25)
+        .map((h) => (typeof h === 'string' ? h : textOf(h?.text ?? h?.content ?? h, 200))).filter(Boolean).map((h) => h.slice(0, 200));
+      return {
+        pageUrl,
+        found: true,
+        crawledAt: isoOrNull(page.scraped_at || page.scrapedAt) || 'unknown',
+        language: textOf(page.html_lang, 20),
+        title: textOf(page.title ?? null, 300),
+        metaDescription: textOf(Array.isArray(md) ? (md[0] ?? null) : (md ?? null), 500),
+        canonical: textOf(page.canonical ?? null, 500),
+        headings,
+        text: rawText ? rawText.slice(0, config.crawledTextMaxChars || 3000) : null,
+        textTruncated: rawText.length > (config.crawledTextMaxChars || 3000),
+        wordCount: num(page.content?.word_count),
+        images: (Array.isArray(page.images) ? page.images : []).slice(0, 30).map((img) => ({ src: safeUrl(img?.src), alt: typeof img?.alt === 'string' ? img.alt : null })).filter((img) => img.src),
       };
     },
   };
@@ -364,7 +419,7 @@ export function createReadTools(overrides = {}, { config = toolConfig() } = {}) 
     },
   };
 
-  return Object.freeze([readIssues, readPageSeo, readSearchConsole, readIndexStatus, readReviews]);
+  return Object.freeze([readIssues, readPageSeo, readCrawledPage, readSearchConsole, readIndexStatus, readReviews]);
 }
 
 export default createReadTools;

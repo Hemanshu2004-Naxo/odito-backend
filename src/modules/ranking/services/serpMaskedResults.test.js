@@ -7,6 +7,7 @@ import { buildDeviceResult, scanDeviceSerp } from './deviceSerpScan.js';
 import { summarizeOrganicResponse, assessOrganicOutcome, assessCoverage, toSerpMeta } from './serpResponseOutcome.js';
 import { serpResponse, organicItem, organicItems, localPack } from './fixtures/organicSerpFixtures.js';
 
+
 /**
  * Masked Google results (google.com/goto?url=CAES...): the real site is read from the breadcrumb the SERP displays; a brand-name match is a
  * LOW-confidence last resort; anything else stays unreadable and says so. Fixtures follow the production response pattern.
@@ -116,11 +117,11 @@ describe('status per device', () => {
 describe('retries: partial once, 40101 through the provider loop', () => {
   const partialMeta = (n) => ({ outcome: 'partial', provider_code: 40106, requested_depth: 100, returned_results: n });
   const tagged = (data, meta) => { Object.defineProperty(data, 'dfsSerpMeta', { value: meta }); return data; };
-  test('40106 without the site is fetched ONE more time; still partial -> not_ranked_partial', async () => {
+  test('40106 without the site is NOT fetched again (a completed answer is one request) -> not_ranked_partial', async () => {
     let calls = 0;
     const serpFetcher = async () => { calls += 1; return tagged(resp(organicItems(9), { code: 40106 }), partialMeta(9)); };
     const scan = await scanDeviceSerp({ keyword: 'k', locationCode: 1, languageCode: 'en', device: 'desktop', serpFetcher, cleanDomain: TARGET });
-    assert.equal(calls, 2);
+    assert.equal(calls, 1);
     const d = buildDeviceResult(scan, TARGET);
     assert.equal(d.rank_state, 'not_ranked_partial');
     assert.equal(d.scan_error, null);

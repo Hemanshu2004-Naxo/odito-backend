@@ -1,6 +1,7 @@
 import { AuthUtil } from '../utils/AuthUtil.js';
 import { ResponseUtil } from '../utils/ResponseUtil.js';
 import { LoggerUtil } from '../utils/LoggerUtil.js';
+import { touchProjectActivity } from '../modules/weekly_tasks/service/activity.js';
 
 /**
  * Every place a project ID can arrive on a request, in the order they used to be read.
@@ -99,6 +100,7 @@ export class AuthMiddleware {
         req.project = project;
         req.projectId = projectId;
         req.userId = userId;
+        touchProjectActivity(projectId); // Weekly Tasks scheduler: project active within 30 days (≤ 1 write/hour, never throws)
 
         LoggerUtil.debug('Project access validated', {
           userId: userId,

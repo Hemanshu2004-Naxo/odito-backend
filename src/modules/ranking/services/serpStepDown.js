@@ -13,46 +13,17 @@
  */
 
 import { classifyDataForSeoError } from './dataForSeoRetry.js';
-import { nameTokens } from './mapsBusinessMatcher.js';
 
-/**
- * Default depth for branded and local "near me" keywords (DATAFORSEO_SERP_LOCAL_DEPTH, 10..100): page 1 only. In the 2026-11-30
- * diagnosis page 1 was the only part of such a SERP that came back reliably; pages 2+ failed with 40101 in 6 of 8 requests.
- */
-export const LOCAL_SERP_DEPTH = 10;
 export const STEP_DOWN_DEPTHS = Object.freeze([30, 10]);
-const DOMAIN_WORDS = new Set(['com', 'www', 'net', 'org', 'html', 'http', 'https']);
-const NEAR_ME = /\bnear\s*me\b|\bnearby\b/i;
-
-const intIn = (raw, min, max) => {
-  const n = Number(String(raw ?? '').trim());
-  return Number.isInteger(n) && n >= min && n <= max ? n : null;
-};
-
-export const isLocalIntentKeyword = (keyword) => NEAR_ME.test(String(keyword ?? ''));
 
 /**
- * A keyword is BRANDED when it contains a distinctive word of the business name (generic category / legal words such as "eye", "centre",
- * "hospital", "pvt" are ignored, as in the Maps matcher; words under 3 letters too). "asg krishna eye center" is branded for
- * "ASG Krishna Eye Centre | An ASG Eye Hospital"; "eye hospital mumbai" is not.
+ * Depth for the FIRST request of one keyword: `defaultDepth` (DATAFORSEO_SERP_DEPTH, default 100) for EVERY keyword, desktop and mobile.
+ * Until 2026-12-02 branded and "near me" keywords started at page 1 only (DATAFORSEO_SERP_LOCAL_DEPTH, default 10); that rule is gone,
+ * so every keyword is checked across up to 100 organic results. The signature is kept so callers do not change; keyword, env and
+ * brandName are no longer read.
  */
-export function isBrandedKeyword(keyword, brandName) {
-  if (!brandName) return false;
-  // A project name derived from its domain ("Krishnaeyecentre-Com") must not make every keyword with "com" branded.
-  const brand = [...nameTokens(brandName)].filter((t) => t.length >= 3 && !DOMAIN_WORDS.has(t));
-  if (!brand.length) return false;
-  const kw = nameTokens(keyword);
-  return brand.some((t) => kw.has(t));
-}
-
-/**
- * Depth for the FIRST request of one keyword: DATAFORSEO_SERP_LOCAL_DEPTH (default 10) for branded or "near me" keywords, else
- * `defaultDepth` (DATAFORSEO_SERP_DEPTH, default 100). A local depth above the default is capped at the default.
- */
-export function resolveKeywordDepth(keyword, defaultDepth, env = process.env, { brandName = null } = {}) {
-  if (!isLocalIntentKeyword(keyword) && !isBrandedKeyword(keyword, brandName)) return defaultDepth;
-  const local = intIn(env.DATAFORSEO_SERP_LOCAL_DEPTH, 10, 100) ?? LOCAL_SERP_DEPTH;
-  return Math.min(local, defaultDepth);
+export function resolveKeywordDepth(keyword, defaultDepth, env = process.env, { brandName = null } = {}) { // eslint-disable-line no-unused-vars
+  return defaultDepth;
 }
 
 /** "lat,lng,radius" for location_coordinate (7 decimals max per the docs), or null when the point is not a valid coordinate. */
@@ -94,8 +65,12 @@ export function buildStepDownPlan({ depth, coordinate = null, maxLiveSteps = 3, 
  */
 export async function runStepDown(plan, {
   runLive, runStandard = null, classify = classifyDataForSeoError, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-  stepDelayMs = 1_000, log = () => {},
+  stepDelayMs = 1_000, stepDelaysMs = null, log = () => {},
 }) {
+  // stepDelaysMs[i] = the wait before retry i+1 (e.g. [2000, 5000, 10000]); past its end the last value is reused. A provider
+  // Retry-After still wins.
+  const delayBefore = (retryIndex) => (Array.isArray(stepDelaysMs) && stepDelaysMs.length
+    ? stepDelaysMs[Math.min(retryIndex, stepDelaysMs.length - 1)] : stepDelayMs);
   const tried = [];
   let cost = 0, lastErr = null;
   for (let i = 0; i < plan.length; i++) {
@@ -116,7 +91,7 @@ export async function runStepDown(plan, {
       log({ ...step, outcome: verdict.kind, retryable: verdict.retryable, willStepDown: more, providerCode: verdict.providerCode ?? null,
         httpStatus: verdict.httpStatus ?? null, taskId: err?.taskId ?? null, durationMs: Date.now() - startedAt, message: String(err?.message ?? '').slice(0, 200) });
       if (!verdict.retryable) throw Object.assign(err, { attempts: tried.length, errorKind: verdict.kind, stepsTried: tried, cost });
-      if (more) await sleep(verdict.retryAfterMs ?? stepDelayMs);
+      if (more) await sleep(verdict.retryAfterMs ?? delayBefore(i));
     }
   }
   const kind = lastErr?.errorKind ?? classify(lastErr).kind;
@@ -130,7 +105,7 @@ export async function runStepDown(plan, {
 /** The compact, persisted record of how a scan was actually made (effective params). */
 export function toScanParams({ step, attempts, cost, configuredDepth }) {
   return {
-    method: step.method === 'standard' ? 'standard' : 'live_advanced',
+    method: step.method === 'standard' ? 'standard' : 'live_regular',
     depth: step.depth,
     configured_depth: configuredDepth,
     location_mode: step.locationMode === 'coordinate' ? 'coordinate' : 'code',

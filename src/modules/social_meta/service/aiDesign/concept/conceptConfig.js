@@ -1,6 +1,7 @@
 /**
  * The concept-design pipeline (creative brief -> image -> Odito's own text overlay -> quality check): every rule and price in one place.
  */
+import { socialConcept } from '../../../../../config/llmModels.js';
 
 const num = (v, dflt) => {
   const n = Number(v);
@@ -127,7 +128,7 @@ export const CLICHE_PATTERNS = Object.freeze([
 ]);
 
 /** Claude for the brief and the visual check (the existing Social AI integration and key). */
-export const CONCEPT_TEXT_MODEL = process.env.SOCIAL_AI_CONCEPT_MODEL || process.env.SOCIAL_AI_STRATEGY_MODEL || process.env.CLAUDE_MODEL || 'claude-sonnet-4-6';
+export const CONCEPT_TEXT_MODEL = socialConcept(); // SOCIAL_AI_CONCEPT_MODEL -> SOCIAL_AI_STRATEGY_MODEL -> CLAUDE_MODEL -> claude-haiku-5-5 (config/llmModels.js)
 export const CONCEPT_TIMEOUT_MS = num(process.env.SOCIAL_AI_CONCEPT_TIMEOUT_MS, 120_000);
 export const CONCEPT_MAX_OUTPUT_TOKENS = num(process.env.SOCIAL_AI_CONCEPT_MAX_OUTPUT_TOKENS, 6_000);
 

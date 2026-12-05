@@ -64,7 +64,11 @@ describe('transition table (pure, no database)', () => {
     assert.throws(() => assertTransitionAllowed('proposed', 'rolling_back'));
     assert.throws(() => assertTransitionAllowed('failed', 'rolling_back'));
     assert.throws(() => assertTransitionAllowed('rollback_conflict', 'rolling_back'));
-    for (const t of ['rejected', 'expired', 'failed', 'rolled_back', 'rollback_conflict']) assert.deepEqual(TRANSITIONS[t], []);
+    for (const t of ['rejected', 'expired', 'failed', 'rollback_conflict']) assert.deepEqual(TRANSITIONS[t], []);
+    // An undone change can only be put back by a reapply, which starts a new write (executing); never approved again.
+    assert.deepEqual(TRANSITIONS.rolled_back, ['executing']);
+    assert.throws(() => assertTransitionAllowed('rolled_back', 'verified'));
+    assert.throws(() => assertTransitionAllowed('rolled_back', 'approved'));
   });
 
   test('a multi-status "from" must allow the target from every one of them', () => {

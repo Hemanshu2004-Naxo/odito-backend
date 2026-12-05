@@ -19,6 +19,7 @@ import { buildBusinessProfile, deriveDomainAliases } from '../../shared/services
 import { findMentions, normalizeForMatching, assessNameReliability } from '../../shared/services/brandMatchingService.js';
 import { normalizeHost } from '../../shared/services/citationNormalizationService.js';
 import { containsUrlLike } from '../../shared/utils/text.js';
+import { withLlmContext } from '../../../../services/llm.js';
 
 /**
  * Executes ONE Google AI Overview run to a terminal state, durably and independently of the SEO audit pipeline.
@@ -178,8 +179,12 @@ export function buildSuccessPatch({ result, serp, target, config, now }) {
   };
 }
 
-/** Execute a run this worker has just claimed. Never throws. */
+/** Execute a run this worker has just claimed. Never throws. DataForSEO / Claude usage is charged to the run's project and user. */
 export async function processClaimedRun(claimed, deps = {}) {
+  return withLlmContext({ userId: claimed?.userId, projectId: claimed?.projectId }, () => processClaimedRunInner(claimed, deps));
+}
+
+async function processClaimedRunInner(claimed, deps = {}) {
   const d = resolveDeps(deps);
   const { config } = d;
   const runId = String(claimed._id);

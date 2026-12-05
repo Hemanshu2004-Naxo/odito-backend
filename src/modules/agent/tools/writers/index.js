@@ -5,6 +5,7 @@
 import { createSeoFieldWriter } from './seoFieldWriters.js';
 import { createFaqSchemaWriter } from './faqSchemaWriter.js';
 import { createImageAltWriter } from './imageAltWriter.js';
+import { createWixHomepageSeoWriter, createWixPageSeoWriter } from './wixHomepageSeoWriter.js';
 
 export function createWriters(deps = {}) {
   return Object.freeze({
@@ -13,6 +14,8 @@ export function createWriters(deps = {}) {
     canonical: createSeoFieldWriter('canonical', deps),
     faq_schema: createFaqSchemaWriter(deps),
     image_alt: createImageAltWriter(deps),
+    wix_homepage_seo: createWixHomepageSeoWriter(deps.wix || {}),
+    wix_page_seo: createWixPageSeoWriter(deps.wix || {}),
   });
 }
 

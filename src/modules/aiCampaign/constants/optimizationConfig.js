@@ -10,6 +10,7 @@
  * presented as fact. Every value below is documented with its rationale so
  * it can be tuned without guessing at intent.
  */
+import { campaignOptimize } from '../../../config/llmModels.js';
 
 // ── Opportunity detection ────────────────────────────────────────────────
 
@@ -88,7 +89,8 @@ export const RECOMMENDATION_STALE_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const OPTIMIZATION_LOCK_STALE_MS = 10 * 60 * 1000;
 
 // ── Claude provider (mirrors generationConfig.js / editingConfig.js) ─────
-export const CLAUDE_OPTIMIZATION_MODEL = process.env.CLAUDE_OPTIMIZATION_MODEL || 'claude-sonnet-5';
+// CLAUDE_OPTIMIZATION_MODEL -> claude-haiku-5-5 (resolved in config/llmModels.js)
+export const CLAUDE_OPTIMIZATION_MODEL = campaignOptimize();
 export const OPTIMIZATION_TIMEOUT_MS = 45_000;
 export const OPTIMIZATION_MAX_OUTPUT_TOKENS = 4_000;
 export const OPTIMIZATION_MAX_RETRIES = 2;

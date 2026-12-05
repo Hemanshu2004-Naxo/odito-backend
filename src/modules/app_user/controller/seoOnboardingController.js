@@ -25,14 +25,17 @@ import { DataForSeoService }        from '../../ranking/services/DataForSeoServi
 import { RankingParserService }     from '../../ranking/services/RankingParserService.js';
 import { MapsRankingService }       from '../../ranking/services/MapsRankingService.js';
 import KeywordRankingService        from '../../keyword_research/service/keywordRankingService.js';
-import { scanKeywordDevices, buildDeviceResult } from '../../ranking/services/deviceSerpScan.js';
+import { scanKeywordPosition, buildDeviceResult } from '../../ranking/services/deviceSerpScan.js';
+import { createLimiter } from '../../ranking/services/serpDevices.js';
 import { keywordSuggestionService } from '../../ranking/services/keywordSuggestion.service.js';
 import SeoRanking        from '../model/SeoRanking.js';
 import SeoRankingCurrent from '../model/SeoRankingCurrent.js';
 import SeoProject        from '../model/SeoProject.js';
 import { resolveSerpItem } from '../../ranking/services/serpUrlResolver.js';
-import { standardFirstEnabled } from '../../ranking/standard/config.js';
 import mongoose from 'mongoose';
+
+/** Multi-keyword rank checks (onboarding) scan at most this many keywords at once. */
+const RANK_CHECK_CONCURRENCY = 2;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -241,7 +244,8 @@ function logSerpOrganicDebug({ keyword, locationCode, languageCode, cleanDomain,
 }
 
 /**
- * Run SERP + optional Maps API in parallel for a single keyword.
+ * ONE organic SERP scan for a single keyword (the position), THEN the optional Maps request — never at the same time. A Maps failure
+ * never affects the organic position (it only marks the Maps channel). No mobile request is sent (2026-12-04).
  * Returns a result object matching the shape the frontend expects.
  */
 async function processKeyword(keyword, cleanDomain, locationCode, languageCode, seoScope, businessName, mapsIdentity = null, matchContext = {}, scanContext = {}) {
@@ -258,34 +262,36 @@ async function processKeyword(keyword, cleanDomain, locationCode, languageCode, 
   // ranking_urls may be safely overwritten (real scan) or must be left
   // untouched (a failure carries no information about the real ranking —
   // see that function's own doc comment for the full rationale).
-  // Desktop and mobile organic SERPs are requested independently
-  // (deviceSerpScan.js): each device carries its own success/failure, so a
-  // mobile failure can never mark the desktop scan as failed (or vice versa).
-  const [{ desktop: desktopScan, mobile: mobileScan }, mapsResult] = await Promise.all([
-    scanKeywordDevices({
-      keyword, locationCode, languageCode, cleanDomain, matchOptions,
-      // trigger: 'manual_rescan' -> Live; 'background' -> Standard (DataForSeoService.serpPathFor). The verified business point is used only
-      // by the last step-down attempt (depth 10 with location_coordinate) after the location_code requests failed.
-      context: {
-        ...(scanContext.trigger ? { trigger: scanContext.trigger } : {}),
-        // Saved keyword (Rescan / Add keyword): Standard task first, delivered to this row by the worker; a user's scan also tries Live once.
-        ...(scanContext.standardFirst ? { standardFirst: scanContext.standardFirst } : {}),
-        // Branded keywords (a distinctive word of the business name) start at page 1 only, like "near me" ones (serpStepDown.resolveKeywordDepth).
-        ...(matchOptions.brandName ? { brandName: matchOptions.brandName } : {}),
-        ...(Number.isFinite(mapsIdentity?.lat) && Number.isFinite(mapsIdentity?.lng) ? { coordinate: { lat: mapsIdentity.lat, lng: mapsIdentity.lng } } : {}),
-      },
-    }),
-    shouldFetchMaps
-      ? MapsRankingService.fetchMapsRank(keyword, businessName.trim(), locationCode, languageCode, cleanDomain, mapsIdentity)
-      : Promise.resolve({ maps_rank: null, maps_listing: null }),
-  ]);
+  // 1) The organic position: ONE Live request (retries only after a transient provider error, see DataForSeoService.getSerpOrganic).
+  const desktopScan = await scanKeywordPosition({
+    keyword, locationCode, languageCode, cleanDomain, matchOptions,
+    // trigger: a manual trigger -> Live; 'background' -> Standard (DataForSeoService.serpPathFor). The verified business point is used only
+    // by the last retry (depth 10 with location_coordinate) after the location_code requests failed.
+    context: {
+      ...(scanContext.trigger ? { trigger: scanContext.trigger } : {}),
+      // Business name for the result matcher and logs (every keyword is requested at the same depth, branded or not).
+      ...(matchOptions.brandName ? { brandName: matchOptions.brandName } : {}),
+      ...(Number.isFinite(mapsIdentity?.lat) && Number.isFinite(mapsIdentity?.lng) ? { coordinate: { lat: mapsIdentity.lat, lng: mapsIdentity.lng } } : {}),
+      ...(scanContext.projectId ? { projectId: scanContext.projectId } : {}),
+      ...(scanContext.userId ? { userId: scanContext.userId } : {}),
+    },
+  });
+
+  // 2) Maps, only after the organic request has finished. fetchMapsRank reports its own failures; anything it still throws is a Maps
+  // scan_error here, so the organic position above is always saved.
+  let mapsResult = { maps_rank: null, maps_listing: null };
+  if (shouldFetchMaps) {
+    try {
+      mapsResult = await MapsRankingService.fetchMapsRank(keyword, businessName.trim(), locationCode, languageCode, cleanDomain, mapsIdentity);
+    } catch (mapsErr) {
+      console.error(`[MAPS] keyword="${keyword}" | Maps request failed after the organic scan: ${mapsErr.message}`);
+      mapsResult = { maps_rank: null, maps_listing: null, maps_status: 'scan_error', maps_error: String(mapsErr.message || 'Maps request failed').slice(0, 300), attempts: mapsErr.attempts ?? 1 };
+    }
+  }
 
   const serpData  = desktopScan.serpData;
-  const mobile    = buildDeviceResult(mobileScan, cleanDomain, matchOptions);
 
   if (serpData) logSerpOrganicDebug({ keyword, locationCode, languageCode, cleanDomain, serpData, matchOptions });
-  // Mobile too: a stored mobile rank used to leave no item-level trace in the logs (the 2026-11-30 mobile #1 could not be traced).
-  if (mobileScan?.serpData) logSerpOrganicDebug({ keyword, locationCode, languageCode, cleanDomain, serpData: mobileScan.serpData, matchOptions, device: 'mobile' });
   // Same per-device rules as mobile (deviceSerpScan.buildDeviceResult), including partial (40106) results: a rank found
   // in the returned pages is kept, "not found" in a partial response is a scan_error (previous rank preserved).
   const desktop         = buildDeviceResult(desktopScan, cleanDomain, matchOptions);
@@ -293,7 +299,11 @@ async function processKeyword(keyword, cleanDomain, locationCode, languageCode, 
   const rankingUrls     = desktop.ranking_urls;
   const bestRank        = desktop.best_rank;
   // Local pack items in the returned pages are real observations even when the organic verdict is unknown.
-  const organicMapsRank = serpData ? RankingParserService.parseOrganic(serpData, cleanDomain, matchOptions).maps_rank : null;
+  const organicParsed   = serpData ? RankingParserService.parseOrganic(serpData, cleanDomain, matchOptions) : null;
+  const organicMapsRank = organicParsed?.maps_rank ?? null;
+  // Regular SERP responses list a local pack in item_types but do not return its items: the organic fallback then knows nothing about
+  // the Maps position, so a stored maps_rank must be kept rather than cleared (see buildKeywordUpdate).
+  const localPackUnknown = organicParsed ? organicParsed.local_pack_observed === false : false;
 
   // Maps merge logic — matches Python exactly:
   //   national:          always null
@@ -339,6 +349,9 @@ async function processKeyword(keyword, cleanDomain, locationCode, languageCode, 
     ranking_urls: rankingUrls,
     maps_rank:    finalMapsRank    ?? null,
     maps_listing: finalMapsListing ?? null,
+    // true when no Maps position was established AND the organic response could not show the local pack (Regular format, local pack
+    // present on Google). Only read by the legacy maps merge (no independent Maps outcome): it keeps the stored value.
+    ...(seoScope !== 'national' && finalMapsRank == null && localPackUnknown && !(shouldFetchMaps && mapsResult.maps_status) ? { maps_rank_unknown: true } : {}),
     // null when the organic scan itself succeeded (even with zero matches);
     // set to the failure message when the request/parse failed outright —
     // see buildKeywordUpdate (rankingHistoryService.js) for how this is used.
@@ -351,6 +364,9 @@ async function processKeyword(keyword, cleanDomain, locationCode, languageCode, 
     // Desktop result time (provider response received) — used by the persistence
     // layer to refuse an older result overwriting a newer one.
     scanned_at:   desktopScan.scanned_at,
+    // When the desktop scan was requested (+ the Standard task a partial answer still waits on): write ordering, see mergeSingleKeywordRescan.
+    ...(desktop.requested_at ? { requested_at: desktop.requested_at } : {}),
+    ...(desktop.awaiting_task_id ? { awaiting_task_id: desktop.awaiting_task_id } : {}),
     attempts:     desktopScan.attempts ?? 1,
     // Provider outcome for this desktop scan ({ outcome, provider_code, requested_depth, returned_results }); absent when
     // the request failed before any response was received.
@@ -371,10 +387,7 @@ async function processKeyword(keyword, cleanDomain, locationCode, languageCode, 
         scanned_at:       new Date(),
       },
     } : {}),
-    // Mobile organic result for the same keyword, or undefined when mobile
-    // tracking is switched off (KEYWORD_MOBILE_RANKING_ENABLED=false). Shape:
-    // { ranking_urls, best_rank, tracked_depth, scan_error, scanned_at }.
-    ...(mobile ? { mobile } : {}),
+    // No `mobile`: mobile is no longer scanned, so a stored keyword's mobile sub-document is left untouched (kept, not refreshed).
   };
 }
 
@@ -644,10 +657,11 @@ export const checkRanking = async (req, res) => {
       ` | shouldFetchMaps=${seoScope === 'local' && !!businessName?.trim()}`
     );
 
-    // Process all keywords in parallel (SERP + Maps per keyword run concurrently)
+    // At most RANK_CHECK_CONCURRENCY keywords at once; per keyword the organic request runs first, then Maps.
+    const limitKeyword = createLimiter(RANK_CHECK_CONCURRENCY);
     const results = await Promise.all(
-      kwSlice.map(kw =>
-        processKeyword(kw, cleanDomain, locationCode, langCode, seoScope, businessName, null, { brandName: businessName })
+      kwSlice.map(kw => limitKeyword(() =>
+        processKeyword(kw, cleanDomain, locationCode, langCode, seoScope, businessName, null, { brandName: businessName }, { trigger: 'manual_check' }))
           .then(r => {
             console.log(
               `[MAPS_SAVE]` +
@@ -659,7 +673,8 @@ export const checkRanking = async (req, res) => {
           })
           .catch(err => {
             console.error(`[RANKING] Keyword processing failed | keyword="${kw}" | ${err.message}`);
-            return { keyword: kw, rank: null, best_rank: null, ranking_urls: [], maps_rank: null, maps_listing: null };
+            // A failure, never "not ranked": scan_error carries it.
+            return { keyword: kw, rank: null, best_rank: null, ranking_urls: [], maps_rank: null, maps_listing: null, scan_error: err.message || 'scan failed', rank_state: 'scan_error' };
           })
       )
     );
@@ -784,6 +799,7 @@ export const saveRanking = async (req, res) => {
         // scan_error); sanitised again in rankingHistoryService.buildMobileUpdate.
         // Independent desktop attempt count + Maps outcome echoed from checkRanking (sanitised in rankingHistoryService).
         attempts:     kw.attempts        ?? null,
+        ...(typeof kw.rank_state === 'string' ? { rank_state: kw.rank_state.slice(0, 40) } : {}),
         ...(kw.serp && typeof kw.serp === 'object' ? { serp: kw.serp } : {}),
         ...(kw.scan_params && typeof kw.scan_params === 'object' ? { scan_params: kw.scan_params } : {}),
         ...(kw.maps && typeof kw.maps === 'object' ? { maps: kw.maps } : {}),
@@ -1101,9 +1117,8 @@ export const rescanKeyword = async (req, res) => {
       rescanBusinessName,
       rescanIdentity,
       await loadMatchContext(projectId, rescanBusinessName),
-      // A user-clicked Rescan: a high-priority Standard task + ONE Live attempt at the same time (DATAFORSEO_SERP_STANDARD_FIRST=false:
-      // the previous Live step-down flow).
-      { trigger: 'manual_rescan', ...(standardFirstEnabled() ? { standardFirst: { projectId, userId, keyword: existingKw.keyword, scanSource: 'manual_rescan' } } : {}) }
+      // A user-clicked Refresh: ONE Live request (no Standard task); retries only after a transient provider error.
+      { trigger: 'manual_rescan', projectId, userId }
     );
 
     const updated = await mergeSingleKeywordRescan({
@@ -1115,9 +1130,14 @@ export const rescanKeyword = async (req, res) => {
         ranking_urls: result.ranking_urls || [],
         maps_rank:    result.maps_rank    ?? null,
         maps_listing: result.maps_listing ?? null,
+        ...(result.maps_rank_unknown ? { maps_rank_unknown: true } : {}),
         scan_error:   result.scan_error   ?? null,
         scanned_at:   result.scanned_at   ?? null,
+        requested_at: result.requested_at ?? null,
+        awaiting_task_id: result.awaiting_task_id ?? null,
         attempts:     result.attempts     ?? null,
+        // What the check established (e.g. not_ranked_partial): without it a partial "not found" was stored as a plain not_found.
+        rank_state:   result.rank_state   ?? null,
         serp:         result.serp         ?? null,
         scan_params:  result.scan_params  ?? null,
         pending:      result.pending      ?? null,
@@ -1339,8 +1359,8 @@ export const addKeywordController = async (req, res) => {
       addBusinessName,
       addIdentity,
       await loadMatchContext(projectId, addBusinessName),
-      // Adding a keyword is a user's scan too: Standard task (high priority) + one Live attempt; the row is saved right after this returns.
-      { trigger: 'manual_add', ...(standardFirstEnabled() ? { standardFirst: { projectId, userId, keyword: trimmedKeyword, scanSource: 'manual_add' } } : {}) }
+      // Adding a keyword is a user's scan too: ONE Live request (no Standard task); the row is saved right after this returns.
+      { trigger: 'manual_add', projectId, userId }
     );
 
     let updated;
@@ -1354,9 +1374,13 @@ export const addKeywordController = async (req, res) => {
           ranking_urls: result.ranking_urls || [],
           maps_rank:    result.maps_rank    ?? null,
           maps_listing: result.maps_listing ?? null,
+          ...(result.maps_rank_unknown ? { maps_rank_unknown: true } : {}),
           scan_error:   result.scan_error   ?? null,
           scanned_at:   result.scanned_at   ?? null,
+          requested_at: result.requested_at ?? null,
+          awaiting_task_id: result.awaiting_task_id ?? null,
           attempts:     result.attempts     ?? null,
+          rank_state:   result.rank_state   ?? null,
           serp:         result.serp         ?? null,
           scan_params:  result.scan_params  ?? null,
           pending:      result.pending      ?? null,

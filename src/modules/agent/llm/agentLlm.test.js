@@ -42,6 +42,8 @@ describe('agentLlm retries', () => {
     assert.equal(classify(err('CLAUDE_OVERLOADED')), AGENT_LLM_ERROR.OVERLOADED);
     assert.equal(classify(err('CLAUDE_HTTP_529')), AGENT_LLM_ERROR.SERVER);
     assert.equal(classify(new Error('weird')), AGENT_LLM_ERROR.PROVIDER);
+    assert.equal(classify(Object.assign(err('CLAUDE_HTTP_400'), { providerReason: 'credit_balance' })), AGENT_LLM_ERROR.NO_CREDIT);
+    assert.equal(classify(err('CLAUDE_HTTP_400')), AGENT_LLM_ERROR.BAD_REQUEST);
   });
 });
 
@@ -72,11 +74,18 @@ describe('claudeService._callAPI options (stubbed fetch)', () => {
     bodies = []; handler = ok;
     const messages = [{ role: 'user', content: [{ type: 'text', text: 'task', cache_control: { type: 'ephemeral' } }] }];
     const tools = [{ name: 'read_issues', description: 'd', input_schema: { type: 'object', properties: {}, additionalProperties: false } }];
-    await claudeService._callAPI(null, 200, 'r2', { system: systemBlocks(), messages, tools, model: 'claude-sonnet-4-6' });
+    await claudeService._callAPI(null, 200, 'r2', { system: systemBlocks(), messages, tools, model: 'claude-haiku-5-5' });
     assert.deepEqual(bodies[0].messages, messages);
     assert.deepEqual(bodies[0].tools, tools);
-    assert.equal(bodies[0].model, 'claude-sonnet-4-6');
+    assert.equal(bodies[0].model, 'claude-haiku-5-5');
     assert.deepEqual(bodies[0].system[0].cache_control, { type: 'ephemeral' });
+  });
+  test('an out-of-credit 400 keeps a fixed providerReason (not the provider text); other 400s do not', async () => {
+    const res400 = (body) => () => ({ ok: false, status: 400, text: async () => body, headers: new Map() });
+    handler = res400('{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}');
+    await assert.rejects(claudeService._callAPI('x', 5, 'r5'), (e) => e.claudeErrorCode === 'CLAUDE_HTTP_400' && e.providerReason === 'credit_balance' && classify(e) === AGENT_LLM_ERROR.NO_CREDIT);
+    handler = res400('{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: too large"}}');
+    await assert.rejects(claudeService._callAPI('x', 5, 'r6'), (e) => e.providerReason === null && classify(e) === AGENT_LLM_ERROR.BAD_REQUEST);
   });
   test('the caller\'s AbortSignal aborts the in-flight request as CLAUDE_ABORTED', async () => {
     handler = (init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
@@ -93,7 +102,7 @@ describe('system prompt and task', () => {
   test('the system prompt is fixed, versioned, and carries the untrusted-text rule and the key rules', () => {
     assert.match(AGENT_PROMPT_VERSION, /^agent-\d{4}-\d{2}-\d{2}\.\d+$/);
     assert.ok(AGENT_SYSTEM_PROMPT.includes(UNTRUSTED_TEXT_INSTRUCTION));
-    for (const must of [/PROPOSAL/, /never change a site directly/i, /50-60 characters/, /120-160 characters/, /healthcare/i, /drafts only/i, /Do not repeat the same call/, /summary/i]) assert.match(AGENT_SYSTEM_PROMPT, must);
+    for (const must of [/PROPOSAL/, /never change a site directly/i, /50-60 characters/, /140-155 characters/, /under 125 characters/, /PRECHECK/, /BRIDGE_REQUIRED/, /5 lines or fewer/, /only touch the pages and items the owner named/i, /What I proposed/, /under 150 words/, /healthcare/i, /drafts only/i, /Do not repeat the same call/, /Never invent facts/]) assert.match(AGENT_SYSTEM_PROMPT, must);
     assert.equal(systemBlocks().length, 1);
   });
   test('fix_issues task is server-written; custom text is cleaned, capped and framed', () => {
@@ -106,8 +115,9 @@ describe('system prompt and task', () => {
   test('config defaults and the cost estimate', () => {
     const c = agentRunConfig({});
     assert.deepEqual([c.maxSteps, c.maxToolCalls, c.maxConcurrentPerProject, c.maxConcurrentGlobal, c.runTimeoutMs], [15, 40, 2, 4, 600_000]);
-    assert.equal(agentRunConfig({ AGENT_MODEL: 'claude-opus-5-5', CLAUDE_MODEL: 'x' }).model, 'claude-opus-5-5');
-    assert.equal(agentRunConfig({ CLAUDE_MODEL: 'claude-haiku-4-5' }).model, 'claude-haiku-4-5');
+    assert.equal(agentRunConfig({}).model, 'claude-haiku-5-5');
+    assert.equal(agentRunConfig({ AGENT_MODEL: 'claude-sonnet-5', CLAUDE_MODEL: 'claude-haiku-4-5' }).model, 'claude-haiku-5-5'); // Haiku 5.5 only
+    assert.equal(agentRunConfig({ AGENT_MODEL: 'claude-opus-5-5', CLAUDE_MODEL: 'x' }).model, 'claude-haiku-5-5');
     assert.deepEqual(estimateCostUsd('claude-sonnet-4-6', { inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 0 }), { usd: 4.8, pricingKnown: true });
     assert.equal(estimateCostUsd('mystery-model', { inputTokens: 5 }).pricingKnown, false);
   });

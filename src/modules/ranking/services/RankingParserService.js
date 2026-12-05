@@ -117,6 +117,22 @@ export const RankingParserService = {
   },
 
   /**
+   * Whether this response can say anything about the local pack. Advanced responses carry local_pack items; Regular responses
+   * (serp/google/organic/live/regular, task_get/regular) return only organic / paid / featured_snippet items, but still list every SERP
+   * feature Google showed in result[].item_types. So: a local_pack item present -> observed; item_types lists local_pack but no item came
+   * back -> NOT observed (Google showed one, the response left it out: its rank is unknown, never "not in the local pack"); otherwise
+   * (no local pack on the page, or an older response without item_types) -> observed, the historical behaviour.
+   *
+   * @returns {boolean}
+   */
+  localPackObserved(data) {
+    const items = this._collectAllItems(data);
+    if (items.some((i) => i?.type === 'local_pack')) return true;
+    const blocks = Array.isArray(data?.tasks?.[0]?.result) ? data.tasks[0].result : [];
+    return !blocks.some((b) => Array.isArray(b?.item_types) && b.item_types.includes('local_pack'));
+  },
+
+  /**
    * Deepest organic position the provider actually returned for this SERP
    * (max organic rank_group, capped at 100). This is the verifiable "tracked
    * range" for a scan: a confirmed "not found" only means "not within the
@@ -169,6 +185,8 @@ export const RankingParserService = {
       match_basis:        calc.matchBasis,
       best_rank:    calc.organicRank,
       maps_rank:    calc.localPackRank,
+      // false when Google showed a local pack that the response did not include (Regular format): maps_rank null then means "unknown".
+      local_pack_observed: this.localPackObserved(data),
       // Additive and in-memory only (never stored): absolute position, local pack listing, status, resolution detail.
       absolute_rank:      calc.absoluteRank,
       local_pack_rank:    calc.localPackRank,

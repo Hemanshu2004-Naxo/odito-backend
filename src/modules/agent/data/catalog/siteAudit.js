@@ -6,7 +6,7 @@ const AUDIT_FRESHNESS = { collection: 'audit_runs', projectField: 'projectId', p
 export default [
   defineDataset({
     name: 'seo_issues', module: 'site_audit', page: 'On-Page / Technical / Accessibility',
-    description: 'Every issue Odito found on each page in the latest site audit: issue code, page, severity (critical/high/medium/low), category (on_page, technical, performance, security, accessibility, ai…) and status (open/resolved/excluded). Use status=open for current problems. Summarize by severity, category or issue_code to answer "what is wrong"; filter page_url to see one page. Freshness = the latest completed audit.',
+    description: 'Every issue Odito found on each page in the latest site audit: issue code, page, severity (critical/high/medium/low), category (stored as words such as Content, Images, Schema, EEAT, Accessibility, Internal Pages) and status (open/resolved/excluded). Use status=open for current problems. Summarize by severity, category or issue_code to answer "what is wrong"; filter page_url to see one page. Freshness = the latest completed audit.',
     collection: 'seo_page_issues', projectField: 'projectId', freshnessFrom: AUDIT_FRESHNESS,
     fields: {
       issue_code: f('issue_code', 'string', 'Machine code of the issue, e.g. title_too_long'),

@@ -1,4 +1,4 @@
-import { STRATEGY_MODEL } from '../aiStrategy/strategyConfig.js';
+import { socialCalendar } from '../../../../config/llmModels.js';
 
 /**
  * Content Calendar planning — configuration. Every knob lives here (env overrides, non-positive / non-finite values
@@ -11,7 +11,7 @@ const num = (v, dflt) => {
   return Number.isFinite(n) && n > 0 ? n : dflt;
 };
 
-export const CALENDAR_MODEL = process.env.SOCIAL_AI_CALENDAR_MODEL || STRATEGY_MODEL;
+export const CALENDAR_MODEL = socialCalendar(); // SOCIAL_AI_CALENDAR_MODEL -> the strategy model (config/llmModels.js)
 /**
  * One call covers a batch of slots, so no single prompt / answer grows with the length of the calendar. Every post now carries its
  * full written copy (caption, hashtags and, for a two-platform post, a version per platform), so a batch is small enough for the

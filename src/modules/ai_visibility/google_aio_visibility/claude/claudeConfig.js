@@ -1,4 +1,5 @@
 import { getGoogleAioConfig } from '../config/googleAioConfig.js';
+import { googleAio } from '../../../../config/llmModels.js';
 
 /**
  * Claude LLM Responses configuration (DataForSEO AI Optimization, Claude, Live). Server-side only, read lazily from the environment;
@@ -30,9 +31,10 @@ export function getClaudeConfig(env = process.env) {
   return Object.freeze({
     allowed: bool(env.GOOGLE_AIO_CLAUDE_ENABLED, true),
     // The same model the Postman check used. Changing it is an operator decision (price and behaviour differ per model).
-    modelName: (env.GOOGLE_AIO_CLAUDE_MODEL || 'claude-sonnet-4-5').trim().slice(0, 100),
+    modelName: googleAio(env), // GOOGLE_AIO_CLAUDE_MODEL -> claude-haiku-5-5 (config/llmModels.js)
     maxOutputTokens: Math.floor(num(env.GOOGLE_AIO_CLAUDE_MAX_OUTPUT_TOKENS, 1500, { min: 100, max: 4096 })),
-    temperature: num(env.GOOGLE_AIO_CLAUDE_TEMPERATURE, 0.3, { min: 0, max: 1 }),
+    // Not sent unless set: Claude Haiku 5.5 rejects a non-default temperature.
+    temperature: num(env.GOOGLE_AIO_CLAUDE_TEMPERATURE, null, { min: 0, max: 1 }),
     // Web search is what makes Claude return source links (annotations); without it there is nothing to count as a citation.
     webSearch: bool(env.GOOGLE_AIO_CLAUDE_WEB_SEARCH, true),
     // A web-searching answer takes ~10-20 s; the default leaves room for a slow one.

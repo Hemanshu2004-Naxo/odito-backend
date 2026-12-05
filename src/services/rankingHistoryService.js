@@ -154,12 +154,28 @@ const HISTORY_DEDUPE_WINDOW_MS = 60 * 1000;
  */
 export async function appendHistory({
   projectId, userId, domain, keyword,
-  currentRank, mapsRank, rankingUrls, scanSource, device = 'desktop'
+  currentRank, mapsRank, rankingUrls, scanSource, device = 'desktop', scannedAt = null,
+  standardTaskId = null, replacesTaskId = null
 }) {
   try {
     if (!DEVICES.includes(device)) throw new Error(`Unsupported history device "${device}"`);
     const keywordNormalized = normalizeKeyword(keyword);
     const source = scanSource || 'onboarding';
+    // The point is stamped with the scan's own time (a Standard answer can be delivered minutes after its scan); now when the caller has none.
+    const at = validDate(scannedAt, new Date());
+
+    // A Standard task's answer replaces the point its partial live answer wrote for the same scan (that point carries the task id).
+    // No such point (e.g. the duplicate check below skipped it) -> a new point as usual.
+    const taskId = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 64) : null);
+    const replaces = taskId(replacesTaskId);
+    if (replaces) {
+      const replaced = await KeywordRankingHistory.findOneAndUpdate(
+        { project_id: projectId, keyword_normalized: keywordNormalized, ...deviceFilter(device), standard_task_id: replaces },
+        { $set: { scanned_at: at, current_rank: currentRank ?? null, maps_rank: mapsRank ?? null, scan_source: source, ranking_urls: rankingUrls || [] } },
+        { sort: { scanned_at: -1, _id: -1 }, runValidators: true }
+      );
+      if (replaced) return;
+    }
 
     // Idempotency: a repeated job/double-submit delivering the identical result
     // as the LATEST entry for this keyword+device, within a minute, must not add
@@ -178,7 +194,8 @@ export async function appendHistory({
       latest &&
       latest.scan_source === source &&
       (latest.current_rank ?? null) === (currentRank ?? null) &&
-      Date.now() - new Date(latest.scanned_at).getTime() < HISTORY_DEDUPE_WINDOW_MS
+      // within a minute of now, or the very same scan time (a re-delivered answer whose scan is older than the window)
+      (Date.now() - new Date(latest.scanned_at).getTime() < HISTORY_DEDUPE_WINDOW_MS || new Date(latest.scanned_at).getTime() === at.getTime())
     ) {
       return;
     }
@@ -190,11 +207,12 @@ export async function appendHistory({
       keyword,
       keyword_normalized: keywordNormalized,
       device,
-      scanned_at:         new Date(),
+      scanned_at:         at,
       current_rank:       currentRank ?? null,
       maps_rank:          mapsRank    ?? null,
       scan_source:        source,
-      ranking_urls:       rankingUrls || []
+      ranking_urls:       rankingUrls || [],
+      ...(taskId(standardTaskId) ? { standard_task_id: taskId(standardTaskId) } : {})
     });
     await entry.save();
   } catch (err) {
@@ -222,8 +240,21 @@ async function appendMobileHistoryIfObserved({ projectId, userId, domain, keywor
     mapsRank:    null,
     rankingUrls: mobileDoc.ranking_urls,
     scanSource,
-    device:      'mobile'
+    device:      'mobile',
+    scannedAt:   mobileDoc.last_scanned_at,
+    ...historyTaskLink(incomingMobile)
   });
+}
+
+/**
+ * Links a history point to a Standard task: a partial live answer still waiting on its task stamps that task id on its point
+ * (awaiting_task_id); that task's own answer (standard_task_id, from delivery) replaces the stamped point. Neither -> {} (unchanged).
+ */
+function historyTaskLink(incoming) {
+  return {
+    ...(incoming?.awaiting_task_id ? { standardTaskId: incoming.awaiting_task_id } : {}),
+    ...(incoming?.standard_task_id ? { replacesTaskId: incoming.standard_task_id } : {}),
+  };
 }
 
 /**
@@ -469,8 +500,10 @@ async function buildDesktopKeywordUpdate({ existingKw, projectId, incomingResult
     prev_week_rank:     prevWeekRank,
     prev_month_rank:    prevMonthRank,
     history_derived_at: historyDerivedAt,
-    maps_rank:          incomingResult.maps_rank    ?? null,
-    maps_listing:       incomingResult.maps_listing ?? null,
+    // maps_rank_unknown: the organic response could not show the local pack (Regular SERP format), so it observed nothing about Maps:
+    // keep the stored value instead of clearing it. An independent Maps outcome (buildMapsUpdate below) still overrides both.
+    maps_rank:          incomingResult.maps_rank    ?? (incomingResult.maps_rank_unknown === true ? existingKw?.maps_rank    ?? null : null),
+    maps_listing:       incomingResult.maps_listing ?? (incomingResult.maps_rank_unknown === true ? existingKw?.maps_listing ?? null : null),
     ranking_urls:       rankingUrls,
     last_rescanned_at:  now,
     last_scan_source:   scanSource || 'onboarding',
@@ -579,7 +612,8 @@ export function nextChannelScan({ existingScan, existingRank, status, error, att
   });
 }
 
-const SCAN_METHODS = new Set(['live_advanced', 'standard']);
+// live_regular since 2026-12-02 (rank checks moved to live/regular); live_advanced stays valid for rows written before.
+const SCAN_METHODS = new Set(['live_regular', 'live_advanced', 'standard']);
 /** Effective params of one organic scan (serpStepDown.toScanParams), allow-listed and bounded before storage. */
 function sanitizeScanParams(p) {
   if (!p || typeof p !== 'object' || !SCAN_METHODS.has(p.method)) return null;
@@ -753,6 +787,11 @@ export const PENDING_SCAN_MARKER = '__serp_pending__';
 const isPending = (incoming) => !!incoming?.pending && typeof incoming.pending === 'object';
 /** The pending result travels through the scan_error branch (nothing about the rank may change), then gets its pending status back. */
 const asPendingInput = (incoming) => (isPending(incoming) ? { ...incoming, scan_error: PENDING_SCAN_MARKER } : incoming);
+const orderingOf = (incoming) => ({
+  requested_at:     validDate(incoming?.requested_at, null),
+  awaiting_task_id: typeof incoming?.awaiting_task_id === 'string' && incoming.awaiting_task_id ? incoming.awaiting_task_id.slice(0, 64) : null,
+});
+const withOrdering = (scan, incoming) => (scan ? { ...scan, ...orderingOf(incoming) } : scan);
 const withPendingMarkers = (kr) => (kr ? { ...asPendingInput(kr), ...(kr.mobile ? { mobile: asPendingInput(kr.mobile) } : {}) } : kr);
 
 async function buildKeywordUpdate(rawArgs) {
@@ -801,6 +840,10 @@ async function buildKeywordUpdate(rawArgs) {
     desktop.mobile.last_scan_error = em?.last_scan_error ?? null;
     desktop.mobile.scan = pendingChannelScan(em?.scan, em?.current_rank ?? null, incomingResult.mobile.pending, validDate(incomingResult.mobile.scanned_at, now));
   }
+  // Write ordering (mergeSingleKeywordRescan): every written device scan records when its scan was requested, and the Standard task a
+  // partial answer still waits on (null otherwise, so the next write clears it). Same rule for both devices.
+  desktop.desktop_scan = withOrdering(desktop.desktop_scan, incomingResult);
+  if (incomingResult.mobile && desktop.mobile?.scan) desktop.mobile.scan = withOrdering(desktop.mobile.scan, incomingResult.mobile);
   return desktop;
 }
 
@@ -855,7 +898,9 @@ export async function saveCanonicalRanking({
         currentRank:  kw.current_rank,
         mapsRank:     kw.maps_rank,
         rankingUrls:  kw.ranking_urls,
-        scanSource
+        scanSource,
+        scannedAt:    keywords[i]?.scanned_at,
+        ...historyTaskLink(keywords[i])
       })
     ))
   );
@@ -904,6 +949,27 @@ export async function saveCanonicalRanking({
 // ─── Single-keyword rescan ───────────────────────────────────────────────────
 
 /**
+ * Write-ordering condition on ONE keyword element for one device (prefix 'k.' inside arrayFilters, '' inside $elemMatch).
+ *   incoming result has a request time -> written when the stored scan has none (legacy row: the previous last-result-time rule decides),
+ *     or the stored request is not newer (stored requested_at <= incoming), or the stored scan waits on exactly this Standard task
+ *     (awaiting_task_id: the complete answer replacing a partial live answer of the same scan);
+ *   incoming result without a request time -> the previous rule unchanged (stored last result time <= this result's time).
+ */
+function orderCond(prefix, scanPath, legacyAtPath, legacyAt, incoming) {
+  const atPath = `${prefix}${legacyAtPath}`;
+  const legacy = { $or: [{ [atPath]: null }, { [atPath]: { $lte: legacyAt } }] };
+  const requestedAt = validDate(incoming?.requested_at, null);
+  if (!requestedAt) return legacy;
+  const reqPath = `${prefix}${scanPath}.requested_at`;
+  const taskId = typeof incoming?.standard_task_id === 'string' && incoming.standard_task_id ? incoming.standard_task_id : null;
+  return { $or: [
+    { [reqPath]: { $lte: requestedAt } },
+    ...(taskId ? [{ [`${prefix}${scanPath}.awaiting_task_id`]: taskId }] : []),
+    { $and: [{ [reqPath]: null }, legacy] },
+  ] };
+}
+
+/**
  * Merge one keyword's fresh scan result into the canonical document.
  * Called from rescanKeyword (manual per-keyword re-scans from the UI).
  *
@@ -948,10 +1014,12 @@ export async function mergeSingleKeywordRescan({
   // Here each device only touches its own fields, a failed scan touches only
   // its status fields (never the last known good rank), and a result that is
   // older than what is already stored is ignored (ordering rule below).
+  const desktopAt = keywordResult.scanned_at ? new Date(keywordResult.scanned_at) : now;
+  let desktopWritten = false;
+  let mobileWritten = false;
   if (existingKw) {
     const stored = existingKw.keyword;
     const projectOid = new mongoose.Types.ObjectId(String(projectId));
-    const desktopAt = keywordResult.scanned_at ? new Date(keywordResult.scanned_at) : now;
     const kwPath = (f) => `keywords.$[k].${f}`;
 
     // ── Desktop ──
@@ -967,23 +1035,24 @@ export async function mergeSingleKeywordRescan({
     const desktopSet = {};
     for (const f of desktopFields) desktopSet[kwPath(f)] = updatedKw[f] ?? null;
     desktopSet[kwPath('last_rescanned_at')] = desktopAt;
-    // Ordering rule: apply only if no newer desktop result is already stored.
+    // Ordering rule: apply only if no newer desktop result is already stored (orderCond).
     // Native collection write: Mongoose's update casting rejects arrayFilters
     // that combine a field match with $or, and the values here are already
     // sanitised by buildKeywordUpdate.
-    if (writeDesktop) await SeoRankingCurrent.collection.updateOne(
-      { project_id: projectOid },
-      {
-        $set: { ...desktopSet, last_scanned_at: now, last_scan_source: scanSource || 'manual_rescan' },
-        $inc: { [kwPath('scan_count')]: 1, scan_count: 1 }
-      },
-      {
-        arrayFilters: [{
-          'k.keyword': stored,
-          $or: [{ 'k.last_rescanned_at': null }, { 'k.last_rescanned_at': { $lte: desktopAt } }]
-        }]
-      }
-    );
+    // The same condition is in the query ($elemMatch), so modifiedCount says whether THIS keyword's device was written (the history
+    // append below depends on it). The document-level counters are a separate write and move as before, even for a skipped result.
+    if (writeDesktop) {
+      const res = await SeoRankingCurrent.collection.updateOne(
+        { project_id: projectOid, keywords: { $elemMatch: { keyword: stored, ...orderCond('', 'desktop_scan', 'last_rescanned_at', desktopAt, keywordResult) } } },
+        { $set: desktopSet, $inc: { [kwPath('scan_count')]: 1 } },
+        { arrayFilters: [{ 'k.keyword': stored, ...orderCond('k.', 'desktop_scan', 'last_rescanned_at', desktopAt, keywordResult) }] }
+      );
+      desktopWritten = (res.modifiedCount ?? 0) > 0;
+      await SeoRankingCurrent.collection.updateOne(
+        { project_id: projectOid },
+        { $set: { last_scanned_at: now, last_scan_source: scanSource || 'manual_rescan' }, $inc: { scan_count: 1 } }
+      );
+    }
 
     // ── Maps (only when an independent Maps outcome was supplied) ──
     if (mapsIndependent) {
@@ -1013,16 +1082,12 @@ export async function mergeSingleKeywordRescan({
            'history_derived_at', 'ranking_urls', 'tracked_depth', 'last_scanned_at', 'last_scan_status', 'last_scan_error', 'scan'];
       const mobileSet = {};
       for (const f of mobileFields) mobileSet[kwPath(`mobile.${f}`)] = updatedKw.mobile[f] ?? null;
-      await SeoRankingCurrent.collection.updateOne(
-        { project_id: projectOid },
+      const mobileRes = await SeoRankingCurrent.collection.updateOne(
+        { project_id: projectOid, keywords: { $elemMatch: { keyword: stored, ...orderCond('', 'mobile.scan', 'mobile.last_scanned_at', mobileAt, keywordResult.mobile) } } },
         { $set: mobileSet, $inc: { [kwPath('mobile.scan_count')]: 1 } },
-        {
-          arrayFilters: [{
-            'k.keyword': stored,
-            $or: [{ 'k.mobile.last_scanned_at': null }, { 'k.mobile.last_scanned_at': { $lte: mobileAt } }]
-          }]
-        }
+        { arrayFilters: [{ 'k.keyword': stored, ...orderCond('k.', 'mobile.scan', 'mobile.last_scanned_at', mobileAt, keywordResult.mobile) }] }
       );
+      mobileWritten = (mobileRes.modifiedCount ?? 0) > 0;
 
       // A failed FIRST mobile scan only wrote status fields above. Give the new
       // sub-object the same explicit-null shape as every other write path, but
@@ -1044,8 +1109,9 @@ export async function mergeSingleKeywordRescan({
 
   const result = await SeoRankingCurrent.findOne({ project_id: projectId });
 
-  // Append to history (non-blocking) - only for an organic check that actually observed something
-  if (writeDesktop && organicObserved(keywordResult, updatedKw)) await appendHistory({
+  // Append to history (non-blocking) - only for an organic check that actually observed something, and only when that device's guarded
+  // write above really changed the row (an older result that was refused leaves no history point). Stamped with the scan's own time.
+  if (writeDesktop && desktopWritten && organicObserved(keywordResult, updatedKw)) await appendHistory({
     projectId,
     userId,
     domain,
@@ -1053,9 +1119,11 @@ export async function mergeSingleKeywordRescan({
     currentRank: updatedKw.current_rank,
     mapsRank:    updatedKw.maps_rank,
     rankingUrls: updatedKw.ranking_urls,
-    scanSource
+    scanSource,
+    scannedAt:   desktopAt,
+    ...historyTaskLink(keywordResult)
   });
-  if (writeMobile) await appendMobileHistoryIfObserved({
+  if (writeMobile && mobileWritten) await appendMobileHistoryIfObserved({
     projectId, userId, domain,
     keyword:        updatedKw.keyword,
     incomingMobile: keywordResult.mobile,
@@ -1253,7 +1321,9 @@ export async function addKeyword({ projectId, userId, domain, keywordResult, pla
     currentRank: newKw.current_rank,
     mapsRank:    newKw.maps_rank,
     rankingUrls: newKw.ranking_urls,
-    scanSource
+    scanSource,
+    scannedAt:   keywordResult.scanned_at,
+    ...historyTaskLink(keywordResult)
   });
   await appendMobileHistoryIfObserved({
     projectId, userId, domain,

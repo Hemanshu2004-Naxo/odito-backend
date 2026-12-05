@@ -313,6 +313,116 @@ describe('undo', () => {
   });
 });
 
+describe('reapply', () => {
+  async function undone() {
+    const { change } = await proposeOne();
+    await svc.approve({ projectId: PROJECT, changeId: change._id, userId: USER });
+    await svc.execute({ projectId: PROJECT, changeId: change._id, userId: USER });
+    return svc.undo({ projectId: PROJECT, changeId: change._id, userId: USER });
+  }
+
+  test('writes after again through the safe path, verifies, records history, and can be undone again', async (t) => {
+    if (skip(t)) return;
+    const change = await undone();
+    const reads = site.calls.read;
+    const done = await svc.reapply({ projectId: PROJECT, changeId: change._id, userId: USER });
+    assert.equal(done.status, 'verified');
+    assert.equal(site.store.get('42'), AFTER);
+    assert.ok(site.calls.read >= reads + 2, 'reads the live value before writing and reads it back after');
+    assert.equal(done.afterObserved, AFTER);
+    assert.equal(done.verification.ok, true);
+    assert.equal(String(done.reapply.by), String(USER));
+    assert.equal(done.reapply.count, 1);
+    assert.equal(done.reapply.inFlight, false);
+    assert.equal(done.lease.until, null);
+    assert.deepEqual(done.history.slice(-2).map((h) => [h.status, h.code]), [['executing', 'REAPPLY'], ['verified', 'REAPPLIED']]);
+    const again = await svc.undo({ projectId: PROJECT, changeId: change._id, userId: USER });
+    assert.equal(again.status, 'rolled_back');
+    assert.equal(site.store.get('42'), BEFORE);
+    assert.equal((await svc.reapply({ projectId: PROJECT, changeId: change._id, userId: USER })).reapply.count, 2);
+  });
+
+  test('after a human edit following the undo: stays rolled_back with REAPPLY_CONFLICT, nothing is written', async (t) => {
+    if (skip(t)) return;
+    const change = await undone();
+    site.store.set('42', HUMAN);
+    const writes = site.calls.write;
+    const done = await svc.reapply({ projectId: PROJECT, changeId: change._id, userId: USER });
+    assert.equal(done.status, 'rolled_back');
+    assert.equal(done.reapply.error.code, 'REAPPLY_CONFLICT');
+    assert.equal(done.reapply.inFlight, false);
+    assert.equal(site.calls.write, writes);
+    assert.equal(site.store.get('42'), HUMAN);
+    assert.deepEqual(done.history.slice(-2).map((h) => [h.status, h.code]), [['executing', 'REAPPLY'], ['rolled_back', 'REAPPLY_CONFLICT']]);
+  });
+
+  test('a conditional write the site refuses as a conflict also leaves it undone, not overwritten', async (t) => {
+    if (skip(t)) return;
+    site.bridge.version = '1.7.0'; // conditional writes
+    const change = await undone();
+    const origRead = site.writer.readLive;
+    site.writer.readLive = async (...a) => { site.writer.readLive = origRead; const v = await origRead(...a); site.store.set('42', HUMAN); return v; };
+    const done = await svc.reapply({ projectId: PROJECT, changeId: change._id, userId: USER });
+    assert.equal(done.status, 'rolled_back');
+    assert.equal(done.reapply.error.code, 'REAPPLY_CONFLICT');
+    assert.equal(site.store.get('42'), HUMAN);
+  });
+
+  test('a definite refusal or an unreadable site stays undone with the reason; the next try can succeed', async (t) => {
+    if (skip(t)) return;
+    const change = await undone();
+    site.fail.write = new WriterError('refused', 'PERMISSION_DENIED', 'no');
+    let done = await svc.reapply({ projectId: PROJECT, changeId: change._id, userId: USER });
+    assert.equal(done.status, 'rolled_back');
+    assert.equal(done.reapply.error.code, 'PERMISSION_DENIED');
+    site.fail.read = new Error('down');
+    done = await svc.reapply({ projectId: PROJECT, changeId: change._id, userId: USER });
+    assert.equal(done.status, 'rolled_back');
+    assert.equal(done.reapply.error.code, 'READ_FAILED');
+    assert.equal(site.store.get('42'), BEFORE);
+    done = await svc.reapply({ projectId: PROJECT, changeId: change._id, userId: USER });
+    assert.equal(done.status, 'verified');
+    assert.equal(done.reapply.error, null);
+  });
+
+  test('only an undone change can be reapplied; another project\'s change is not found', async (t) => {
+    if (skip(t)) return;
+    const { change } = await proposeOne();
+    await assert.rejects(svc.reapply({ projectId: PROJECT, changeId: change._id, userId: USER }), asCode('NOT_REAPPLIABLE'));
+    await assert.rejects(svc.reapply({ projectId: OTHER_PROJECT, changeId: change._id, userId: USER }), asCode('NOT_FOUND'));
+    await assert.rejects(svc.reapply({ projectId: PROJECT, changeId: change._id, userId: null }), asCode('UNAUTHENTICATED'));
+  });
+
+  test('an unknown write outcome is apply_uncertain; recovery returns a not-landed reapply to rolled_back (never failed)', async (t) => {
+    if (skip(t)) return;
+    const change = await undone();
+    site.fail.write = Object.assign(new Error('timeout'), { code: 'TIMEOUT', landed: false });
+    const done = await svc.reapply({ projectId: PROJECT, changeId: change._id, userId: USER });
+    assert.equal(done.status, 'apply_uncertain');
+    assert.equal(done.reapply.inFlight, true);
+    const writes = site.calls.write;
+    const [r] = await svc.recoverStale();
+    assert.equal(r.outcome, 'reapply_not_written');
+    const fresh = await AgentChange.findById(change._id);
+    assert.equal(fresh.status, 'rolled_back');
+    assert.equal(fresh.reapply.inFlight, false);
+    assert.equal(fresh.reapply.error.code, 'REAPPLY_INTERRUPTED');
+    assert.equal(site.calls.write, writes, 'recovery never writes');
+  });
+
+  test('an unknown write outcome that DID land is verified by recovery', async (t) => {
+    if (skip(t)) return;
+    const change = await undone();
+    site.fail.write = Object.assign(new Error('timeout'), { code: 'TIMEOUT', landed: true });
+    assert.equal((await svc.reapply({ projectId: PROJECT, changeId: change._id, userId: USER })).status, 'apply_uncertain');
+    await svc.recoverStale();
+    const fresh = await AgentChange.findById(change._id);
+    assert.equal(fresh.status, 'verified');
+    assert.equal(fresh.reapply.inFlight, false);
+    assert.equal(fresh.reapply.count, 1);
+  });
+});
+
 describe('crash recovery: decides by reading only, never writes', () => {
   async function stale(status, extra = {}) {
     const fingerprint = crypto.randomBytes(32).toString('hex');

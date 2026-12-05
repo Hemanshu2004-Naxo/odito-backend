@@ -17,6 +17,7 @@
  */
 
 import axios from 'axios';
+import { logDataForSeoCall } from '../../../services/llm.js';
 import { SeedExpansionService }        from './SeedExpansionService.js';
 import { KeywordDeduplicationService } from './KeywordDeduplicationService.js';
 import { KeywordNoiseFilterService }   from './KeywordNoiseFilterService.js';
@@ -155,9 +156,10 @@ export const keywordSuggestionService = {
           'Content-Type': 'application/json',
         },
         timeout: 45_000,
-      });
+      }).catch((e) => { logDataForSeoCall({ url: KEYWORD_SUGGESTIONS_URL, error: e }); throw e; });
 
       const data = response.data;
+      logDataForSeoCall({ url: KEYWORD_SUGGESTIONS_URL, data }); // central usage log: costUsd = envelope cost
       console.log(
         `[ONBOARDING_KW] Response` +
         ` | status_code=${data?.status_code}` +

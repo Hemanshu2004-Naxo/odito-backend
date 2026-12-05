@@ -11,6 +11,7 @@
  * Precedence: CLAUDE_CAMPAIGN_MODEL → CLAUDE_MODEL (the value the existing
  * recommendations Claude integration already uses) → a sane default.
  */
+import { campaignGenerate } from '../../../config/llmModels.js';
 
 const num = (v, dflt) => {
   const n = Number(v);
@@ -18,12 +19,10 @@ const num = (v, dflt) => {
 };
 
 // ── Claude model + call budget ────────────────────────────────────────────
-export const CLAUDE_CAMPAIGN_MODEL =
-  process.env.CLAUDE_CAMPAIGN_MODEL ||
-  process.env.CLAUDE_MODEL ||
-  'claude-sonnet-4-6';
+// CLAUDE_CAMPAIGN_MODEL -> CLAUDE_MODEL -> claude-haiku-5-5 (resolved in config/llmModels.js)
+export const CLAUDE_CAMPAIGN_MODEL = campaignGenerate();
 
-export const CLAUDE_API_URL = 'https://api.anthropic.com/v1/messages';
+// The Anthropic URL lives only in src/services/llm.js (the central client and usage log).
 export const ANTHROPIC_VERSION = '2023-06-01';
 
 // A single generation is one Claude call. 90s matches the existing

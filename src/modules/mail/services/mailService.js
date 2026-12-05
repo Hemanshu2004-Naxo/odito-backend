@@ -16,6 +16,7 @@ import { CreditsPurchased } from '../templates/billing/CreditsPurchased.js';
 import { AdditionalPagesPurchased } from '../templates/billing/AdditionalPagesPurchased.js';
 import { AuditCompleted } from '../templates/audit/AuditCompleted.js';
 import { NewWordPressLead } from '../templates/leads/NewWordPressLead.js';
+import { WeeklyPlanReady } from '../templates/weekly/WeeklyPlanReady.js';
 import { CustomPlanRequestReceived } from '../templates/sales/CustomPlanRequestReceived.js';
 import { CustomPlanRequestAdminNotification } from '../templates/sales/CustomPlanRequestAdminNotification.js';
 import { AuditIqRequestAdminNotification } from '../templates/sales/AuditIqRequestAdminNotification.js';
@@ -59,6 +60,9 @@ const TEMPLATE_REGISTRY = {
 
   // WordPress Lead Capture (Phase 3C)
   [MAIL_TYPES.NEW_WORDPRESS_LEAD]: { subject: 'New lead received from your website — Odito', Component: NewWordPressLead },
+
+  // Weekly Tasks
+  [MAIL_TYPES.WEEKLY_PLAN_READY]: { subject: 'Your SEO tasks for this week — Odito', Component: WeeklyPlanReady },
 
   // Custom Plan requests (Upgrade unification, Phase 4)
   [MAIL_TYPES.CUSTOM_PLAN_REQUEST_RECEIVED]: { subject: 'We received your custom plan request — Odito', Component: CustomPlanRequestReceived },

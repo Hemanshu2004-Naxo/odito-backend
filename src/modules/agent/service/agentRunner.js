@@ -28,6 +28,8 @@ import { summarizeInput } from './toolCallLog.js';
 import { totalTokens } from './usageCounterService.js';
 import { emitAgentEvent } from './agentEvents.js';
 import { AGENT_LLM_ERROR, AgentLlmError } from '../llm/agentLlm.js';
+import { costPlan, costControlsConfig, precheck, connectionNotes, requestThinking, selectTools, applySuggestFirst, utcDayStart } from '../costControls.js';
+import { trimToolResult, requestRefs } from '../tools/resultTrim.js';
 
 export const RUN_ERROR = Object.freeze({
   DISABLED: 'AGENT_RUNS_DISABLED',
@@ -42,6 +44,8 @@ export const RUN_ERROR = Object.freeze({
   NOT_FOUND: 'RUN_NOT_FOUND',
   CONVERSATION_NOT_FOUND: 'CONVERSATION_NOT_FOUND',
   CONVERSATION_BUSY: 'CONVERSATION_BUSY',
+  DAILY_BUDGET: 'DAILY_BUDGET_REACHED',
+  SITE_DAILY_BUDGET: 'SITE_DAILY_BUDGET_REACHED',
 });
 
 /** Mongo filter for every run of one chat (older runs have no conversationId: the first run's _id is the chat id). */
@@ -55,7 +59,32 @@ export const STOP = Object.freeze({
   END_TURN: 'end_turn', CANCELLED: 'cancelled', MAX_STEPS: 'max_steps', MAX_TOOL_CALLS: 'max_tool_calls',
   TOKEN_BUDGET: 'token_budget', DAILY_TOKEN_CAP: 'daily_token_cap', WALL_CLOCK: 'wall_clock', MAX_TOKENS: 'max_tokens',
   REFUSAL: 'refusal', MODEL_ERROR: 'model_error', INTERNAL: 'internal_error', INTERRUPTED: 'interrupted', CONTEXT: 'context_error',
+  // Cost controls: the same tool with the same input asked for twice; a missing connection found before any model call.
+  REPEAT_TOOL: 'repeat_tool_call', PRECHECK: 'precheck',
 });
+
+/** Stable JSON (sorted keys) of a tool input, to spot the same call made twice. */
+const stableKey = (name, input) => {
+  const norm = (v) => (Array.isArray(v) ? v.map(norm) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, norm(v[k])])) : v);
+  try { return `${name}:${JSON.stringify(norm(input ?? null))}`; } catch { return `${name}:?`; }
+};
+
+/** Simple tasks (step cap 4): one extra line asking for reads, then proposals, each batched in ONE step. */
+export const BATCH_HINT = 'To keep this quick: make all the reads you need in one step (several tool calls at once), then make all your proposals in one step.';
+
+/** "This website is https://naxonify.com. ..." from the project's main URL; null when it is not a usable http(s) URL. */
+export function siteLine(mainUrl) {
+  let u;
+  try { u = new URL(/^https?:\/\//i.test(String(mainUrl || '')) ? String(mainUrl) : `https://${String(mainUrl || '')}`); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) return null;
+  return `This website is ${u.origin}. A page named by its path (like /about) is on this website: use ${u.origin}/about as its full URL.`;
+}
+
+/** The server's note when a run stops at its step cap or on a repeated call ("Partial"): what is kept, and how to go on. */
+export function partialSummary(proposalCount) {
+  const kept = proposalCount ? ` ${proposalCount} proposal${proposalCount === 1 ? ' is' : 's are'} waiting for your approval.` : ' No changes were made to your site.';
+  return `I stopped here to keep this run short.${kept} Ask me to continue and I will pick up where I left off.`;
+}
 
 export class AgentRunError extends Error {
   constructor(code, message, statusCode = 400, details = null) { super(message); this.name = 'AgentRunError'; this.code = code; this.statusCode = statusCode; this.details = details; }
@@ -95,14 +124,29 @@ export function createAgentRunner({
   holder = `${os.hostname()}:${process.pid}:${Math.random().toString(36).slice(2, 8)}`,
   log = () => {},
   schedule = (fn) => setImmediate(fn),
+  // Cost controls (agent/costControls.js): per-task model, thinking, tools, caps, precheck, result trimming and the daily
+  // budget. null = off (one model, every tool, global caps): what tests built before cost controls get.
+  // { env, dailyBudgetUsd, maxToolResultChars, keepModel? }  keepModel: keep config.model (the dev fake) for every task.
+  cost = null,
+  // Alt-text vision (tools/altVision.js, AGENT_ALT_TEXT_VISION=true): { imageBlocks(ctx, resultText) }. null = off.
+  vision = null,
 } = {}) {
   const controllers = new Map(); // runId -> AbortController (runs executing in THIS process)
   const running = new Map();     // runId -> Promise
 
   const allowanceOf = async (planId) => (getAllowance || (await import('../../../config/plans.js')).getAgentAllowance)(planId);
 
+  /** Estimated USD of the agent runs created today (UTC): all sites, or one site. Running runs count with their cost so far. */
+  async function todaySpendUsd(projectId = null) {
+    const rows = await Run.aggregate([
+      { $match: { createdAt: { $gte: utcDayStart(now()) }, ...(projectId ? { projectId: oid(projectId) } : {}) } },
+      { $group: { _id: null, usd: { $sum: '$costEstimate.usd' } } },
+    ]);
+    return Math.round((rows[0]?.usd || 0) * 1_000_000) / 1_000_000;
+  }
+
   // ── start ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-  async function startRun({ projectId, userId, planId = null, task, conversationId = null }) {
+  async function startRun({ projectId, userId, planId = null, task, conversationId = null, weeklyTaskId = null }) {
     if (!config.runsEnabled) throw new AgentRunError(RUN_ERROR.DISABLED, 'Agent runs are turned off.', 503);
     if (!llm.isAvailable()) throw new AgentRunError(RUN_ERROR.NOT_CONFIGURED, 'The AI provider is not configured.', 503);
     const kind = task?.kind;
@@ -150,21 +194,54 @@ export function createAgentRunner({
       throw new AgentRunError(RUN_ERROR.GLOBAL_BUSY, 'The AI agent is busy. Try again in a few minutes.', 503);
     }
 
+    // Daily spend guard: estimated cost of today's runs (all users) against DAILY_CLAUDE_BUDGET_USD.
+    if (cost && cost.dailyBudgetUsd > 0) {
+      const spent = await todaySpendUsd();
+      if (spent >= cost.dailyBudgetUsd) {
+        log('warn', 'agent_daily_budget_reached', { spentUsd: spent, budgetUsd: cost.dailyBudgetUsd });
+        throw new AgentRunError(RUN_ERROR.DAILY_BUDGET, 'The AI agent has reached today\'s usage limit. It will be available again tomorrow.', 429);
+      }
+    }
+    // Per-site spend guard (DAILY_CLAUDE_BUDGET_PER_SITE_USD): only this site is stopped; other sites keep running.
+    if (cost && cost.dailyBudgetPerSiteUsd > 0) {
+      const spent = await todaySpendUsd(projectId);
+      if (spent >= cost.dailyBudgetPerSiteUsd) {
+        log('warn', 'agent_site_daily_budget_reached', { projectId: String(projectId), spentUsd: spent, budgetUsd: cost.dailyBudgetPerSiteUsd });
+        throw new AgentRunError(RUN_ERROR.SITE_DAILY_BUDGET, 'The AI agent has reached today\'s usage limit for this website. It will be available again tomorrow.', 429);
+      }
+    }
+
+    // A follow-up's plan sees the chat's earlier requests (newest first), so "and last month?" keeps the chat's topic.
+    let previousTasks = [];
+    if (cost && chatId && kind === 'custom') {
+      previousTasks = (await Run.find(conversationFilter(projectId, String(chatId))).sort({ createdAt: -1 }).limit(5).select('task').lean().catch(() => []))
+        .map((r) => r.task).filter(Boolean);
+    }
+    const plan = cost ? costPlan({ kind, text }, cost.env, { previousTasks }) : null;
+    // Step by step: "start with the first one only" / "do the next one" is one proposal, then the agent asks.
+    if (plan?.oneItem) maxProposals = 1;
+    const runModel = plan && !cost.keepModel ? plan.model : config.model;
     const limits = {
-      maxSteps: config.maxSteps, maxToolCalls: config.maxToolCalls, maxOutputTokens: config.maxOutputTokens,
+      maxSteps: plan ? Math.min(plan.maxSteps, config.maxSteps) : config.maxSteps, maxToolCalls: config.maxToolCalls,
+      maxOutputTokens: plan ? plan.maxOutputTokens : config.maxOutputTokens,
       runTokenBudget: config.runTokenBudget, runTimeoutMs: config.runTimeoutMs, dailyTokenCapPerUser: config.dailyTokenCapPerUser, maxProposals,
     };
     const newId = new mongoose.Types.ObjectId();
     const run = await Run.create({
       _id: newId, conversationId: chatId || newId,
       projectId: oid(projectId), userId: oid(userId),
+      // Weekly Tasks handoff only (server-side caller); never taken from a request body.
+      weeklyTaskId: weeklyTaskId && /^[0-9a-f]{24}$/i.test(String(weeklyTaskId)) ? oid(weeklyTaskId) : null,
       task: { kind, text: kind === 'custom' ? text : null, maxProposals },
-      status: 'queued', model: config.model, promptVersion: AGENT_PROMPT_VERSION, limits,
+      status: 'queued', model: runModel, promptVersion: AGENT_PROMPT_VERSION, limits,
+      taskType: plan?.taskType ?? null, costPlan: plan ? { ...plan, model: runModel } : null,
       expiresAt: runExpiry(now()),
     });
-    await counters.record({ projectId, userId, delta: { runs: 1 }, at: now() });
+    // With cost controls the run is counted (monthly run allowance) only once its first Claude call is made, so a run
+    // blocked by the precheck, or one that fails before reaching the model, is not counted.
+    if (!cost) await counters.record({ projectId, userId, delta: { runs: 1 }, at: now() });
     emit('status', run.toObject ? run.toObject() : run);
-    log('info', 'agent_run_queued', { runId: String(run._id), projectId: String(projectId), kind });
+    log('info', 'agent_run_queued', { runId: String(run._id), projectId: String(projectId), kind, model: runModel, taskType: plan?.taskType ?? null });
     const promise = new Promise((resolve) => {
       schedule(() => { execute(String(run._id)).catch((e) => log('error', 'agent_run_crashed', { runId: String(run._id), message: e?.message })).finally(resolve); });
     });
@@ -198,6 +275,7 @@ export function createAgentRunner({
     if (!claimed) return; // cancelled before start, or another process took it
     const projectId = String(claimed.projectId); const userId = String(claimed.userId);
     const limits = claimed.limits || {};
+    const plan = cost && claimed.costPlan ? claimed.costPlan : null;
     const controller = new AbortController();
     controllers.set(runId, controller);
 
@@ -224,6 +302,7 @@ export function createAgentRunner({
     leaseTimer.unref?.();
 
     const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    const visionUsage = { images: 0, estTokens: 0 }; // alt-text vision: images sent and their estimated input tokens
     let steps = 0; let toolCalls = 0; let stepIndex = 0;
     const proposalIds = []; const draftIds = [];
     const runView = () => ({ _id: runId, projectId, status: 'running', counters: { steps, toolCalls, ...usage }, proposalIds });
@@ -240,10 +319,12 @@ export function createAgentRunner({
     const finish = async (status, reason, extra = {}) => {
       clearTimeout(wallTimer); clearInterval(leaseTimer);
       const at = now();
-      const cost = estimateCostUsd(claimed.model, usage);
+      const estimate = estimateCostUsd(claimed.model, usage);
       const set = {
         status, stopReason: reason, finishedAt: at, expiresAt: runExpiry(at), lease: { holder: null, until: null },
-        counters: { steps, toolCalls, ...usage }, costEstimate: cost,
+        // Token counters and costEstimate.usd are $inc'ed per call by src/services/llm.js; only these two are set here.
+        'counters.steps': steps, 'counters.toolCalls': toolCalls,
+        ...(plan && visionUsage.images ? { 'costPlan.vision': { ...visionUsage } } : {}),
         ...(extra.finalSummary !== undefined ? { finalSummary: trim(extra.finalSummary, 8000) } : {}),
         ...(extra.error ? { error: { code: String(extra.error.code).slice(0, 64), message: String(extra.error.message || '').slice(0, 500) } } : {}),
       };
@@ -252,6 +333,14 @@ export function createAgentRunner({
         .catch((e) => { log('error', 'agent_run_finish_failed', { runId, message: e?.message }); return null; });
       if (done) emit('status', done);
       log('info', 'agent_run_finished', { runId, projectId, status, stopReason: reason, steps, toolCalls, tokens: totalTokens(usage) });
+      if (plan) {
+        const todayUsd = await todaySpendUsd().catch(() => null);
+        log('info', 'agent_run_cost', {
+          runId, model: claimed.model, taskType: plan.taskType, focus: plan.focus, status, steps, toolCalls, ...usage,
+          visionImages: visionUsage.images, visionEstImageTokens: visionUsage.estTokens,
+          usd: estimate.usd, pricingKnown: estimate.pricingKnown, todayUsd,
+        });
+      }
       return done;
     };
 
@@ -273,7 +362,8 @@ export function createAgentRunner({
     };
     const endFor = (reason) => (reason === STOP.CANCELLED ? finish('cancelled', STOP.CANCELLED)
       : reason === STOP.INTERRUPTED ? null
-        : finish('limit_reached', reason));
+        // Cost controls: a run stopped by its step cap is "Partial", with a note on what is kept.
+        : finish('limit_reached', reason, plan && reason === STOP.MAX_STEPS ? { finalSummary: partialSummary(proposalIds.length) } : {}));
 
     try {
       emit('status', { ...runView(), status: 'running' });
@@ -286,15 +376,42 @@ export function createAgentRunner({
         await saveStep({ role: 'system', type: 'error', resultCode: 'CONTEXT_ERROR', isError: true, contentPreview: 'The project or user could not be loaded for this run.' });
         return await finish('failed', STOP.CONTEXT, { error: { code: 'CONTEXT_ERROR', message: 'The project or user could not be loaded.' } });
       }
+      // Cost controls precheck: a task that needs a connection the project lacks stops here, before any model call.
+      if (plan) {
+        const blocked = precheck(plan, ctx);
+        if (blocked) {
+          log('info', 'agent_run_blocked', { runId, projectId, code: blocked.code, taskType: plan.taskType });
+          return await finish('blocked', STOP.PRECHECK, { finalSummary: blocked.summary, error: { code: blocked.code, message: blocked.summary.split('\n')[0] } });
+        }
+      }
       const registry = await getRegistry();
-      const tools = await registry.toAnthropicTools(ctx); // sorted by name: a stable, cacheable prefix
+      // Sorted by name: a stable, cacheable prefix. With cost controls, only the task's tools, and a cache breakpoint on
+      // the last tool definition (tools are byte-identical on every call of the run).
+      let tools = await registry.toAnthropicTools(ctx);
+      if (plan) {
+        tools = selectTools(tools, plan);
+        if (cost?.suggestFirst === true) tools = applySuggestFirst(tools);
+        if (tools.length) tools = tools.map((t, i) => (i === tools.length - 1 ? { ...t, cache_control: { type: 'ephemeral' } } : t));
+      }
+      const sentTools = new Set(tools.map((t) => t.name));
+      const thinkingArgs = plan ? requestThinking({ ...plan, model: claimed.model }) : {};
+      const refs = plan && claimed.task?.kind === 'custom' ? requestRefs(claimed.task.text) : { pages: [], images: [] };
+      const seenCalls = new Set();
       const system = systemBlocks({ cache: true });
       // Earlier turns of this chat (request + final answer only, no tool results), then the new task.
       const history = await loadHistory(claimed);
       const messages = [
         ...history,
-        { role: 'user', content: [{ type: 'text', text: taskMessage(claimed.task, { customTextMaxChars: config.customTextMaxChars, followUp: history.length > 0 }) }] },
+        { role: 'user', content: [
+          { type: 'text', text: taskMessage(claimed.task, { customTextMaxChars: config.customTextMaxChars, followUp: history.length > 0 }) },
+          // The project's own address (server data, never model output): requests often name pages by path only.
+          ...(plan && siteLine(ctx.project?.mainUrl) ? [{ type: 'text', text: siteLine(ctx.project.mainUrl) }] : []),
+          // Connection facts (server data): questions are answered from saved data even when a connection expired.
+          ...(plan ? [{ type: 'text', text: connectionNotes(ctx) }] : []),
+          ...(plan?.taskType === 'simple' ? [{ type: 'text', text: BATCH_HINT }] : []),
+        ] },
       ];
+
       let continuedAfterMaxTokens = false;
 
       for (;;) {
@@ -313,9 +430,12 @@ export function createAgentRunner({
         let response;
         try {
           response = await llm.create({
-            model: claimed.model, system, tools, messages: requestMessages,
+            model: claimed.model, system, tools, messages: requestMessages, ...thinkingArgs,
             maxTokens: limits.maxOutputTokens || config.maxOutputTokens, signal: controller.signal, deadline,
             requestId: `agent-${runId.slice(-8)}-${steps + 1}`,
+            // Central usage log: every attempt of this step is an llm_calls row, and its tokens / cost are $inc'ed
+            // onto this run by src/services/llm.js (the run's totals are the sum of its rows).
+            llmContext: { runId, userId, projectId, purpose: 'agent:step', step: steps + 1 },
           });
         } catch (error) {
           if (controller.signal.aborted) return await endFor(stopReason || STOP.CANCELLED);
@@ -331,8 +451,9 @@ export function createAgentRunner({
           cacheReadTokens: u.cache_read_input_tokens || 0, cacheWriteTokens: u.cache_creation_input_tokens || 0,
         };
         for (const k of Object.keys(delta)) usage[k] += delta[k];
-        await counters.record({ projectId, userId, delta, at: now() }).catch((e) => log('warn', 'agent_usage_record_failed', { runId, message: e?.message }));
-        await Run.updateOne({ _id: oid(runId), 'lease.holder': holder }, { $set: { counters: { steps, toolCalls, ...usage }, costEstimate: estimateCostUsd(claimed.model, usage) } }).catch(() => {});
+        const counted = cost && steps === 1 ? { ...delta, runs: 1 } : delta; // cost controls: the run counts from its first model call
+        await counters.record({ projectId, userId, delta: counted, at: now() }).catch((e) => log('warn', 'agent_usage_record_failed', { runId, message: e?.message }));
+        await Run.updateOne({ _id: oid(runId), 'lease.holder': holder }, { $set: { 'counters.steps': steps, 'counters.toolCalls': toolCalls } }).catch(() => {});
 
         const content = Array.isArray(response?.content) ? response.content : [];
         const tokens = { input: delta.inputTokens, output: delta.outputTokens, cacheRead: delta.cacheReadTokens, cacheWrite: delta.cacheWriteTokens };
@@ -375,8 +496,21 @@ export function createAgentRunner({
         for (const block of toolUses) {
           const halt = limitBeforeToolCall();
           if (halt) return await endFor(halt);
+          // Cost controls: the same tool with the same input a second time means the run is going in circles.
+          if (plan) {
+            const key = stableKey(block.name, block.input);
+            if (seenCalls.has(key)) {
+              await saveStep({ role: 'system', type: 'error', turn: steps, toolName: String(block.name).slice(0, 64), resultCode: 'REPEATED_TOOL_CALL', isError: true, contentPreview: 'The same tool was asked for again with the same input; the run stopped.' });
+              return await finish('limit_reached', STOP.REPEAT_TOOL, { finalSummary: partialSummary(proposalIds.length) });
+            }
+            seenCalls.add(key);
+          }
           const started = Date.now();
-          const result = await registry.runTool(ctx, block.name, block.input);
+          // A registered tool this run was not given: a clear error result for the model, never a crash or a call.
+          let result = registry.has?.(block.name) && !sentTools.has(block.name)
+            ? { isError: true, code: 'TOOL_NOT_AVAILABLE', content: JSON.stringify({ error: { code: 'TOOL_NOT_AVAILABLE', message: 'This tool is not available for this task. Use only the tools you were given.', retryable: false } }) }
+            : await registry.runTool(ctx, block.name, block.input);
+          if (plan) result = trimToolResult(block.name, result, { focus: plan.focus, refs, maxChars: cost.maxToolResultChars });
           toolCalls += 1;
           await counters.record({ projectId, userId, delta: { toolCalls: 1 }, at: now() }).catch(() => {});
           await saveStep({
@@ -384,11 +518,21 @@ export function createAgentRunner({
             resultCode: result.code, isError: result.isError, contentPreview: trim(result.content), durationMs: Date.now() - started,
           });
           if (!result.isError) collectOutputs(block.name, result.content, { proposalIds, draftIds, runId, projectId });
-          results.push({ type: 'tool_result', tool_use_id: block.id, content: result.content, ...(result.isError ? { is_error: true } : {}) });
+          // Alt-text vision: the named images themselves go back with read_page_seo's result (text first, then images).
+          let toolContent = result.content;
+          if (plan && vision && plan.focus === 'alt' && block.name === 'read_page_seo' && !result.isError) {
+            const v = await vision.imageBlocks(ctx, result.content).catch(() => null);
+            if (v?.blocks?.length) {
+              toolContent = [{ type: 'text', text: result.content }, ...v.blocks];
+              visionUsage.images += v.images; visionUsage.estTokens += v.estTokens;
+            }
+            log('info', 'agent_alt_vision', { runId, images: v?.images || 0, estImageTokens: v?.estTokens || 0, skipped: (v?.skipped || []).map((x) => x.reason) });
+          }
+          results.push({ type: 'tool_result', tool_use_id: block.id, content: toolContent, ...(result.isError ? { is_error: true } : {}) });
         }
         messages.push({ role: 'user', content: results });
         if (proposalIds.length || draftIds.length) {
-          await Run.updateOne({ _id: oid(runId), 'lease.holder': holder }, { $addToSet: { proposalIds: { $each: proposalIds.map(oid) }, draftIds: { $each: draftIds.map(oid) } }, $set: { counters: { steps, toolCalls, ...usage } } }).catch(() => {});
+          await Run.updateOne({ _id: oid(runId), 'lease.holder': holder }, { $addToSet: { proposalIds: { $each: proposalIds.map(oid) }, draftIds: { $each: draftIds.map(oid) } }, $set: { 'counters.steps': steps, 'counters.toolCalls': toolCalls } }).catch(() => {});
         }
       }
     } catch (error) {
@@ -500,11 +644,16 @@ export async function getAgentRunner() {
   const base = agentRunConfig();
   const chosen = await chooseAgentLlm(process.env, { log, maxModelAttempts: base.maxModelAttempts });
   const config = chosen.fake ? Object.freeze({ ...base, model: chosen.model }) : base;
+  const costCfg = costControlsConfig(process.env);
+  const cost = costCfg.enabled ? Object.freeze({ ...costCfg, env: process.env, keepModel: chosen.fake }) : null;
+  const vision = cost && costCfg.altTextVision ? (await import('../tools/altVision.js')).createAltVision() : null;
   defaultRunner = createAgentRunner({
     llm: chosen.llm,
     getRegistry: getToolRegistry,
     counters: getUsageCounterService(),
     config,
+    cost,
+    vision,
     log: (level, event, data) => LoggerUtil[level]?.(event, data),
   });
   return defaultRunner;

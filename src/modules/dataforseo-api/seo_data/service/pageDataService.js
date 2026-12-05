@@ -1,4 +1,4 @@
-import { PAGE_DATASETS, MANUAL_REFRESH_COOLDOWN_MS } from '../config.js';
+import { PAGE_DATASETS, MANUAL_REFRESH_COOLDOWN_MS, COLLECT_ON_CREATE } from '../config.js';
 import { mongoRunStore } from './scanRunStore.js';
 import { getDatasetFreshness } from './freshnessService.js';
 import { freshMsOf } from './freshnessPolicy.js';
@@ -130,6 +130,31 @@ export async function refreshPage({ project, userId, page, now = new Date() }, d
     return { accepted: true, joined: Boolean(deduped), scan: toPublicRun(run, { now }) };
   } catch (err) {
     if (err instanceof ScanConflict) return onActive(err.active);
+    throw err;
+  }
+}
+
+/**
+ * The one collection a NEW project gets without anyone asking: its Domain Overview datasets, queued on the same scan queue (and the same
+ * per-project lock) as the user's refresh, so the first visit finds saved data. Only what is missing or out of date is queued (a domain another
+ * project already collected costs nothing), never `force`, and a running scan is left alone. Clicking "Collect data" while it is queued or running
+ * joins it (refreshPage sees a scan that covers the page), so the data is bought once. Never throws for an expected refusal.
+ * Returns { accepted, reason?, scan? }.
+ */
+export async function collectOnCreate({ project, userId = null, now = new Date() }, deps = {}) {
+  const { store = mongoRunStore, describe = getDatasetFreshness, start = startScan, canBuy = hasCredentials, config = COLLECT_ON_CREATE } = deps;
+  if (!config.enabled) return { accepted: false, reason: 'DISABLED' };
+  if (!canBuy()) return { accepted: false, reason: 'UNAVAILABLE' };
+  const page = assertPage(config.page);
+  const { rows, active } = await readRows({ project, userId, page, now }, { store, describe });
+  if (active) return { accepted: false, reason: 'SCAN_IN_PROGRESS', scan: toPublicRun(active, { now }) };
+  const due = rows.filter((r) => r.action !== 'not_needed' && r.state !== 'fresh').map((r) => r.id);
+  if (due.length === 0) return { accepted: false, reason: 'UP_TO_DATE' };
+  try {
+    const { run, deduped } = await start({ project, userId: String(userId || ''), scope: 'dataset', datasets: due, force: false, triggerType: 'auto' });
+    return { accepted: true, joined: Boolean(deduped), scan: toPublicRun(run, { now }) };
+  } catch (err) {
+    if (err instanceof ScanConflict) return { accepted: false, reason: 'SCAN_IN_PROGRESS' };
     throw err;
   }
 }

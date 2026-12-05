@@ -2,7 +2,7 @@
  * SERP device configuration for DataForSEO Google organic rankings.
  *
  * Values verified against the DataForSEO docs for
- * POST /v3/serp/google/organic/live/advanced (device/os/depth behave the same as on live/regular):
+ * POST /v3/serp/google/organic/live/regular (used for rank checks) and live/advanced (device/os/depth behave the same on both):
  *   device: "desktop" | "mobile"  (default "desktop")
  *   os:     desktop -> "windows" | "macos" (default "windows")
  *           mobile  -> "android" | "ios"   (default "android")
@@ -47,17 +47,16 @@ export function resolveSerpDevice(device = DEFAULT_SERP_DEVICE) {
 }
 
 /**
- * Rollout kill-switch for the extra mobile request per keyword scan.
- * ON by default. Any common "off" spelling (false / 0 / off / no / disabled,
- * case- and whitespace-insensitive) turns it off, so a mistyped disable never
- * silently keeps paid mobile requests running. Existing mobile data is kept;
- * it just stops being refreshed.
+ * Switch for the extra mobile request per keyword scan.
+ * OFF by default since 2026-12-04: Odito tracks ONE position per keyword (one desktop-default organic request). Only an explicit
+ * "on" spelling (true / 1 / on / yes / enabled) turns mobile scanning back on, so an unset or mistyped value never starts paid mobile
+ * requests. Existing mobile data and history are kept; they are just no longer refreshed or shown.
  */
-const MOBILE_OFF_VALUES = new Set(['false', '0', 'off', 'no', 'disabled']);
+const MOBILE_ON_VALUES = new Set(['true', '1', 'on', 'yes', 'enabled']);
 
 export function isMobileRankingEnabled(env = process.env) {
   const raw = String(env.KEYWORD_MOBILE_RANKING_ENABLED ?? '').trim().toLowerCase();
-  return !MOBILE_OFF_VALUES.has(raw);
+  return MOBILE_ON_VALUES.has(raw);
 }
 
 /** Small FIFO concurrency limiter (no external dependency). */

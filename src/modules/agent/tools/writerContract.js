@@ -22,10 +22,22 @@
  *   'conflict'   the site refused because the stored value was not the expected one; nothing was written
  *   'refused'    a definite refusal (validation, 4xx, unsupported field, Bridge too old); nothing was written
  *   'uncertain'  the request may have been sent and its outcome is unknown (timeout, dropped connection, 5xx)
+ *   'partial'    the site definitely stored part of the change but not all of it (Wix: the draft was saved, the publish
+ *                failed). The change becomes `executed` with the error, never `verified`.
+ *
+ * Optional writer hooks (used by non-WordPress writers, e.g. Wix):
+ *   platform / requiresBridge:false       the change service skips the Odito SEO Bridge requirement
+ *   buildAfter(before, input)             the full value to store and write, built from the value read (e.g. Wix
+ *                                         replaces a page's whole tag list, so `after` keeps every unrelated tag)
+ *   preflight(site, target)               throws WriterError('refused', ...) when writing now would be unsafe; runs at
+ *                                         propose, execute and reapply, before anything is written
+ *   verifyLive(site, target, value, { previous })
+ *                                         -> { ok, state, observed, ... } what the public page shows; a change is
+ *                                            `verified` only when this is ok (otherwise `executed`, re-checkable)
  * Anything else thrown during a write is treated as 'uncertain': the service never assumes a write did not land.
  */
 
-export const WRITER_ERROR_KINDS = Object.freeze(['conflict', 'refused', 'uncertain']);
+export const WRITER_ERROR_KINDS = Object.freeze(['conflict', 'refused', 'uncertain', 'partial']);
 
 export class WriterError extends Error {
   constructor(kind, code, message, details = {}) {

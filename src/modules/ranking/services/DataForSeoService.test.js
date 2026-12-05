@@ -4,6 +4,7 @@ import axios from 'axios';
 import { DataForSeoService, buildSerpOrganicPayload } from './DataForSeoService.js';
 import { SERP_DEVICES, isMobileRankingEnabled, createLimiter } from './serpDevices.js';
 
+
 /**
  * Device handling for the organic SERP request. axios is mocked: no network
  * and no paid DataForSEO calls.
@@ -18,11 +19,11 @@ const okResponse = (items = []) => ({
 afterEach(() => mock.restoreAll());
 
 describe('buildSerpOrganicPayload', () => {
-  test('defaults to the original desktop configuration', () => {
+  test('the default (desktop) request sends no device / os: DataForSEO defaults to desktop', () => {
     const [p] = buildSerpOrganicPayload('seo tools', 2840, 'en');
     assert.deepEqual(p, {
       keyword: 'seo tools', location_code: 2840, language_code: 'en',
-      depth: 100, device: 'desktop', os: 'windows',
+      depth: 100,
     });
   });
 
@@ -47,13 +48,15 @@ describe('buildSerpOrganicPayload', () => {
 });
 
 describe('DataForSeoService.getSerpOrganic', () => {
-  test('a caller that passes no device still sends the desktop request', async () => {
+  test('a caller that passes no device sends ONE live/regular request at depth 100 with no device param', async () => {
     const post = mock.method(axios, 'post', async () => okResponse());
     await DataForSeoService.getSerpOrganic('kw', 2840, 'en');
+    assert.equal(post.mock.callCount(), 1, 'a successful scan is exactly one request');
     const [url, body] = post.mock.calls[0].arguments;
-    assert.match(url, /serp\/google\/organic\/live\/advanced$/);
-    assert.equal(body[0].device, 'desktop');
-    assert.equal(body[0].os, 'windows');
+    assert.match(url, /serp\/google\/organic\/live\/regular$/);
+    assert.equal(body[0].device, undefined);
+    assert.equal(body[0].os, undefined);
+    assert.equal(body[0].depth, 100);
   });
 
   test('device: mobile sends the mobile configuration', async () => {
@@ -91,8 +94,8 @@ describe('DataForSeoService.getSerpOrganic', () => {
 });
 
 describe('rollout flag and limiter', () => {
-  test('mobile tracking is on by default and "false" turns it off', () => {
-    assert.equal(isMobileRankingEnabled({}), true);
+  test('mobile tracking is OFF by default; only an explicit "true" turns it on', () => {
+    assert.equal(isMobileRankingEnabled({}), false);
     assert.equal(isMobileRankingEnabled({ KEYWORD_MOBILE_RANKING_ENABLED: 'true' }), true);
     assert.equal(isMobileRankingEnabled({ KEYWORD_MOBILE_RANKING_ENABLED: 'false' }), false);
   });
@@ -103,8 +106,11 @@ describe('rollout flag and limiter', () => {
     }
   });
 
-  test('unset, empty and "on" spellings keep it enabled (default on)', () => {
-    for (const v of [undefined, '', 'true', '1', 'on', 'yes']) {
+  test('unset, empty and mistyped values keep it OFF; only "on" spellings enable it', () => {
+    for (const v of [undefined, '', 'ture', 'maybe']) {
+      assert.equal(isMobileRankingEnabled({ KEYWORD_MOBILE_RANKING_ENABLED: v }), false, `"${v}" should keep it off`);
+    }
+    for (const v of ['true', '1', 'on', 'yes', ' TRUE ']) {
       assert.equal(isMobileRankingEnabled({ KEYWORD_MOBILE_RANKING_ENABLED: v }), true, `"${v}" should enable`);
     }
   });
@@ -142,17 +148,34 @@ describe('retry behaviour — bounds the provider requests one scan can generate
     }
   }
 
-  test('a persistent 5xx is tried at most 3 times per device request', async () => {
+  test('a persistent 5xx: the first request + 3 retries (depth 100 -> 30 -> 10 -> 10), then the error', async () => {
     const post = mock.method(axios, 'post', async () => { throw Object.assign(new Error('server error'), { response: { status: 503 } }); });
-    const err = await settle(DataForSeoService.getSerpOrganic('kw', 2840, 'en', { device: 'mobile' }));
-    assert.match(err.message, /failed after 3 attempts/);
-    assert.equal(post.mock.callCount(), 3);
+    const err = await settle(DataForSeoService.getSerpOrganic('kw', 2840, 'en'));
+    assert.match(err.message, /failed after 4 attempts/);
+    assert.equal(post.mock.callCount(), 4);
+    assert.deepEqual(post.mock.calls.map((c) => c.arguments[1][0].depth), [100, 30, 10, 10]);
   });
 
-  test('a timeout/network error (no HTTP response) is also tried at most 3 times', async () => {
+  test('a timeout/network error (no HTTP response) is also retried at most 3 times', async () => {
     const post = mock.method(axios, 'post', async () => { throw Object.assign(new Error('timeout of 90000ms exceeded'), { code: 'ECONNABORTED' }); });
     await settle(DataForSeoService.getSerpOrganic('kw', 2840, 'en'));
-    assert.equal(post.mock.callCount(), 3);
+    assert.equal(post.mock.callCount(), 4);
+  });
+
+  test('retries wait 2 s, 5 s and 10 s', async () => {
+    const delays = [];
+    const realSetTimeout = globalThis.setTimeout;
+    mock.method(globalThis, 'setTimeout', (fn, ms, ...rest) => { if (ms >= 1000) { delays.push(ms); return realSetTimeout(fn, 0, ...rest); } return realSetTimeout(fn, ms, ...rest); });
+    mock.method(axios, 'post', async () => { throw Object.assign(new Error('server error'), { response: { status: 503 } }); });
+    await DataForSeoService.getSerpOrganic('kw', 2840, 'en').catch(() => {});
+    assert.deepEqual(delays, [2000, 5000, 10000]);
+  });
+
+  test('a 50000-range provider code is retried the same way (envelope 50000)', async () => {
+    const post = mock.method(axios, 'post', async () => ({ status: 200, data: { status_code: 50000, status_message: 'Internal Error.', tasks: [] } }));
+    const err = await settle(DataForSeoService.getSerpOrganic('kw', 2840, 'en'));
+    assert.ok(err instanceof Error);
+    assert.equal(post.mock.callCount(), 4);
   });
 
   test('4xx, auth, credit and provider task errors are never retried', async () => {
@@ -169,18 +192,18 @@ describe('retry behaviour — bounds the provider requests one scan can generate
     }
   });
 
-  test('worst case for one keyword scan is 3 attempts x 2 devices = 6 organic requests; a failed mobile device never re-triggers desktop', async () => {
+  test('with mobile explicitly enabled: worst case 4 requests per device, sequential; a failed mobile device never re-triggers desktop', async () => {
     const { scanKeywordDevices } = await import('./deviceSerpScan.js');
     const perDevice = { desktop: 0, mobile: 0 };
     mock.method(axios, 'post', async (_u, payload) => {
-      perDevice[payload[0].device]++;
+      perDevice[payload[0].device ?? 'desktop']++;
       if (payload[0].device === 'mobile') throw Object.assign(new Error('server error'), { response: { status: 503 } });
       return okResponse();
     });
     const res = await settle(scanKeywordDevices({ keyword: 'kw', locationCode: 2840, languageCode: 'en', mobileEnabled: true }));
     assert.equal(perDevice.desktop, 1);
-    assert.equal(perDevice.mobile, 3);
+    assert.equal(perDevice.mobile, 4);
     assert.equal(res.desktop.serpError, null);
-    assert.match(res.mobile.serpError, /failed after 3 attempts/);
+    assert.match(res.mobile.serpError, /failed after 4 attempts/);
   });
 });

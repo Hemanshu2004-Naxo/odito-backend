@@ -92,6 +92,7 @@ import { startAutomationScheduler } from './src/modules/aiCampaign/service/autom
 import { startInvestigationRecoveryScheduler } from './src/modules/ai-investigation/service/recoveryScheduler.js';
 import { startAgentChangeScheduler } from './src/modules/agent/service/changeScheduler.js';
 import { startAgentRunRecoveryScheduler } from './src/modules/agent/service/agentRunRecovery.js';
+import { startWeeklyPlanScheduler } from './src/modules/weekly_tasks/scheduler/weeklyPlanScheduler.js';
 import { startGoogleAioVisibilityScheduler } from './src/modules/ai_visibility/google_aio_visibility/workers/recoveryScheduler.js';
 import { startReviewSnapshotScheduler } from './src/services/businessProfileReviewSnapshotScheduler.js';
 import { startSeoScanWorker } from './src/modules/dataforseo-api/seo_data/worker/seoScanWorker.js';
@@ -104,6 +105,8 @@ import { handleStripeWebhook } from './src/modules/subscription/controller/subsc
 import auth from './src/modules/user/middleware/auth.js';
 import { requireAdmin } from './src/middleware/auth.middleware.js';
 import healthRoutes, { markStartupComplete } from './src/monitoring/healthRoutes.js';
+import { llmRequestContext } from './src/services/llm.js';
+import { ensureLlmUsageIndexes } from './src/services/llmUsageIndexes.js';
 
 
 
@@ -240,6 +243,9 @@ const startServer = async () => {
 
   await connectDB();
 
+  // AI usage log indexes (llm_calls + agent_runs by user); idempotent, not awaited, failures are logged.
+  void ensureLlmUsageIndexes().catch(() => {});
+
   // My Competitors: build + verify the project_competitors unique indexes (they ARE the duplicate / 100-entry guarantees). Not awaited:
   // nothing else waits for it. If it fails the failure is logged and only My Competitors writes answer 503 until it succeeds (it is retried
   // on the next write, so no restart is needed once the data / index problem is fixed). See modules/competitors/service/myCompetitorsService.js.
@@ -314,6 +320,8 @@ const startServer = async () => {
   // upsert), never calls Google, never touches connection status. Opt-out via
   // REVIEW_SNAPSHOT_ENABLED=false.
   startReviewSnapshotScheduler();
+  // Weekly Tasks: pre-plan refresh + weekly plans + email. OFF unless WEEKLY_TASKS_SCHEDULER_ENABLED=true.
+  startWeeklyPlanScheduler();
 
   // SEO scans: the API only QUEUES them (POST /projects/:id/seo-scans); this worker claims and runs them, apart from the request. It stops cleanly on
   // SIGTERM / SIGINT. Set SEO_SCAN_WORKER_EMBEDDED=false to run the workers as separate processes instead (seo_data/worker/seoScanWorkerMain.js).
@@ -491,6 +499,9 @@ const startServer = async () => {
   app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 
+
+  // AI usage log: a Claude / DataForSEO call made while serving a request is attributed to its user and project.
+  app.use(llmRequestContext);
 
   app.use('/api/serp-standard', serpStandardRoutes);
   app.use('/api', routes);

@@ -7,6 +7,7 @@ import mongoose from 'mongoose';
 import { createAgentRunner } from '../service/agentRunner.js';
 import { createUsageCounterService } from '../service/usageCounterService.js';
 import { createAgentLlm } from '../llm/agentLlm.js';
+import { logClaudeCall } from '../../../services/llm.js';
 import { agentRunConfig } from '../config.js';
 import { buildToolContext } from '../tools/context.js';
 import { createToolRegistry } from '../tools/registry.js';
@@ -61,15 +62,15 @@ export function createHarness(o = {}) {
   const tools = [
     ...createReadTools({
       findIssues: async (q) => { readCalls.push(['findIssues', q]); const docs = o.issues || []; return { docs: docs.slice(0, q.limit), total: docs.length }; },
-      findCrawledPage: async () => null,
+      findCrawledPage: o.findCrawledPage || (async () => null),
       wordPressConnection: async () => ({ site_url: 'https://shop.example' }),
       bridge: async () => bridge,
       ...(o.readDeps || {}),
     }),
     ...createProposeTools({
       changeService: async () => changeService,
-      findCrawledPage: async () => null,
-      resolveAttachment: async () => ({ status: 'unsupported', message: 'not in test' }),
+      findCrawledPage: o.findCrawledPage || (async () => null),
+      resolveAttachment: o.resolveAttachment || (async () => ({ status: 'unsupported', message: 'not in test' })),
     }),
   ];
   const changeService = createChangeService({
@@ -103,7 +104,14 @@ export function createHarness(o = {}) {
       requests.push({ ...args, messages: JSON.parse(JSON.stringify(args.messages)), signalAborted: args.signal?.aborted ?? false, signal: args.signal });
       const step = script[i];
       if (!step) throw Object.assign(new Error('SCRIPT_EXHAUSTED'), { claudeErrorCode: 'CLAUDE_HTTP_400' });
-      return step(args, i);
+      // As the real client does (src/services/llm.js): one llm_calls row per attempt, $inc'ed onto the run.
+      let r;
+      try { r = await step(args, i); } catch (e) {
+        await logClaudeCall({ ctx: { ...args.llmContext, attempt: args.attempt }, model: args.model, usage: null, error: e?.claudeErrorCode || 'error' });
+        throw e;
+      }
+      await logClaudeCall({ ctx: { ...args.llmContext, attempt: args.attempt }, model: args.model, usage: r?.usage, requestId: `req_test_${i}` });
+      return r;
     },
   });
 
@@ -118,12 +126,15 @@ export function createHarness(o = {}) {
     loadProjectAndUser: async () => ({ project, user }),
     buildContext: (args) => buildToolContext({
       ...args,
-      loadConnections: async () => ({ wordpress: { connected: true, bridgeInstalled: true, bridgeVersion: '1.7.0' }, searchConsole: { connected: false, siteUrl: null }, businessProfile: { connected: false } }),
+      loadConnections: async () => (o.connections || { wordpress: { connected: true, bridgeInstalled: true, bridgeVersion: '1.7.0' }, searchConsole: { connected: false, siteUrl: null }, businessProfile: { connected: false } }),
     }),
     getAllowance: o.getAllowance || (() => ({ allowed: true, monthlyToolCalls: null, monthlyRuns: null, monthlyTokens: null })),
     emit: (kind, run, extra) => events.push({ kind, runId: String(run._id ?? run.runId), status: run.status, extra }),
     config,
-    log: () => {},
+    // o.cost: turn on the cost controls (agent/costControls.js) for this runner; off by default, as before.
+    cost: o.cost || null,
+    vision: o.vision || null,
+    log: o.log || (() => {}),
     schedule: o.schedule || ((fn) => setImmediate(fn)),
   });
 

@@ -22,11 +22,14 @@
  * user-safe messages; a provider body snippet is never forwarded to clients.
  */
 import { ClaudeCampaignProvider } from '../../../aiCampaign/providers/claudeCampaignProvider.js';
-import { CLAUDE_API_URL, ANTHROPIC_VERSION } from '../../../aiCampaign/constants/generationConfig.js';
+import { ANTHROPIC_VERSION } from '../../../aiCampaign/constants/generationConfig.js';
+import { streamClaude } from '../../../../services/llm.js';
 import { STRATEGY_MODEL, STRATEGY_TIMEOUT_MS, STRATEGY_MAX_OUTPUT_TOKENS, STRATEGY_PROVIDER_RETRIES, STREAM_ENABLED, STREAM_IDLE_TIMEOUT_MS } from './strategyConfig.js';
 import { STRATEGY_TOOL_NAME, buildStrategyToolSchema } from './strategyOutputSchema.js';
 import { CALENDAR_MODEL, CALENDAR_MAX_OUTPUT_TOKENS, CALENDAR_TIMEOUT_MS, CALENDAR_PROVIDER_RETRIES } from '../calendar/calendarConfig.js';
 import { CALENDAR_TOOL_NAME } from '../calendar/calendarOutputSchema.js';
+import { recordSocialAiCall } from './socialAiCallLog.js';
+import { isAllowedModel } from '../../../../config/llmModels.js';
 
 function providerError(code, extra = {}) {
   const err = new Error(code);
@@ -47,14 +50,18 @@ export class ClaudeStrategyProvider extends ClaudeCampaignProvider {
    */
   async generateStructured({ system, user, tool, model = STRATEGY_MODEL, maxTokens = STRATEGY_MAX_OUTPUT_TOKENS, timeoutMs = STRATEGY_TIMEOUT_MS, retries = STRATEGY_PROVIDER_RETRIES }) {
     if (!this.isAvailable()) throw providerError('CLAUDE_NOT_CONFIGURED');
+    // Model policy: only Claude Sonnet / Haiku are ever sent (config/llmModels.js). No request, no retry.
+    if (!isAllowedModel(model)) throw providerError('CLAUDE_MODEL_NOT_ALLOWED', { model: String(model || '').slice(0, 100) });
 
     let attempt = 0;
     let lastError = null;
     while (attempt < 1 + retries) {
       attempt += 1;
+      const started = Date.now();
       try {
-        const started = Date.now();
-        const data = await this._callApiFor({ system, user, tool, model, maxTokens, timeoutMs });
+        const data = await this._callApiFor({ system, user, tool, model, maxTokens, timeoutMs, purpose: `social:${tool.name}`, attempt });
+        // Cost tracking: one record per billed call (model, purpose, tokens, estimated cost). Never blocks or throws.
+        this._record({ model: data.model || model, purpose: tool.name, usage: data.usage, ok: true, attempt, durationMs: Date.now() - started });
         return {
           parsed: this._extractToolInput(data, tool.name),
           usage: { inputTokens: data.usage?.input_tokens || 0, outputTokens: data.usage?.output_tokens || 0 },
@@ -64,12 +71,22 @@ export class ClaudeStrategyProvider extends ClaudeCampaignProvider {
         };
       } catch (error) {
         lastError = error;
+        // A failed call is recorded too (a cut-off answer was still billed: its usage rides on the error).
+        if (error?.provider === 'CLAUDE' && !error.recorded) {
+          this._record({ model: error.model || model, purpose: tool.name, usage: error.usage, ok: false, errorCode: error.code, attempt, durationMs: Date.now() - started });
+        }
         const delay = this.retryDelayFor(error, attempt);
         if (delay == null || attempt >= 1 + retries) throw error;
         await new Promise((r) => setTimeout(r, delay));
       }
     }
     throw lastError || providerError('CLAUDE_BAD_OUTPUT');
+  }
+
+  /** @private Fire-and-forget call record (tests replace `recordCall`). */
+  _record(call) {
+    const record = this.recordCall || recordSocialAiCall;
+    Promise.resolve().then(() => record(call)).catch(() => {});
   }
 
   /** The AI Strategy call: the strategy tool with the strategy budget. */
@@ -107,7 +124,7 @@ export class ClaudeStrategyProvider extends ClaudeCampaignProvider {
    * The result has the same shape a non-streamed response has, so nothing downstream changes. A response that is not an
    * event stream (a proxy, a test double) is read as plain JSON.
    */
-  async _callApiFor({ system, user, tool, model, maxTokens, timeoutMs }) {
+  async _callApiFor({ system, user, tool, model, maxTokens, timeoutMs, purpose = `social:${tool?.name}`, attempt = 1 }) {
     const controller = new AbortController();
     let abortReason = 'total';
     const abort = (reason) => { abortReason = reason; controller.abort(); };
@@ -117,18 +134,17 @@ export class ClaudeStrategyProvider extends ClaudeCampaignProvider {
     const done = () => { clearTimeout(totalTimer); clearTimeout(idleTimer); };
     try {
       armIdle();
-      const res = await fetch(CLAUDE_API_URL, {
-        method: 'POST',
+      // Central usage log (src/services/llm.js): the row is written when the stream ends, with its final usage.
+      const res = await streamClaude({
+        model,
+        max_tokens: maxTokens,
+        ...(STREAM_ENABLED ? { stream: true } : {}),
+        system,
+        messages: [{ role: 'user', content: user }],
+        tools: [{ name: tool.name, description: tool.description, input_schema: tool.schema }],
+        tool_choice: { type: 'tool', name: tool.name },
+      }, { purpose, attempt }, {
         headers: { 'content-type': 'application/json', 'x-api-key': this._getApiKey(), 'anthropic-version': ANTHROPIC_VERSION },
-        body: JSON.stringify({
-          model,
-          max_tokens: maxTokens,
-          ...(STREAM_ENABLED ? { stream: true } : {}),
-          system,
-          messages: [{ role: 'user', content: user }],
-          tools: [{ name: tool.name, description: tool.description, input_schema: tool.schema }],
-          tool_choice: { type: 'tool', name: tool.name },
-        }),
         signal: controller.signal,
       });
 
@@ -141,7 +157,7 @@ export class ClaudeStrategyProvider extends ClaudeCampaignProvider {
       }
       const isStream = /text\/event-stream/i.test(res.headers?.get?.('content-type') || '');
       const data = isStream ? await this._readStream(res, armIdle, controller.signal) : await res.json();
-      if (data.stop_reason === 'max_tokens') throw providerError('CLAUDE_BAD_OUTPUT', { reason: 'max_tokens_truncated' });
+      if (data.stop_reason === 'max_tokens') throw providerError('CLAUDE_BAD_OUTPUT', { reason: 'max_tokens_truncated', usage: data.usage, model: data.model || model });
       return data;
     } catch (error) {
       if (error.code && String(error.code).startsWith('CLAUDE_')) throw error;
@@ -179,6 +195,8 @@ export class ClaudeStrategyProvider extends ClaudeCampaignProvider {
         case 'message_start':
           message.model = event.message?.model || null;
           message.usage.input_tokens = event.message?.usage?.input_tokens || 0;
+          message.usage.cache_read_input_tokens = event.message?.usage?.cache_read_input_tokens || 0;
+          message.usage.cache_creation_input_tokens = event.message?.usage?.cache_creation_input_tokens || 0;
           break;
         case 'content_block_start':
           message.content[event.index] = { ...event.content_block, ...(event.content_block?.type === 'tool_use' ? { input: {} } : {}) };

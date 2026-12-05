@@ -20,6 +20,9 @@ import { organicItems, organicItem, localPack, serpResponse } from '../services/
  */
 
 const MARK = `serp-std-${Date.now()}`;
+// A THROWAWAY database on MONGO_URI's server (dropped afterwards), never the database MONGO_URI names: that is the dev database, where a
+// running backend's Standard worker (real DataForSEO client) would claim these tasks, and where beforeEach would erase real tasks.
+const DB = `odito_test_serp_standard_${process.pid}_${Date.now()}`;
 let mongoAvailable = false;
 let dfs; let seq = 0;
 const kw = (n) => `${MARK} keyword ${n}`;
@@ -84,18 +87,20 @@ async function drive(done, { max = 80 } = {}) {
 }
 
 before(async () => {
-  try { await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 1500 }); mongoAvailable = true; } catch { /* skipped below */ }
+  const uri = process.env.MONGO_URI || 'mongodb://localhost:27017';
+  if (/oditoai\.com/i.test(uri)) return; // never against production
+  try { await mongoose.connect(uri, { dbName: DB, serverSelectionTimeoutMS: 1500 }); mongoAvailable = true; } catch { /* skipped below */ }
 });
 after(async () => {
   if (mongoAvailable) {
-    await SerpStandardTask.deleteMany({ keyword: new RegExp(MARK) });
-    await SerpStandardControl.deleteMany({});
+    await mongoose.connection.dropDatabase();
     await mongoose.connection.close();
   }
 });
 beforeEach(async () => {
   dfs = simulatedDfs(); cfgOverride = {}; seq += 1;
   if (!mongoAvailable) return;
+  assert.equal(mongoose.connection.db.databaseName, DB, 'only ever clears the throwaway database');
   await SerpStandardTask.deleteMany({});
   await SerpStandardControl.deleteMany({});
   service = makeService();
@@ -419,6 +424,24 @@ describe('duplicates, independence, queue, breaker', () => {
     assert.equal(otherDevice.reused, null, 'a different device is a different question');
   });
 
+  test('reuse never hands back a stepped-down answer: a completed task that ended at depth 10 is not reused for a depth-100 request', async (t) => {
+    if (!mongoAvailable) return t.skip('MongoDB not available');
+    const first = (await request(1)).task;
+    await service.submitDue();
+    dfs.finish((await doc(first._id)).dfsTaskId, serpTask(organicItems(10)));
+    await drive(async () => (await doc(first._id)).status === 'completed');
+    // As if it had stepped down 100 -> 30 -> 10 after provider failures: same logical request (depth 100), answer covers 10 results.
+    await SerpStandardTask.updateOne({ _id: first._id }, { $set: { stepDepth: 10 } });
+    const again = await request(1);
+    assert.equal(again.reused, null, 'a fresh task, not the depth-10 answer');
+    assert.notEqual(String(again.task._id), String(first._id));
+    assert.equal(again.task.depth, 100);
+    // A completed answer at the full depth is still reused.
+    await SerpStandardTask.updateOne({ _id: first._id }, { $set: { stepDepth: 100 } });
+    await SerpStandardTask.deleteOne({ _id: again.task._id });
+    assert.equal((await request(1)).reused, 'completed');
+  });
+
   test('20/21. Desktop and Mobile keep independent results and failures: one device failing does not touch the other', async (t) => {
     if (!mongoAvailable) return t.skip('MongoDB not available');
     cfgOverride = { maxAttempts: 1, stepDown: false }; // this case is about the final failure itself, not the depth step-down
@@ -441,7 +464,11 @@ describe('duplicates, independence, queue, breaker', () => {
 
   test('22/23. the circuit breaker opens on a failing provider, stops submissions, then probes with a small batch', async (t) => {
     if (!mongoAvailable) return t.skip('MongoDB not available');
-    cfgOverride = { breakerWindow: 4, breakerMinFailures: 2, maxAttempts: 1, breakerOpenMs: 120 };
+    // The open window is ended by moving the service's clock, not by sleeping: with a 120 ms window and a real sleep, the ten requests below
+    // (~160 ms on a dev machine) outlasted the window, so the breaker was already half-open when "breaker_open" was asserted.
+    let offsetMs = 0;
+    service = makeService({ now: () => new Date(Date.now() + offsetMs) });
+    cfgOverride = { breakerWindow: 4, breakerMinFailures: 2, maxAttempts: 1, breakerOpenMs: 60_000 };
     const ids = [];
     for (const n of [1, 2]) ids.push((await request(n)).task._id);
     await service.submitDue();
@@ -453,7 +480,7 @@ describe('duplicates, independence, queue, breaker', () => {
     const posts = dfs.calls.post;
     assert.equal((await service.submitDue()).skipped, 'breaker_open');
     assert.equal(dfs.calls.post, posts, 'nothing is bought while it is open');
-    await new Promise((r) => setTimeout(r, 160));
+    offsetMs = 60_001; // the open window has passed
     const probe = await service.submitDue();
     assert.equal(probe.submitted, 5, 'half-open: only a probe batch');
     assert.equal((await service.breakerState()).probing, true);

@@ -76,6 +76,10 @@ const CASCADE_REGISTRY = [
   { category: 'tasks', collection: 'agent_runs', field: 'projectId' },
   { category: 'tasks', collection: 'agent_run_steps', field: 'projectId' },
   { category: 'tasks', collection: 'agent_usage_counters', field: 'projectId' },
+  { category: 'tasks', collection: 'weekly_plans', field: 'projectId' },
+  { category: 'tasks', collection: 'weekly_tasks', field: 'projectId' },
+  { category: 'tasks', collection: 'task_events', field: 'projectId' },
+  { category: 'tasks', collection: 'weekly_task_settings', field: 'projectId' },
 
   // 6. Audit history
   { category: 'audit_history', collection: 'audit_runs', field: 'projectId' },

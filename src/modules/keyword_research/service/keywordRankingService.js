@@ -7,12 +7,17 @@
 
 import { DataForSeoService }    from '../../ranking/services/DataForSeoService.js';
 import { RankingParserService }  from '../../ranking/services/RankingParserService.js';
-import { scanKeywordDevices, buildDeviceResult } from '../../ranking/services/deviceSerpScan.js';
+import { scanKeywordPosition, buildDeviceResult } from '../../ranking/services/deviceSerpScan.js';
+import { createLimiter } from '../../ranking/services/serpDevices.js';
+
+/** Keywords scanned at once by one ranking check. */
+const RANK_CHECK_CONCURRENCY = 2;
 import SeoRanking        from '../../app_user/model/SeoRanking.js';
 import SeoProject        from '../../app_user/model/SeoProject.js';
 import { COUNTRY_TO_LOCATION_CODE } from '../../../services/dataforseoLocationService.js';
 import { resolveLocalLocationCode } from '../../../services/localLocationResolver.js';
 import { ValidationError } from '../../../utils/ErrorUtil.js';
+import { withLlmContext } from '../../../services/llm.js';
 
 class KeywordRankingService {
   /**
@@ -20,7 +25,12 @@ class KeywordRankingService {
    * @param {Object} params - { userId, projectId, domain, keywords, language }
    * @returns {Object} Created ranking document
    */
-  async checkKeywordRankings({ userId, projectId, domain, keywords, language = 'en' }) {
+  async checkKeywordRankings(args) {
+    // usage log: the SERP requests below are charged to this project / user
+    return withLlmContext({ userId: args?.userId, projectId: args?.projectId }, () => this.checkKeywordRankingsInner(args));
+  }
+
+  async checkKeywordRankingsInner({ userId, projectId, domain, keywords, language = 'en' }) {
     try {
       // No blind US default here — see resolveLocationForProject() below.
       // A project whose location genuinely cannot be resolved must fail
@@ -116,12 +126,11 @@ class KeywordRankingService {
   }
 
   /**
-   * Check rankings for multiple keywords via DataForSEO organic SERP, for
-   * desktop and (unless disabled) mobile. Each device is independent: a failed
-   * device is reported via scan_error / mobile.scan_error — it is NEVER folded
+   * Check rankings for multiple keywords via DataForSEO organic SERP: ONE request per keyword (the position), at most
+   * RANK_CHECK_CONCURRENCY keywords at once, no mobile request. A failed scan is reported via scan_error — it is NEVER folded
    * into rank:null (which means "checked, not found").
    *
-   * @returns {Array<{ keyword, rank, found, scan_error, mobile? }>}
+   * @returns {Array<{ keyword, rank, found, scan_error }>}
    */
   async callRankingWorker({ domain, keywords, locationCode, language }) {
     const cleanDomain = RankingParserService.normalizeDomain(domain);
@@ -129,23 +138,18 @@ class KeywordRankingService {
 
     console.log(`[KEYWORD_RANKING] Fetching SERP for ${keywords.length} keywords | domain="${cleanDomain}" | loc=${locationCode}`);
 
+    const limit = createLimiter(RANK_CHECK_CONCURRENCY);
     const results = await Promise.all(
-      keywords.map(async keyword => {
-        const { desktop, mobile } = await scanKeywordDevices({ keyword, locationCode, languageCode: langCode, cleanDomain });
-        const d = buildDeviceResult(desktop, cleanDomain);
-        const m = buildDeviceResult(mobile, cleanDomain);
+      keywords.map(keyword => limit(async () => {
+        const scan = await scanKeywordPosition({ keyword, locationCode, languageCode: langCode, cleanDomain, context: { trigger: 'manual_check' } });
+        const d = buildDeviceResult(scan, cleanDomain);
         return {
           keyword,
           rank:       d.scan_error ? null : d.best_rank,
           found:      !d.scan_error && d.best_rank !== null,
           scan_error: d.scan_error,
-          ...(m ? { mobile: {
-            rank:       m.scan_error ? null : m.best_rank,
-            found:      !m.scan_error && m.best_rank !== null,
-            scan_error: m.scan_error,
-          } } : {}),
         };
-      })
+      }))
     );
 
     return results;

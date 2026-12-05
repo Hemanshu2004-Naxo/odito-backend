@@ -46,10 +46,10 @@ describe('task-level 40101 handling', () => {
   test('retry exhaustion: persistent 40101 stops at the attempt limit and surfaces the provider error with attempts', async () => {
     const post = mock.method(axios, 'post', async () => task40101());
     const err = await settle(DataForSeoService.getSerpOrganic('kw', 2840, 'en', { device: 'mobile' }));
-    assert.equal(post.mock.callCount(), 3);
+    assert.equal(post.mock.callCount(), 4, '1 request + 3 retries');
     assert.match(err.message, /Internal SE Server Error/);
     assert.equal(err.taskStatusCode, 40101);
-    assert.equal(err.attempts, 3);
+    assert.equal(err.attempts, 4);
     assert.equal(err.retryExhausted, true);
   });
 
@@ -95,15 +95,15 @@ describe('desktop / mobile independence under 40101', () => {
   test('desktop 40101 (persistent) while mobile succeeds: mobile result intact, desktop carries the error and attempts', async () => {
     const perDevice = { desktop: 0, mobile: 0 };
     mock.method(axios, 'post', async (_u, body) => {
-      perDevice[body[0].device]++;
-      return body[0].device === 'desktop' ? task40101() : ok(organic(9, 'site.com'));
+      perDevice[body[0].device ?? 'desktop']++;
+      return (body[0].device ?? 'desktop') === 'desktop' ? task40101() : ok(organic(9, 'site.com'));
     });
     const { desktop, mobile } = await settle(scan());
     assert.equal(perDevice.mobile, 1, 'the successful device is requested once and never re-requested');
-    assert.equal(perDevice.desktop, 3);
+    assert.equal(perDevice.desktop, 4);
     const d = buildDeviceResult(desktop, 'site.com'), m = buildDeviceResult(mobile, 'site.com');
     assert.match(d.scan_error, /Internal SE Server Error/);
-    assert.equal(d.attempts, 3);
+    assert.equal(d.attempts, 4);
     assert.equal(m.scan_error, null);
     assert.equal(m.best_rank, 9);
     assert.equal(m.attempts, 1);

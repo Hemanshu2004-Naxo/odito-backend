@@ -3,6 +3,8 @@ import { DataForSeoService } from '../services/DataForSeoService.js';
 import { resolveSerpDepth } from '../services/serpDevices.js';
 import { resolveKeywordDepth } from '../services/serpStepDown.js';
 import { registerStandardDelivery, deviceScanFromTask } from './serpStandardDelivery.js';
+import { ORGANIC_OUTCOMES } from '../services/serpResponseOutcome.js';
+import { withLlmContext } from '../../../services/llm.js';
 
 /**
  * Standard-first organic scan of ONE device for a saved keyword (Rescan, Add keyword, background).
@@ -22,7 +24,12 @@ registerStandardDelivery();
 
 const MANUAL_TRIGGERS = new Set(['manual_rescan', 'manual_add']);
 
-export async function scanDeviceStandardFirst({
+export async function scanDeviceStandardFirst(args) {
+  // usage log: a Live request made here is charged to the subscribing keyword row's project / user (weekly pre-refresh calls this directly)
+  return withLlmContext({ projectId: args?.subscriber?.projectId, userId: args?.subscriber?.userId }, () => scanDeviceStandardFirstInner(args));
+}
+
+async function scanDeviceStandardFirstInner({
   keyword, locationCode, languageCode, device, trigger = 'background', subscriber, brandName = null,
   service = getStandardService(),
   liveFetch = (ctx) => DataForSeoService.getSerpOrganic(keyword, locationCode, languageCode, { device, context: ctx }),
@@ -30,6 +37,8 @@ export async function scanDeviceStandardFirst({
   const manual = MANUAL_TRIGGERS.has(trigger);
   const depth = resolveKeywordDepth(keyword, resolveSerpDepth(), process.env, { brandName });
   const startedAt = Date.now();
+  // Request time of this scan, stored on the device scan: an answer to an OLDER request can never replace this one (mergeSingleKeywordRescan).
+  const requested_at = new Date(startedAt);
   let task;
   try {
     ({ task } = await service.requestTask({
@@ -39,12 +48,13 @@ export async function scanDeviceStandardFirst({
   } catch (err) {
     // The task store is unavailable: a user's scan can still try Live once; a background scan reports the failure.
     console.error(`[SERP_STANDARD_FIRST] device=${device} | keyword="${keyword}" | could not record the Standard task: ${err.message}`);
-    if (!manual) return { device, serpData: null, serpError: err.message, attempts: 0, serpMeta: null, scanParams: null, scanned_at: new Date() };
+    if (!manual) return { device, serpData: null, serpError: err.message, attempts: 0, serpMeta: null, scanParams: null, scanned_at: new Date(), requested_at };
   }
   if (task?.status === 'completed') {
     // A background request reused a recently completed identical task (no second purchase): answer from it now.
     if (subscriber) await service.unsubscribe(task._id, subscriber).catch(() => {});
-    return deviceScanFromTask(task);
+    // The answer belongs to the request that created that task, so it is ordered by that request's time.
+    return { ...deviceScanFromTask(task), requested_at: task.createdAt ? new Date(task.createdAt) : requested_at };
   }
   // Submit now instead of waiting for the next worker tick, so the Standard task and the Live request really start together.
   // Awaited before returning (it runs alongside the Live request, which takes longer than a task_post, so it adds no latency).
@@ -57,17 +67,26 @@ export async function scanDeviceStandardFirst({
       // ONE Live request at the configured depth (maxSteps 1: no step-down, no Standard step - the task above is the fallback).
       const data = await liveFetch({ trigger: 'manual_rescan', maxSteps: 1, ...(brandName ? { brandName } : {}) });
       await kick;
-      if (task && subscriber) await service.unsubscribe(task._id, subscriber).catch(() => {});
-      console.log(`[SERP_STANDARD_FIRST] device=${device} | keyword="${keyword}" | live fast path answered in ${Date.now() - startedAt}ms | standardTask=${task?._id ?? 'none'} keeps running, not delivered to this row`);
+      // A partial live answer (40106: only some result pages came back) is shown now, but the row stays subscribed: the Standard task's
+      // complete answer replaces it when that task ends.
+      const partial = data?.dfsSerpMeta?.outcome === ORGANIC_OUTCOMES.PARTIAL;
+      if (partial && task && subscriber) {
+        console.log(`[SERP_STANDARD_FIRST] device=${device} | keyword="${keyword}" | live answer partial (40106) in ${Date.now() - startedAt}ms | staying subscribed to standardTask=${task._id}`);
+      } else {
+        if (task && subscriber) await service.unsubscribe(task._id, subscriber).catch(() => {});
+        console.log(`[SERP_STANDARD_FIRST] device=${device} | keyword="${keyword}" | live fast path answered in ${Date.now() - startedAt}ms | standardTask=${task?._id ?? 'none'} keeps running, not delivered to this row`);
+      }
       return {
         device, serpData: data, serpError: null, attempts: data?.dfsAttempts ?? 1, serpMeta: data?.dfsSerpMeta ?? null,
-        scanParams: data?.dfsScanParams ?? null, scanned_at: new Date(), via: 'live',
+        scanParams: data?.dfsScanParams ?? null, scanned_at: new Date(), via: 'live', requested_at,
+        // Still subscribed after a partial answer: the device scan records which task's complete answer may replace it.
+        ...(partial && task && subscriber ? { awaiting_task_id: String(task._id) } : {}),
       };
     } catch (err) {
-      if (!task) return { device, serpData: null, serpError: err.message, attempts: err.attempts ?? 1, serpMeta: err.serpMeta ?? null, scanParams: err.scanParams ?? null, scanned_at: new Date() };
+      if (!task) return { device, serpData: null, serpError: err.message, attempts: err.attempts ?? 1, serpMeta: err.serpMeta ?? null, scanParams: err.scanParams ?? null, scanned_at: new Date(), requested_at };
       console.warn(`[SERP_STANDARD_FIRST] device=${device} | keyword="${keyword}" | live fast path failed (${err.taskStatusCode ?? err.code ?? 'error'}: ${String(err.message).slice(0, 120)}) | status=pending | waiting for standardTask=${task._id}`);
     }
   }
   await kick;
-  return { device, serpData: null, serpError: null, attempts: 0, serpMeta: null, scanParams: null, scanned_at: new Date(), pending: { taskId: String(task._id), since: new Date() } };
+  return { device, serpData: null, serpError: null, attempts: 0, serpMeta: null, scanParams: null, scanned_at: new Date(), requested_at, pending: { taskId: String(task._id), since: new Date() } };
 }

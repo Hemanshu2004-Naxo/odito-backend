@@ -100,7 +100,7 @@ describe('1. every tool call goes through runTool and nothing else', () => {
   test('every v1 tool is registered once, with a strict schema', () => {
     const names = TOOL_DEFINITIONS.map((d) => d.name);
     assert.equal(new Set(names).size, names.length);
-    assert.deepEqual(names.sort(), ['draft_review_reply', 'list_datasets', 'propose_canonical', 'propose_faq_schema', 'propose_image_alt', 'propose_meta_description', 'propose_meta_title', 'query_dataset', 'read_index_status', 'read_issues', 'read_page_seo', 'read_reviews', 'read_search_console', 'summarize_dataset']);
+    assert.deepEqual(names.sort(), ['draft_review_reply', 'list_datasets', 'propose_canonical', 'propose_faq_schema', 'propose_image_alt', 'propose_meta_description', 'propose_meta_title', 'query_dataset', 'read_crawled_page', 'read_index_status', 'read_issues', 'read_page_seo', 'read_reviews', 'read_search_console', 'suggest_change', 'summarize_dataset']);
     for (const d of TOOL_DEFINITIONS) assert.equal(d.inputSchema.additionalProperties, false, d.name);
   });
 });
@@ -208,6 +208,8 @@ describe('4. results are whitelisted and site text is wrapped (every tool)', () 
   const EXPECTED_SITE_TEXT = {
     read_issues: ['issues[].issue_message', 'issues[].detected_value', 'issues[].expected_value'],
     read_page_seo: ['title', 'metaDescription', 'canonical', 'faqPairs[].question', 'faqPairs[].answer', 'images[].alt'],
+    read_crawled_page: ['title', 'metaDescription', 'canonical', 'headings[]', 'text', 'images[].alt'],
+    suggest_change: ['currentValue'],
     read_search_console: ['rows[].key'],
     read_index_status: ['coverageState', 'googleCanonical', 'userCanonical'],
     read_reviews: ['reviews[].text'],

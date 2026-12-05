@@ -1,5 +1,5 @@
 /**
- * What a Google Organic SERP (live/advanced) response actually contains, and what the ranking pipeline may do with it.
+ * What a Google Organic SERP (live/regular or task_get/regular; older live/advanced answers read the same) response actually contains, and what the ranking pipeline may do with it.
  *
  * Pure — no I/O. Used by DataForSeoService.getSerpOrganic to decide whether a response is usable and to log a sanitized
  * shape (never credentials, never SERP content beyond item types and counts).

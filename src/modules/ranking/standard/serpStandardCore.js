@@ -58,7 +58,7 @@ export function classifyPostItem(item) {
 }
 
 /**
- * How one task_get/advanced answer is to be treated:
+ * How one task_get/regular answer is to be treated (the task-level status_code, checked before any result is parsed):
  *   ready      the task completed: 20000, or the completed-with-caveat 40102 (no results) / 40106 (partial); its data may be used
  *   pending    40601 / 40602: not finished yet (poll later)
  *   retryable  40101 / 40103 / 5xxxx: the provider gave up after its own retries; Odito-level recovery may resubmit later

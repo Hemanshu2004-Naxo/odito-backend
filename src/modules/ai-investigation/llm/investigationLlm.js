@@ -6,6 +6,7 @@
  */
 
 import claudeService from '../../recommendations/service/claudeService.js';
+import { investigation as investigationModel } from '../../../config/llmModels.js';
 
 export const LLM_ERROR = Object.freeze({
   NOT_CONFIGURED: 'LLM_NOT_CONFIGURED',
@@ -34,7 +35,7 @@ export const claudeInvestigationLlm = {
   async complete({ system, user, maxTokens = MAX_TOKENS }) {
     if (!claudeService.isAvailable()) throw new LlmError(LLM_ERROR.NOT_CONFIGURED, 'The AI provider is not configured.');
     try {
-      const response = await claudeService._callAPI(user, maxTokens, `inv-${Date.now().toString(36)}`, { system });
+      const response = await claudeService._callAPI(user, maxTokens, `inv-${Date.now().toString(36)}`, { system, model: investigationModel(), purpose: 'investigation:complete' });
       const block = (response.content || []).find((c) => c.type === 'text');
       if (!block?.text) throw new LlmError(LLM_ERROR.EMPTY, 'The AI provider returned no text.');
       if (response.stop_reason === 'max_tokens') throw new LlmError(LLM_ERROR.TRUNCATED, 'The AI answer was cut off.');

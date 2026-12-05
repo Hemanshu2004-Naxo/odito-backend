@@ -23,9 +23,9 @@ export function buildClaudeRequest({ question, countryIso = null, config = getCl
     user_prompt: prompt,
     model_name: config.modelName,
     max_output_tokens: config.maxOutputTokens,
-    temperature: config.temperature,
     web_search: Boolean(config.webSearch),
   };
+  if (config.temperature != null) body.temperature = config.temperature;
   const iso = typeof countryIso === 'string' ? countryIso.trim().toUpperCase() : '';
   if (config.webSearch && COUNTRY.test(iso)) body.web_search_country_iso_code = iso;
   return body;

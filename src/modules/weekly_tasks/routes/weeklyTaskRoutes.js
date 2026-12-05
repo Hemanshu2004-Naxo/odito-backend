@@ -1,0 +1,47 @@
+import express from 'express';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import auth from '../../user/middleware/auth.js';
+import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
+import {
+  getCurrentPlan, listPlans, generateNow, getTask, previewTask, approveTask, applyTask, undoTask, markTaskDone, unmarkTask,
+  skipTask, snoozeTask, agentHandoff, getSettings, putSettings, getPlan,
+} from '../controller/weeklyTaskController.js';
+
+/**
+ * Weekly Tasks routes, mounted at /api/projects (same as the agent routers). `auth` is attached per route, never with
+ * router.use(auth), because several routers share the /projects prefix. validateProjectAccess() checks :projectId's
+ * owner; handlers use req.projectId only.
+ *
+ * Limits per user: writes (preview/approve/apply/undo/mark) 20 per 15 min — the same budget as the agent and Task fix
+ * routes; generate 10 per hour. Per-SITE write limits live in the service (task_events counts).
+ */
+const keyGenerator = (req) => String(req.user?._id || req.user?.id || ipKeyGenerator(req.ip));
+const writeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false, keyGenerator,
+  message: { success: false, message: 'Too many task actions. Please try again shortly.', code: 'RATE_LIMITED' },
+});
+const generateLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false, keyGenerator,
+  message: { success: false, message: 'Too many plan requests. Please try again later.', code: 'RATE_LIMITED' },
+});
+
+const router = express.Router();
+
+router.get('/:projectId/weekly-plans/current', auth, validateProjectAccess(), getCurrentPlan);
+router.get('/:projectId/weekly-plans', auth, validateProjectAccess(), listPlans);
+router.post('/:projectId/weekly-plans/generate', auth, generateLimiter, validateProjectAccess(), generateNow);
+router.get('/:projectId/weekly-plans/:planId', auth, validateProjectAccess(), getPlan);
+router.get('/:projectId/weekly-tasks/:taskId', auth, validateProjectAccess(), getTask);
+router.post('/:projectId/weekly-tasks/:taskId/preview', auth, writeLimiter, validateProjectAccess(), previewTask);
+router.post('/:projectId/weekly-tasks/:taskId/approve', auth, writeLimiter, validateProjectAccess(), approveTask);
+router.post('/:projectId/weekly-tasks/:taskId/apply', auth, writeLimiter, validateProjectAccess(), applyTask);
+router.post('/:projectId/weekly-tasks/:taskId/undo', auth, writeLimiter, validateProjectAccess(), undoTask);
+router.post('/:projectId/weekly-tasks/:taskId/mark-done', auth, writeLimiter, validateProjectAccess(), markTaskDone);
+router.post('/:projectId/weekly-tasks/:taskId/unmark', auth, writeLimiter, validateProjectAccess(), unmarkTask);
+router.post('/:projectId/weekly-tasks/:taskId/skip', auth, writeLimiter, validateProjectAccess(), skipTask);
+router.post('/:projectId/weekly-tasks/:taskId/snooze', auth, writeLimiter, validateProjectAccess(), snoozeTask);
+router.post('/:projectId/weekly-tasks/:taskId/agent', auth, writeLimiter, validateProjectAccess(), agentHandoff);
+router.get('/:projectId/weekly-settings', auth, validateProjectAccess(), getSettings);
+router.put('/:projectId/weekly-settings', auth, writeLimiter, validateProjectAccess(), putSettings);
+
+export default router;

@@ -6,7 +6,8 @@ import { createReadTools } from './readTools.js';
 import { createProposeTools } from './proposeTools.js';
 import { createDraftTools } from './draftTools.js';
 import { createDataTools } from './dataTools.js';
+import { createSuggestTools } from './suggestTools.js';
 
-export const TOOL_DEFINITIONS = Object.freeze([...createReadTools(), ...createProposeTools(), ...createDraftTools(), ...createDataTools()]);
+export const TOOL_DEFINITIONS = Object.freeze([...createReadTools(), ...createProposeTools(), ...createDraftTools(), ...createDataTools(), ...createSuggestTools()]);
 
 export default TOOL_DEFINITIONS;

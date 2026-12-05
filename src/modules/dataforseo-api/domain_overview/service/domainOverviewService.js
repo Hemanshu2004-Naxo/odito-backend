@@ -22,6 +22,7 @@ import {
   HEAD_TO_HEAD, DOMAIN_PAGES_QUERY, TOP_PAGES_FIX_FIRST, TOP_PAGES_TRAFFIC, TP_PROFILE_BUDGET, RD_LAST_30, PEEKABLE_SECTIONS,
 } from '../config.js';
 import { LoggerUtil } from '../../../../utils/LoggerUtil.js';
+import { withLlmContext } from '../../../../services/llm.js';
 
 /**
  * One Domain Overview section for a project. The target and the market come from the project, never from the request.
@@ -123,7 +124,8 @@ export async function getDomainOverviewSection({ project, section, refresh = fal
       const startedAt = new Date();
       const ledger = { projectId: project._id, scanId, trigger: scanId ? 'scan' : refresh ? 'refresh' : 'read', dataset: section, endpoint: config.endpoint, target, startedAt, requestedRecords: (rankedQuery ?? listQuery ?? rdQuery ?? anchorsQuery ?? dpQuery ?? competitorsQuery)?.limit ?? null };
       try {
-        const out = await fetchSection(section, { target, market, now, months, query: rankedQuery ?? competitorsQuery ?? bulkQuery ?? backlinksQuery ?? listQuery ?? anchorsQuery ?? rdQuery ?? dpQuery, excludeDomains });
+        // usage log: charged to this project (and the asking user; a scan without one falls back to the project's owner)
+        const out = await withLlmContext({ userId, projectId: project._id }, () => fetchSection(section, { target, market, now, months, query: rankedQuery ?? competitorsQuery ?? bulkQuery ?? backlinksQuery ?? listQuery ?? anchorsQuery ?? rdQuery ?? dpQuery, excludeDomains }));
         LoggerUtil.info('Domain overview: provider call completed', { section, target, cost: out.cost });
         await recordProviderRequest({ ...ledger, success: true, durationMs: Date.now() - startedAt.getTime(), returnedRecords: returnedRecordsOf(out.payload), cost: out.cost });
         return out;

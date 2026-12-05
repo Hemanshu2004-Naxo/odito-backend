@@ -40,11 +40,12 @@ export function toPublicChange(c) {
     executedBy: id(c.executedBy),
     executedAt: c.executedAt ?? null,
     writeMode: c.writeMode ?? null,
-    verification: { ok: c.verification?.ok ?? null, at: c.verification?.at ?? null, observed: c.verification?.observed ?? null },
+    verification: { ok: c.verification?.ok ?? null, at: c.verification?.at ?? null, observed: c.verification?.observed ?? null, live: c.verification?.live ?? null },
     rollback: {
       by: id(c.rollback?.by), at: c.rollback?.at ?? null, ok: c.rollback?.ok ?? null,
-      restoredValue: c.rollback?.restoredValue ?? null, error: err(c.rollback?.error),
+      restoredValue: c.rollback?.restoredValue ?? null, live: c.rollback?.live ?? null, error: err(c.rollback?.error),
     },
+    reapply: { by: id(c.reapply?.by), at: c.reapply?.at ?? null, count: c.reapply?.count ?? 0, error: err(c.reapply?.error) },
     error: err(c.error),
     bridgeVersion: c.bridgeVersion ?? null,
     history: (c.history || []).map((h) => ({ status: h.status, at: h.at, by: id(h.by), code: h.code ?? null })),
@@ -140,4 +141,17 @@ export async function undoChange(req, res) {
   }
 }
 
-export default { listChanges, getChange, approveChange, rejectChange, undoChange, toPublicChange };
+/**
+ * POST .../reapply: puts an undone change back. verified / executed / apply_uncertain, or still rolled_back with
+ * reapply.error when nothing was written (e.g. REAPPLY_CONFLICT: the page was edited after the undo).
+ */
+export async function reapplyChange(req, res) {
+  try {
+    const change = await getChangeService().reapply({ projectId: req.projectId, changeId: req.params.changeId, userId: userIdOf(req) });
+    return res.status(200).json({ success: true, data: toPublicChange(change) });
+  } catch (error) {
+    return sendError(res, error, 'reapply');
+  }
+}
+
+export default { listChanges, getChange, approveChange, rejectChange, undoChange, reapplyChange, toPublicChange };

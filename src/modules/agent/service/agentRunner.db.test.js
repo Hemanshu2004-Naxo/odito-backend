@@ -66,8 +66,14 @@ describe('happy path', () => {
     assert.equal(run.counters.steps, 4);
     assert.equal(run.counters.toolCalls, 4);
     assert.equal(run.counters.inputTokens, 400);
+    assert.equal(run.counters.outputTokens, 200);
     assert.equal(run.proposalIds.length, 2);
     assert.ok(run.costEstimate.usd > 0);
+    // Totals accumulate across steps ($inc per call): one llm_calls row per step, and the sums match the run.
+    const rows = await mongoose.connection.db.collection('llm_calls').find({ runId: run._id }).sort({ createdAt: 1 }).toArray();
+    assert.deepEqual(rows.map((r) => r.step), [1, 2, 3, 4]);
+    assert.equal(rows.reduce((a, r) => a + r.usage.input_tokens, 0), run.counters.inputTokens);
+    assert.ok(Math.abs(rows.reduce((a, r) => a + r.costUsd, 0) - run.costEstimate.usd) < 1e-9);
     assert.equal(run.lease.holder, null);
 
     const changes = await AgentChange.find({ _id: { $in: run.proposalIds } }).lean();
@@ -102,6 +108,25 @@ describe('happy path', () => {
     assert.ok(results.every((r) => !r.is_error));
     // The assistant turn was sent back exactly as received.
     assert.deepEqual(h.requests[1].messages.at(-2).content.map((x) => x.id), [a.id, b.id, c.id]);
+  });
+});
+
+describe('weekly tasks handoff', () => {
+  test('weeklyTaskId is stored on the run when given (valid ObjectId only) and exposed by toPublicRun', async (t) => {
+    if (skip(t)) return;
+    const { toPublicRun } = await import('../controller/agentRunController.js');
+    const h = createHarness({ issues: ISSUES, script: [() => reply([text('Done.')], 'end_turn'), () => reply([text('Done.')], 'end_turn')] });
+    const weeklyTaskId = new mongoose.Types.ObjectId().toString();
+    const a = await h.runner.startRun({ projectId: h.projectId, userId: h.userId, planId: h.user.subscription.plan, task: { kind: 'custom', text: 'Weekly task test' }, weeklyTaskId });
+    await finished(h, a.runId);
+    const runA = await AgentRun.findById(a.runId).lean();
+    assert.equal(String(runA.weeklyTaskId), weeklyTaskId);
+    assert.equal(toPublicRun(runA).weeklyTaskId, weeklyTaskId);
+    const b = await h.runner.startRun({ projectId: h.projectId, userId: h.userId, planId: h.user.subscription.plan, task: { kind: 'custom', text: 'Not weekly' }, weeklyTaskId: 'not-an-id' });
+    await finished(h, b.runId);
+    const runB = await AgentRun.findById(b.runId).lean();
+    assert.equal(runB.weeklyTaskId, null);
+    assert.equal(toPublicRun(runB).weeklyTaskId, null);
   });
 });
 
@@ -274,6 +299,15 @@ describe('model API errors', () => {
     const { runId } = await h.start();
     const run = await finished(h, runId);
     assert.equal(run.error.code, 'LLM_BAD_REQUEST');
+    assert.equal(h.modelCalls, 1);
+  });
+  test('an account with no credit fails at once with LLM_NO_CREDIT and a plain message', async (t) => {
+    if (skip(t)) return;
+    const h = createHarness({ script: [err('CLAUDE_HTTP_400', { providerReason: 'credit_balance' }), () => reply([text('never')], 'end_turn')] });
+    const { runId } = await h.start();
+    const run = await finished(h, runId);
+    assert.equal(run.error.code, 'LLM_NO_CREDIT');
+    assert.equal(run.error.message, 'The AI provider account has no credit left.');
     assert.equal(h.modelCalls, 1);
   });
 });

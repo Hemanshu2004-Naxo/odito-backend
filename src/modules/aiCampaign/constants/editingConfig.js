@@ -6,6 +6,7 @@
  * added to generationConfig.js so Phase 2's already-tested config module is
  * never touched by this phase.
  */
+import { campaignEdit } from '../../../config/llmModels.js';
 
 const num = (v, dflt) => {
   const n = Number(v);
@@ -15,11 +16,8 @@ const num = (v, dflt) => {
 // Model precedence: a dedicated edit-model override → the Phase 2 campaign
 // model env var (most deployments will want the same model for both) → the
 // same built-in default Phase 2 uses.
-export const CLAUDE_EDIT_MODEL =
-  process.env.CLAUDE_EDIT_MODEL ||
-  process.env.CLAUDE_CAMPAIGN_MODEL ||
-  process.env.CLAUDE_MODEL ||
-  'claude-sonnet-4-6';
+// (resolved in config/llmModels.js)
+export const CLAUDE_EDIT_MODEL = campaignEdit();
 
 // Edits are typically smaller than a full generation (a handful of changes,
 // not a whole campaign) — shorter timeout / smaller output budget than

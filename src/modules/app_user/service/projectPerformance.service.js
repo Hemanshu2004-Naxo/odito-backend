@@ -27,24 +27,9 @@ export class ProjectPerformanceService {
     const projectIdObj = new ObjectId(projectId);
 
     // Get PageSpeed data from seo_domain_performance collection
-    console.log("Looking for PageSpeed data in seo_domain_performance for project:", projectId);
-    console.log("Project ID as ObjectId:", projectIdObj);
     const pagespeedData = await db.collection('seo_domain_performance').findOne({
       project_id: projectIdObj
     });
-    console.log("Found PageSpeed data:", pagespeedData ? "YES" : "NO");
-    if (pagespeedData) {
-      console.log("Mobile score:", pagespeedData.mobile?.performance_score);
-      console.log("Desktop score:", pagespeedData.desktop?.performance_score);
-    } else {
-      // Try to find all performance records to debug
-      const allRecords = await db.collection('seo_domain_performance').find({}).toArray();
-      console.log("All performance records in database:");
-      allRecords.forEach(record => {
-        console.log(`  - Project ID: ${record.project_id} (type: ${typeof record.project_id})`);
-        console.log(`    Matching our ID: ${record.project_id.toString() === projectIdObj.toString()}`);
-      });
-    }
 
     if (!pagespeedData) {
       return {

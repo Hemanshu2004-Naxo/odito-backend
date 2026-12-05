@@ -20,6 +20,8 @@ export const AGENT_LLM_ERROR = Object.freeze({
   NETWORK: 'LLM_NETWORK_ERROR',
   SERVER: 'LLM_SERVER_ERROR',
   BAD_REQUEST: 'LLM_BAD_REQUEST',
+  // The provider account has no credit left (Anthropic: "credit balance is too low"). Never retried.
+  NO_CREDIT: 'LLM_NO_CREDIT',
   AUTH: 'LLM_AUTH_ERROR',
   PROVIDER: 'LLM_PROVIDER_ERROR',
 });
@@ -35,6 +37,7 @@ export function classify(error) {
   if (code === 'CLAUDE_OVERLOADED') return AGENT_LLM_ERROR.OVERLOADED;
   if (code === 'CLAUDE_TIMEOUT') return AGENT_LLM_ERROR.TIMEOUT;
   if (code === 'CLAUDE_NETWORK_ERROR') return AGENT_LLM_ERROR.NETWORK;
+  if (error?.providerReason === 'credit_balance') return AGENT_LLM_ERROR.NO_CREDIT;
   const m = /^CLAUDE_HTTP_(\d{3})$/.exec(code);
   if (m) {
     const status = Number(m[1]);
@@ -58,6 +61,9 @@ const abortableSleep = (ms, signal) => new Promise((resolve, reject) => {
 export function createAgentLlm({
   callApi = (args) => claudeService._callAPI(null, args.maxTokens, args.requestId, {
     system: args.system, messages: args.messages, tools: args.tools, model: args.model, signal: args.signal, timeoutMs: args.timeoutMs,
+    thinking: args.thinking, outputConfig: args.outputConfig,
+    // Central usage log (src/services/llm.js): the run's ids + step, and which attempt this is (1, 2, ...).
+    llmContext: { purpose: 'agent:step', ...(args.llmContext || {}), attempt: args.attempt },
   }),
   retryDelayFor = (error, attempt) => claudeService.retryDelayFor(error, attempt),
   isAvailable = () => claudeService.isAvailable(),
@@ -79,7 +85,7 @@ export function createAgentLlm({
         attempt += 1;
         try {
           const remaining = args.deadline ? args.deadline - Date.now() : null;
-          return await callApi({ ...args, timeoutMs: remaining !== null ? Math.max(1000, Math.min(remaining, 120_000)) : undefined });
+          return await callApi({ ...args, attempt, timeoutMs: remaining !== null ? Math.max(1000, Math.min(remaining, 120_000)) : undefined });
         } catch (error) {
           if (error instanceof AgentLlmError) throw error;
           const code = classify(error);
@@ -90,7 +96,10 @@ export function createAgentLlm({
           const pastDeadline = args.deadline && Date.now() + (delay || 0) >= args.deadline;
           if (!retryable || attempt >= maxAttempts || pastDeadline) {
             // Messages are fixed text: provider details (request ids, bodies) never reach the run record.
-            throw new AgentLlmError(code, `The AI provider call failed (${code}) after ${attempt} attempt(s).`, { attempts: attempt, retryAfter: error?.retryAfter ?? null });
+            const message = code === AGENT_LLM_ERROR.NO_CREDIT
+              ? 'The AI provider account has no credit left.'
+              : `The AI provider call failed (${code}) after ${attempt} attempt(s).`;
+            throw new AgentLlmError(code, message, { attempts: attempt, retryAfter: error?.retryAfter ?? null });
           }
           args.onRetry?.({ attempt, code, delayMs: delay });
           await sleep(delay, args.signal);

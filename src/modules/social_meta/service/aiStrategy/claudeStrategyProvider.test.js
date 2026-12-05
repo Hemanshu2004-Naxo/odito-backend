@@ -184,3 +184,35 @@ describe('ClaudeStrategyProvider - streamed answers (a long strategy is not cut 
     assert.equal(requests[0].init.headers['x-api-key'], KEY);
   });
 });
+
+describe('ClaudeStrategyProvider - cost tracking (one record per billed call)', () => {
+  const recorded = (p) => { const calls = []; p.recordCall = async (c) => { calls.push(c); }; return calls; };
+  const settle = () => new Promise((r) => setImmediate(r));
+
+  test('15: a successful call records model, purpose, tokens and attempt', async () => {
+    const p = provider(); const calls = recorded(p);
+    await p.generateStrategy({ system: 's', user: 'u' });
+    await settle();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].model, 'claude-test'); assert.equal(calls[0].purpose, STRATEGY_TOOL_NAME);
+    assert.equal(calls[0].ok, true); assert.equal(calls[0].attempt, 1);
+    assert.deepEqual(calls[0].usage, { input_tokens: 11, output_tokens: 22 });
+  });
+
+  test('16: a cut-off (max_tokens) answer is recorded as a failed call with the tokens it was billed', async () => {
+    responder = () => jsonResponse({ model: 'claude-test', stop_reason: 'max_tokens', usage: { input_tokens: 50, output_tokens: 900 }, content: [] });
+    const p = provider(); const calls = recorded(p);
+    await assert.rejects(p.generateStrategy({ system: 's', user: 'u' }));
+    await settle();
+    assert.ok(calls.length >= 1);
+    assert.equal(calls[0].ok, false); assert.equal(calls[0].errorCode, 'CLAUDE_BAD_OUTPUT');
+    assert.deepEqual(calls[0].usage, { input_tokens: 50, output_tokens: 900 });
+  });
+
+  test('17: a failing recorder never breaks the call', async () => {
+    const p = provider(); p.recordCall = async () => { throw new Error('db down'); };
+    const r = await p.generateStrategy({ system: 's', user: 'u' });
+    await settle();
+    assert.deepEqual(r.parsed, validRawStrategy());
+  });
+});

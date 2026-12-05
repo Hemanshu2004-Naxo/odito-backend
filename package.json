@@ -21,6 +21,8 @@
     "migrate:split-google-visibility": "node src/modules/app_user/scripts/splitGoogleVisibilityConnections.js",
     "migrate:backfill-recrawl-quota": "node src/modules/app_user/scripts/backfillRecrawlQuota.js",
     "migrate:encrypt-credentials": "node scripts/encryptPlaintextCredentials.js",
+    "migrate:llm-usage-indexes": "node scripts/ensureLlmUsageIndexes.js",
+    "check:llm-boundary": "node --test src/services/llm.boundary.test.js",
     "report:project-profiles": "node src/modules/app_user/scripts/reportProjectProfileIssues.js",
     "inspect:social-indexes": "node src/modules/social_meta/scripts/inspectSocialAiIndexes.js",
     "inspect:my-competitor-indexes": "node src/modules/competitors/scripts/inspectMyCompetitorIndexes.js",

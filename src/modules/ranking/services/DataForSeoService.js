@@ -10,6 +10,7 @@ import {
 
 import { buildStepDownPlan, formatLocationCoordinate, resolveKeywordDepth, runStepDown, toScanParams } from './serpStepDown.js';
 import mongoose from 'mongoose';
+import { logDataForSeoCall } from '../../../services/llm.js';
 import { isStandardWorkerActive } from '../standard/serpStandardWorker.js';
 
 import { providerFor, fallbackToLive } from '../standard/config.js';
@@ -21,10 +22,11 @@ const ENDPOINTS = {
   KEYWORD_SUGGESTIONS: `${BASE_URL}/dataforseo_labs/google/keyword_suggestions/live`,
   KEYWORD_IDEAS:       `${BASE_URL}/dataforseo_labs/google/keyword_ideas/live`,
   RELATED_KEYWORDS:    `${BASE_URL}/dataforseo_labs/google/related_keywords/live`,
-  // Live ADVANCED (not regular): same request body, but the response also carries SERP features
-  // (local pack, featured snippet, AI overview, ...) alongside the organic items. Only items with
-  // type === 'organic' count toward a ranking (RankingParserService.parseOrganic).
-  SERP_ORGANIC:        `${BASE_URL}/serp/google/organic/live/advanced`,
+  // Keyword rank checks (getSerpOrganic, every step-down step): Live REGULAR. Items are organic / paid / featured_snippet only; the other
+  // SERP features are listed in result[].item_types but not returned. Only type === 'organic' counts toward a ranking (serpRankCalculator).
+  SERP_ORGANIC_REGULAR: `${BASE_URL}/serp/google/organic/live/regular`,
+  // Google AI Overview Visibility only (postGoogleOrganicLiveAdvanced): Live ADVANCED, which carries the ai_overview element.
+  SERP_ORGANIC_ADVANCED: `${BASE_URL}/serp/google/organic/live/advanced`,
   MAPS:                `${BASE_URL}/serp/google/maps/live/advanced`,
   // Backlinks: referring domains (live). Used by the Referring Domains page (modules/dataforseo-api/domain_overview, sections referring-domains / rd-*).
   BACKLINKS_REFERRING_DOMAINS: `${BASE_URL}/backlinks/referring_domains/live`,
@@ -76,24 +78,31 @@ export function buildSerpOrganicPayload(keyword, locationCode, languageCode, dev
   const config = resolveSerpDevice(device);
   // location_coordinate REPLACES location_code (the API takes one location field); used only by the last step-down attempt.
   const location = locationCoordinate ? { location_coordinate: locationCoordinate } : { location_code: locationCode };
+  // Desktop sends no device / os: DataForSEO's default is desktop (windows), the one position Odito tracks since 2026-12-04.
   return [{
     keyword,
     ...location,
     language_code: languageCode,
     depth,
-    device:        config.device,
-    os:            config.os,
+    ...(config.device === 'desktop' ? {} : { device: config.device, os: config.os }),
   }];
 }
 
 const flagOff = (raw) => ['false', '0', 'off', 'no'].includes(String(raw ?? '').trim().toLowerCase());
+const flagOn = (raw) => ['true', '1', 'on', 'yes'].includes(String(raw ?? '').trim().toLowerCase());
+
+/** Organic rank check: the first request + at most 3 retries (only after a transient error), waiting these delays before each retry. */
+export const SERP_MAX_REQUESTS = 4;
+export const SERP_RETRY_DELAYS_MS = Object.freeze([2_000, 5_000, 10_000]);
 
 /**
- * Which provider path a request takes. A user-clicked Rescan is always Live (the user is waiting); a background / scheduled scan is
- * always Standard (cheaper, no one waiting); everything else keeps the configured DATAFORSEO_SERP_MODE behaviour.
+ * Which provider path a request takes. A scan a user is waiting for (row Refresh, Add keyword, onboarding / keyword-research checks)
+ * is always Live; a background / scheduled scan is always Standard (cheaper, no one waiting); everything else keeps the configured
+ * DATAFORSEO_SERP_MODE behaviour.
  */
+const LIVE_TRIGGERS = new Set(['manual_rescan', 'manual_add', 'manual_check']);
 export function serpPathFor(trigger, { keyword, locationCode, languageCode }) {
-  if (trigger === 'manual_rescan') return 'live';
+  if (LIVE_TRIGGERS.has(trigger)) return 'live';
   if (trigger === 'background') return 'standard';
   return providerFor({ keyword, locationCode, languageCode });
 }
@@ -117,12 +126,24 @@ function sleep(ms) {
  * The returned object carries non-enumerable `dfsHttpStatus`.
  */
 async function postOnce(url, payload, { timeoutMs = 60_000, acceptTaskCodes = null } = {}) {
-  const response = await axios.post(url, payload, {
-    headers: makeHeaders(),
-    timeout: timeoutMs,
-  });
+  let response;
+  try {
+    response = await axios.post(url, payload, {
+      headers: makeHeaders(),
+      timeout: timeoutMs,
+    });
+  } catch (error) {
+    logDataForSeoCall({ url, error });
+    throw error;
+  }
 
-  const data = parseEnvelope(response.data);
+  let data;
+  try { data = parseEnvelope(response.data); } catch (error) { logDataForSeoCall({ url, error }); throw error; }
+  // Central usage log (src/services/llm.js): one llm_calls row per request, costUsd = the envelope's `cost`.
+  // A failed task inside an OK envelope (e.g. 40101) is logged with its task code too, so the usage row shows the error.
+  const loggedTaskCode = data?.tasks?.[0]?.status_code;
+  const loggedTaskFailed = loggedTaskCode != null && loggedTaskCode !== DFS_TASK_CODES.OK && !acceptTaskCodes?.has(loggedTaskCode);
+  logDataForSeoCall({ url, data, error: data?.status_code !== 20000 ? { apiStatusCode: data?.status_code } : loggedTaskFailed ? { apiStatusCode: loggedTaskCode } : null });
   Object.defineProperty(data, 'dfsHttpStatus', { value: response.status ?? null, enumerable: false });
 
   if (data?.status_code !== 20000) {
@@ -295,14 +316,17 @@ export const DataForSeoService = {
   },
 
   /**
-   * Google organic SERP for domain ranking check.
+   * Google organic SERP for domain ranking check. Live requests go to serp/google/organic/live/regular; the Standard queue posts to
+   * task_post and reads task_get/regular (serpStandardClient), so both paths return the same Regular result shape.
    *
-   * Live path: a STEP-DOWN plan (serpStepDown.js), never identical params twice. On a transient failure (task 40101, 5xxxx such as
-   * 50401, timeout, network) the next attempt asks for less. Generic keywords: 100 -> 30 -> 10 (GPS coordinates when context.coordinate
-   * is known). Branded (context.brandName) / "near me" keywords: 10 -> 10 with coordinates. Then the Standard queue, when its MongoDB
-   * task store is connected and a worker collects it. Each step is ONE
-   * request (DataForSEO already retries internally before answering 40101). DATAFORSEO_MAX_ATTEMPTS caps the number of Live steps.
-   * Path: context.trigger 'manual_rescan' -> Live; 'background' -> Standard; otherwise DATAFORSEO_SERP_MODE (see serpPathFor).
+   * Live path (2026-12-04, single-position scan): the FIRST request is depth 100 and a successful scan is exactly that one request.
+   * Only a transient failure (task 40101, HTTP 5xx, 50000-range codes, timeout, network) moves to the error fallback: at most 3 retries,
+   * each smaller (depth 30 -> 10 -> 10 with GPS coordinates when context.coordinate is known, else depth 10 again), waiting
+   * 2 s / 5 s / 10 s before them (SERP_RETRY_DELAYS_MS). Permanent errors (auth, credits, invalid request) are never retried.
+   * The Standard queue is no longer a step of this plan (DATAFORSEO_SERP_STEPDOWN_STANDARD=true restores it).
+   * DATAFORSEO_MAX_ATTEMPTS caps the number of Live requests.
+   * Path: a manual trigger ('manual_rescan' | 'manual_add' | 'manual_check') -> Live; 'background' -> Standard; otherwise
+   * DATAFORSEO_SERP_MODE (see serpPathFor).
    *
    * @param {string} keyword
    * @param {number} locationCode
@@ -335,18 +359,20 @@ export const DataForSeoService = {
       }
     }
 
-    const endpointPath = ENDPOINTS.SERP_ORGANIC.split('/v3/')[1];
+    const endpointPath = ENDPOINTS.SERP_ORGANIC_REGULAR.split('/v3/')[1];
     const cfg = readRetryConfig();
     const coordinate = flagOff(process.env.DATAFORSEO_SERP_COORDINATE_STEP) ? null : formatLocationCoordinate(context?.coordinate);
-    // The Standard step needs its MongoDB task store AND a worker that collects the task; otherwise (scripts, unit tests, a process
-    // without the worker) it is left out of the plan rather than recording a task nobody will fetch.
-    const standardStep = path === 'live' && !flagOff(process.env.DATAFORSEO_SERP_STEPDOWN_STANDARD)
+    // The Standard step is OFF unless DATAFORSEO_SERP_STEPDOWN_STANDARD=true (2026-12-04: one Live call per keyword, no Standard
+    // fallback). When on, it also needs its MongoDB task store AND a worker that collects the task.
+    const standardStep = path === 'live' && flagOn(process.env.DATAFORSEO_SERP_STEPDOWN_STANDARD)
       && mongoose.connection?.readyState === 1 && isStandardWorkerActive();
-    // context.maxSteps (e.g. 1 for the single partial-result retry in deviceSerpScan) bounds the plan further: no nested step-down loops.
+    // context.maxSteps bounds the plan further (e.g. 1 = exactly one request, no retry).
     const maxSteps = Number.isInteger(context?.maxSteps) && context.maxSteps >= 1 ? context.maxSteps : null;
-    const plan = buildStepDownPlan({
-      depth: configuredDepth, coordinate, maxLiveSteps: Math.min(resolveMaxAttempts(3, cfg.maxAttemptsCap), maxSteps ?? 10), standard: standardStep && !maxSteps,
-    });
+    const maxLive = Math.min(resolveMaxAttempts(SERP_MAX_REQUESTS, cfg.maxAttemptsCap), maxSteps ?? SERP_MAX_REQUESTS);
+    const plan = buildStepDownPlan({ depth: configuredDepth, coordinate, maxLiveSteps: maxLive, standard: false });
+    // 1 request + up to 3 retries: without a business coordinate the step-down has only 100 -> 30 -> 10, so the last retry repeats depth 10.
+    while (plan.length < maxLive) plan.push({ ...plan[plan.length - 1], step: plan.length + 1 });
+    if (standardStep && !maxSteps) plan.push({ method: 'standard', depth: configuredDepth, locationMode: 'code', step: plan.length + 1 });
     const requestId = randomUUID();
 
     console.log(`[DATAFORSEO] getSerpOrganic | keyword="${keyword}" | loc=${locationCode} | device=${device}`);
@@ -362,7 +388,7 @@ export const DataForSeoService = {
       const run = await runStepDown(plan, {
         // 40102 (no search results) and 40106 (partial results) are COMPLETED tasks: accepted as data, never resubmitted.
         runLive: (step) => serpLimiter(() => postOnce(
-          ENDPOINTS.SERP_ORGANIC,
+          ENDPOINTS.SERP_ORGANIC_REGULAR,
           buildSerpOrganicPayload(keyword, locationCode, languageCode, device, { depth: step.depth, locationCoordinate: step.locationMode === 'coordinate' ? coordinate : null }),
           { timeoutMs: 90_000, acceptTaskCodes: ORGANIC_ACCEPTED_TASK_CODES },
         )),
@@ -373,7 +399,9 @@ export const DataForSeoService = {
           { waitMs: Math.max(1, Number.parseInt(process.env.DATAFORSEO_SERP_STEPDOWN_STANDARD_WAIT_MS, 10) || 1) },
         ),
         classify: (e) => classifyDataForSeoError(e, { extraRetryableCodes: cfg.extraRetryableCodes }),
-        stepDelayMs: cfg.baseDelayMs ?? 1_000,
+        stepDelayMs: cfg.baseDelayMs ?? SERP_RETRY_DELAYS_MS[0],
+        // 2 s before retry 1, 5 s before retry 2, 10 s before retry 3 (DATAFORSEO_RETRY_BASE_DELAY_MS, when set, replaces them all; tests).
+        stepDelaysMs: cfg.baseDelayMs ? null : SERP_RETRY_DELAYS_MS,
         log: (f) => logAttempt({ requestId, device, endpoint: f.method === 'standard' ? 'serp/google/organic/task_post' : endpointPath, maxAttempts: plan.length, ...f }, { failed: f.outcome !== 'ok' }),
       });
       const data = run.data;
@@ -456,7 +484,7 @@ export const DataForSeoService = {
    * the question) nor credentials are logged. Errors keep err.response, err.code, err.apiStatusCode and err.taskStatusCode.
    */
   postGoogleOrganicLiveAdvanced(body, { timeoutMs = 90_000 } = {}) {
-    return postOnce(ENDPOINTS.SERP_ORGANIC, [body], { timeoutMs });
+    return postOnce(ENDPOINTS.SERP_ORGANIC_ADVANCED, [body], { timeoutMs });
   },
 
   /**

@@ -7,6 +7,7 @@ import { providerFor, resolveSerpMode, rolloutBucket, fallbackToLive, readStanda
 import { createStandardClient } from './serpStandardClient.js';
 import { summarizeOrganicResponse, assessOrganicOutcome } from '../services/serpResponseOutcome.js';
 
+
 /** Pure rules + request building. No MongoDB, no network. */
 
 const task = (over = {}) => ({ _id: '65f000000000000000000001', keyword: 'asg eye center near me', locationCode: 1007785, languageCode: 'en', depth: 100, device: 'desktop', ...over });
@@ -158,7 +159,7 @@ describe('client', () => {
     assert.deepEqual(seen.map((s) => s[1]), [
       'https://api.dataforseo.com/v3/serp/google/organic/task_post',
       'https://api.dataforseo.com/v3/serp/google/organic/tasks_ready',
-      'https://api.dataforseo.com/v3/serp/google/organic/task_get/advanced/a',
+      'https://api.dataforseo.com/v3/serp/google/organic/task_get/regular/a',
     ]);
   });
   test('an envelope-level error is thrown with the provider code; a non-JSON body is a malformed response', async () => {

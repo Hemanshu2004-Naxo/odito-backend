@@ -13,12 +13,17 @@ import mongoose from 'mongoose';
  * approve, execute or undo it; the loser gets null and nothing is changed.
  *
  *   proposed ──► approved ──► executing ──► verified ─┐
- *      │            │              ├──► executed ───┤──► rolling_back ──► rolled_back
+ *      │            │              ├──► executed ───┤──► rolling_back ──► rolled_back      (executed ──► verified: a re-check found it live)
  *      │            │              ├──► failed      │          ├──► rollback_conflict   (live value != what we wrote; nothing written)
  *      │            │              └──► apply_uncertain ──► verified | executed | failed   (decided by re-reading, never by re-writing)
  *      │            └──► expired                    └──────────└──► executed | verified   (definite undo failure: retryable)
  *      ├──► rejected
  *      └──► expired
+ *
+ * Reapply (a person puts an undone change back): rolled_back ──► executing ──► verified | executed | apply_uncertain,
+ * or back to rolled_back (with reapply.error) when nothing was written: the page was edited after the undo, the site
+ * refused, or it could not be read. While a reapply is in flight `reapply.inFlight` is true, so crash recovery returns a
+ * not-written reapply to rolled_back (not failed).
  */
 
 export const CHANGE_STATUSES = Object.freeze([
@@ -31,15 +36,15 @@ export const CHANGE_STATUSES = Object.freeze([
 export const TRANSITIONS = Object.freeze({
   proposed: Object.freeze(['approved', 'rejected', 'expired']),
   approved: Object.freeze(['executing', 'expired']),
-  executing: Object.freeze(['verified', 'executed', 'failed', 'apply_uncertain']),
-  apply_uncertain: Object.freeze(['verified', 'executed', 'failed']),
-  executed: Object.freeze(['rolling_back']),
+  executing: Object.freeze(['verified', 'executed', 'failed', 'apply_uncertain', 'rolled_back']),
+  apply_uncertain: Object.freeze(['verified', 'executed', 'failed', 'rolled_back']),
+  executed: Object.freeze(['rolling_back', 'verified']), // -> verified: a re-check found the change live (changeService.recheckLive)
   verified: Object.freeze(['rolling_back']),
   rolling_back: Object.freeze(['rolled_back', 'rollback_conflict', 'executed', 'verified']),
   rejected: Object.freeze([]),
   expired: Object.freeze([]),
   failed: Object.freeze([]),
-  rolled_back: Object.freeze([]),
+  rolled_back: Object.freeze(['executing']), // reapply only (changeService.reapply)
   rollback_conflict: Object.freeze([]),
 });
 
@@ -48,7 +53,9 @@ export const OPEN_STATUSES = Object.freeze(['proposed', 'approved']);
 /** A lease (crash recovery) is held only while a write or an undo is in flight. */
 export const LEASED_STATUSES = Object.freeze(['executing', 'rolling_back']);
 
-export const CHANGE_TOOLS = Object.freeze(['meta_title', 'meta_description', 'canonical', 'faq_schema', 'image_alt']);
+export const CHANGE_TOOLS = Object.freeze(['meta_title', 'meta_description', 'canonical', 'faq_schema', 'image_alt', 'wix_homepage_seo', 'wix_page_seo']);
+/** Who may propose a change. 'user': a person edited the value in Odito (e.g. the Wix homepage SEO editor). */
+export const PROPOSER_KINDS = Object.freeze(['agent', 'system', 'test', 'user']);
 
 export class TransitionError extends Error {
   constructor(code, message, details = {}) {
@@ -77,9 +84,9 @@ const agentChangeSchema = new mongoose.Schema({
   tool: { type: String, enum: CHANGE_TOOLS, required: true },
   target: {
     type: { type: String, enum: ['post', 'page', 'attachment'], required: true },
-    id: { type: mongoose.Schema.Types.Mixed, required: true },   // WordPress post / attachment id
+    id: { type: mongoose.Schema.Types.Mixed, required: true },   // WordPress post / attachment id, or Wix page (item) id
     url: { type: String, required: true },                      // page URL (or image src for an attachment)
-    field: { type: String, required: true },                    // title | meta_description | canonical | faq_schema | alt
+    field: { type: String, required: true },                    // title | meta_description | canonical | faq_schema | alt | seo_tags
     file: { type: String, default: null },                      // attachment file path the conditional alt write must match
   },
   before: { type: mongoose.Schema.Types.Mixed, default: null },        // exact live value read when the change was proposed
@@ -92,7 +99,7 @@ const agentChangeSchema = new mongoose.Schema({
   status: { type: String, enum: CHANGE_STATUSES, default: 'proposed', required: true },
 
   proposedBy: {
-    kind: { type: String, enum: ['agent', 'system', 'test'], required: true },
+    kind: { type: String, enum: PROPOSER_KINDS, required: true },
     model: { type: String, default: null },
     runId: { type: mongoose.Schema.Types.ObjectId, default: null },
   },
@@ -124,12 +131,23 @@ const agentChangeSchema = new mongoose.Schema({
     ok: { type: Boolean, default: null },
     at: { type: Date, default: null },
     observed: { type: mongoose.Schema.Types.Mixed, default: null },
+    // What the PUBLIC page showed (writers with verifyLive, e.g. Wix): { ok, state: live|pending|mismatch|unreadable|draft_only, observed, attempts, at }
+    live: { type: mongoose.Schema.Types.Mixed, default: null },
   },
   rollback: {
     by: { type: mongoose.Schema.Types.ObjectId, default: null },
     at: { type: Date, default: null },
     ok: { type: Boolean, default: null },
     restoredValue: { type: mongoose.Schema.Types.Mixed, default: null },
+    live: { type: mongoose.Schema.Types.Mixed, default: null }, // public page after the undo (verifyLive writers)
+    error: { type: errorSchema, default: null },
+  },
+  // A person putting an undone change back (changeService.reapply). count = successful reapplies.
+  reapply: {
+    by: { type: mongoose.Schema.Types.ObjectId, default: null },
+    at: { type: Date, default: null },
+    inFlight: { type: Boolean, default: false },
+    count: { type: Number, default: 0 },
     error: { type: errorSchema, default: null },
   },
   error: { type: errorSchema, default: null },

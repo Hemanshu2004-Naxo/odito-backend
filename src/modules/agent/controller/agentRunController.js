@@ -27,10 +27,12 @@ export function toPublicRun(r) {
     id: id(r._id),
     projectId: id(r.projectId),
     conversationId: id(r.conversationId ?? r._id),
+    weeklyTaskId: id(r.weeklyTaskId ?? null),
     task: { kind: r.task?.kind ?? null, text: r.task?.text ?? null, maxProposals: r.task?.maxProposals ?? null },
     status: r.status,
     stopReason: r.stopReason ?? null,
     model: r.model ?? null,
+    taskType: r.taskType ?? null,
     promptVersion: r.promptVersion ?? null,
     limits: r.limits ?? null,
     counters: {

@@ -6,6 +6,7 @@
  */
 
 import axios from 'axios';
+import { logDataForSeoCall } from './llm.js';
 
 // DataForSEO Locations API
 const DATASEO_LOCATIONS_API = 'https://api.dataforseo.com/v3/serp/google/locations';
@@ -51,6 +52,7 @@ async function getDataForSEOLocations() {
       },
       timeout: 30000
     });
+    logDataForSeoCall({ url: DATASEO_LOCATIONS_API, data: response.data, method: 'GET' }); // free list: logged only if it costs
 
     if (!response.data?.tasks || !response.data.tasks[0]?.result) {
       throw new Error('Invalid response structure from DataForSEO locations API');

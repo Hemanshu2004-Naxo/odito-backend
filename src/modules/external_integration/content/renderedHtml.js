@@ -80,7 +80,19 @@ export async function fetchRenderedHtml(pageUrl, { siteUrl, cacheBust = false } 
   if (response.status < 200 || response.status >= 300) {
     throw new RenderedHtmlError('BAD_STATUS', `The public page returned HTTP ${response.status}.`);
   }
-  return { status: response.status, html: String(response.data || '') };
+  return { status: response.status, html: String(response.data || ''), headers: plainHeaders(response.headers) };
+}
+
+/** Response headers as a plain object with lower-case names (callers read e.g. headers['x-robots-tag']). */
+function plainHeaders(headers) {
+  const out = {};
+  if (!headers) return out;
+  const entries = typeof headers.toJSON === 'function' ? Object.entries(headers.toJSON()) : Object.entries(headers);
+  for (const [name, value] of entries) {
+    if (value == null) continue;
+    out[String(name).toLowerCase()] = Array.isArray(value) ? value.join(', ') : String(value);
+  }
+  return out;
 }
 
 /** The H1 facts of a page's rendered HTML (same safe fetch). */

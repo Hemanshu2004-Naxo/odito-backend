@@ -120,6 +120,15 @@ export const PAGE_DATASETS = Object.freeze({
 export const PAGE_NAMES = Object.freeze(Object.keys(PAGE_DATASETS));
 
 /**
+ * The pages whose data is collected once, in the background, when a project is created (the domain is known then), so the first visit shows
+ * saved data instead of "No saved data yet". Viewing a page still never collects anything. `SEO_COLLECT_ON_CREATE=false` turns it off.
+ */
+export const COLLECT_ON_CREATE = Object.freeze({
+  enabled: process.env.SEO_COLLECT_ON_CREATE !== 'false',
+  page: 'domain-overview',
+});
+
+/**
  * The explicit refresh of data that is all still fresh (it buys current data again): at most one per project in this window. Collecting missing or
  * out-of-date data is not limited by it.
  */

@@ -63,12 +63,13 @@ describe('GET /agent/tools', () => {
     const r = await call('GET', p(projects.a, '/tools'), { as: users.a });
     assert.equal(r.status, 200, JSON.stringify(r.json));
     const { tools, bridge, connections } = r.json.data;
-    assert.equal(tools.length, 14);
+    assert.equal(tools.length, 16);
     assert.equal(bridge.requiredVersion, '1.5.0');
     assert.equal(bridge.installed, false);
     assert.equal(connections.wordpress.connected, false);
     const by = Object.fromEntries(tools.map((x) => [x.name, x]));
     assert.deepEqual([by.read_issues.available, by.read_issues.reason], [true, null]);
+    assert.deepEqual([by.read_crawled_page.available, by.read_crawled_page.reason], [true, null], 'needs no WordPress');
     assert.deepEqual([by.propose_meta_title.reason, by.propose_meta_title.connection], ['NOT_CONNECTED', 'wordpress']);
     assert.deepEqual([by.read_search_console.reason, by.read_search_console.connection], ['NOT_CONNECTED', 'search_console']);
     assert.deepEqual([by.read_reviews.reason, by.read_reviews.connection], ['NOT_CONNECTED', 'business_profile']);
