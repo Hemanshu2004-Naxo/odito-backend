@@ -29,18 +29,34 @@ export const FORMAT_SUPPORT = Object.freeze({
 export const EDITABLE_FIELDS = Object.freeze([
   'date', 'platforms', 'format', 'contentPillar', 'objective', 'primaryKpi', 'targetAudience', 'serviceId', 'productId', 'occasion',
   'topic', 'angle', 'hook', 'onCreativeText', 'creativeDirection', 'contentBrief', 'captionDirection', 'caption', 'hashtags', 'primaryCta',
-  'engagementPrompt', 'requiredAssets', 'selectedMediaIds', 'platformContent', 'requiresReview', 'approvalNotes', 'footerDisclaimer',
+  'engagementPrompt', 'requiredAssets', 'selectedMediaIds', 'platformContent', 'requiresReview', 'approvalNotes', 'footerDisclaimer', 'slideTexts',
 ]);
 
+/**
+ * The fields a person APPROVES with "Approve post" (they are copied into the immutable approval record): changing any of them after the
+ * post was approved withdraws that approval and the post must be approved again. Everything else (the planned date, notes, KPI...) can
+ * change without touching the approval.
+ */
+export const APPROVED_INPUT_FIELDS = Object.freeze([
+  'caption', 'hashtags', 'platformContent', 'onCreativeText', 'slideTexts', 'creativeDirection', 'format', 'topic', 'hook', 'angle',
+  'contentBrief', 'primaryCta', 'productId', 'selectedMediaIds', 'platforms',
+]);
+/** Of those, the ones printed on (or deciding) the visual: a change makes an existing design out of date. */
+export const PRINTED_FIELDS = Object.freeze(['format', 'onCreativeText', 'slideTexts', 'primaryCta', 'creativeDirection', 'productId', 'selectedMediaIds']);
+
 /** Fields the AI can write (and so the ones a regeneration could overwrite). */
-export const REGEN_FIELDS = Object.freeze(['topic', 'angle', 'hook', 'caption', 'hashtags', 'captionDirection', 'primaryCta', 'creativeDirection', 'contentBrief', 'engagementPrompt', 'onCreativeText']);
+export const REGEN_FIELDS = Object.freeze(['topic', 'angle', 'hook', 'caption', 'hashtags', 'captionDirection', 'primaryCta', 'creativeDirection', 'contentBrief', 'engagementPrompt', 'onCreativeText', 'slideTexts']);
 /** A change to one of these is remembered as "edited by a person". */
 export const TRACKED_FIELDS = Object.freeze([...REGEN_FIELDS, 'platformContent']);
 
 export const USER_LIMITS = Object.freeze({
   targetAudience: 160, occasion: 120, topic: 150, angle: 200, hook: 200, onCreativeText: 120, creativeDirection: 360, contentBrief: 380,
   captionDirection: 260, primaryCta: 80, engagementPrompt: 160, approvalNotes: 260, footerDisclaimer: 200, caption: 3000, hashtag: 50, hashtagsMax: 30, mediaMax: 6,
+  slideText: 120, slidesMax: 8,
 });
+
+/** Text printed on an image never carries a web address (it cannot be clicked, and the design pipeline would strip it anyway). */
+export const WEB_ADDRESS_RE = /(https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(com|net|org|in|co|io|info|biz|us|uk)(\/\S*)?\b/i;
 const TEXT_FIELDS = ['targetAudience', 'occasion', 'topic', 'angle', 'hook', 'onCreativeText', 'creativeDirection', 'contentBrief', 'captionDirection', 'primaryCta', 'engagementPrompt', 'approvalNotes', 'footerDisclaimer'];
 const MULTILINE_FIELDS = new Set(['caption']);
 
@@ -91,6 +107,7 @@ function baseOf(item) {
     hashtags: [...(item.hashtags || [])], primaryCta: item.primaryCta || '', engagementPrompt: item.engagementPrompt || '', requiredAssets: [...(item.requiredAssets || [])],
     selectedMediaIds: (item.selectedMediaIds || []).map(String), platformContent: (item.platformContent || []).map((p) => ({ platform: p.platform, caption: p.caption || '', primaryCta: p.primaryCta || '', hashtags: [...(p.hashtags || [])] })),
     requiresReview: !!item.requiresReview, approvalNotes: item.approvalNotes || '', footerDisclaimer: item.footerDisclaimer || '',
+    slideTexts: [...(item.slideTexts || [])],
   };
 }
 
@@ -120,16 +137,31 @@ export function validateItemInput(input, { current = null, ctx }) {
   const base = current ? baseOf(current) : {
     date: '', platforms: [], format: '', contentPillar: '', objective: '', primaryKpi: '', targetAudience: '', serviceId: null, productId: null, occasion: '', topic: '', angle: '', hook: '',
     onCreativeText: '', creativeDirection: '', contentBrief: '', captionDirection: '', caption: '', hashtags: [], primaryCta: '', engagementPrompt: '', requiredAssets: [], selectedMediaIds: [],
-    platformContent: [], requiresReview: false, approvalNotes: '', footerDisclaimer: '',
+    platformContent: [], requiresReview: false, approvalNotes: '', footerDisclaimer: '', slideTexts: [],
   };
   const next = { ...base };
-  const { strategy, catalog, connected } = ctx;
+  const { strategy, catalog } = ctx;
   const has = (k) => input[k] !== undefined;
 
   // ── text ──
   for (const f of TEXT_FIELDS) if (has(f)) next[f] = cleanText(input[f], f, USER_LIMITS[f], errors);
   if (has('caption')) next.caption = cleanText(input.caption, 'caption', USER_LIMITS.caption, errors);
   if (!next.topic) err('topic', 'INVALID_FIELD', 'is required');
+  if (has('onCreativeText') && WEB_ADDRESS_RE.test(next.onCreativeText)) err('onCreativeText', 'INVALID_FIELD', 'Web addresses are not printed on images. Put the link in the caption instead.');
+
+  // ── text on the carousel slides (one entry per point slide, in order) ──
+  if (has('slideTexts')) {
+    const list = input.slideTexts;
+    if (!Array.isArray(list)) err('slideTexts', 'INVALID_FIELD', 'must be a list of slide texts');
+    else if (list.length > USER_LIMITS.slidesMax) err('slideTexts', 'INVALID_FIELD', `A carousel can have at most ${USER_LIMITS.slidesMax} point slides.`);
+    else {
+      next.slideTexts = list.map((t, i) => cleanText(t, `slideTexts[${i}]`, USER_LIMITS.slideText, errors));
+      next.slideTexts.forEach((t, i) => {
+        if (!t) err(`slideTexts[${i}]`, 'INVALID_FIELD', `Slide ${i + 2} has no text. Write it or remove the slide.`);
+        else if (WEB_ADDRESS_RE.test(t)) err(`slideTexts[${i}]`, 'INVALID_FIELD', 'Web addresses are not printed on images. Put the link in the caption instead.');
+      });
+    }
+  }
   if (has('requiresReview')) { if (typeof input.requiresReview !== 'boolean') err('requiresReview', 'INVALID_FIELD', 'must be true or false'); else next.requiresReview = input.requiresReview; }
 
   // ── platforms ──
@@ -141,9 +173,8 @@ export function validateItemInput(input, { current = null, ctx }) {
     else {
       next.platforms = PLATFORMS.filter((x) => p.includes(x));
       for (const platform of next.platforms.filter((x) => !base.platforms.includes(x))) {
-        const label = platform === 'facebook' ? 'Facebook Page' : 'Instagram account';
-        if (!connected[platform]) err('platforms', 'PLATFORM_NOT_CONNECTED', `Connect your ${label} before planning content for it.`);
-        else if (!(strategy.platformStrategy || []).some((s) => s.platform === platform)) err('platforms', 'PLATFORM_NOT_IN_STRATEGY', `Your strategy does not cover ${platform === 'facebook' ? 'Facebook' : 'Instagram'}. Regenerate the strategy to include it.`);
+        // a platform does NOT need a connected account to be planned: the post is drafted and designed first, and bound to an account when scheduled
+        if (!(strategy.platformStrategy || []).some((s) => s.platform === platform)) err('platforms', 'PLATFORM_NOT_IN_STRATEGY', `Your strategy does not cover ${platform === 'facebook' ? 'Facebook' : 'Instagram'}. Regenerate the strategy to include it.`);
       }
       for (const platform of base.platforms.filter((x) => !next.platforms.includes(x))) {
         if (ctx.platformsWithPublication?.has(platform)) err('platforms', 'PLATFORM_HAS_PUBLICATION', `${platform === 'facebook' ? 'Facebook' : 'Instagram'} already has content created from this plan, so it cannot be removed.`);
@@ -311,6 +342,12 @@ const LOCKING_PUBLICATION_STATUSES = ['scheduled', 'publishing', 'published'];
 
 /** True once a linked publication is scheduled / publishing / published: the plan behind it is history and is no longer editable. */
 export const isItemLocked = (item, publications = []) => item.status === 'cancelled' || publications.some((p) => LOCKING_PUBLICATION_STATUSES.includes(p.status));
+/**
+ * Publishing / published posts make the plan history. A SCHEDULED post does not: editing its approved wording withdraws the schedule
+ * (the person is told first and must confirm), so the old revision can never publish.
+ */
+const HARD_LOCK_STATUSES = ['publishing', 'published'];
+export const isItemHardLocked = (item, publications = []) => item.status === 'cancelled' || publications.some((p) => HARD_LOCK_STATUSES.includes(p.status));
 
 /**
  * The ONE status a person sees. While there is no publication it is the item's own planning status (planned / edited /

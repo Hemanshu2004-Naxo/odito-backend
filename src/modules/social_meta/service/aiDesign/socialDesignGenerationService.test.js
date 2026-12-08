@@ -588,7 +588,7 @@ describe('AI design generation (real MongoDB + sharp + storage, scripted provide
     assert.equal(s.publication.approval.state, 'design_review');
     assert.equal(s.publication.approval.designVersion, 2);
     assert.equal(s.publication.media.length, 1);
-    assert.deepEqual(s.publication.design, { source: 'ai', designVersion: 2, contentVersion: 1, generatedAt: s.publication.design.generatedAt, format: 'single', generationId: s.generation.id });
+    assert.deepEqual(s.publication.design, { source: 'ai', designVersion: 2, contentVersion: 1, generatedAt: s.publication.design.generatedAt, format: 'single', generationId: s.generation.id, approvalId: null, outOfDate: false });
     assert.equal((await getDesignGenerationStatus(pid, { publicationId: pub.id, generationId: 'nope' })).error.code, 'NOT_FOUND');
     assert.equal((await getDesignGenerationStatus(pid, { publicationId: pub.id, generationId: new mongoose.Types.ObjectId().toString() })).error.code, 'NOT_FOUND');
   });

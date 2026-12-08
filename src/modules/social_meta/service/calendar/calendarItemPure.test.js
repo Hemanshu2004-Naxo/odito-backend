@@ -55,7 +55,7 @@ describe('validateItemInput — only whitelisted fields can be written', () => {
   test('2: every documented field is editable, and nothing in the whitelist can change identity or state', () => {
     for (const f of ['date', 'platforms', 'format', 'contentPillar', 'objective', 'primaryKpi', 'targetAudience', 'serviceId', 'productId', 'occasion', 'topic', 'angle', 'hook', 'onCreativeText', 'creativeDirection', 'contentBrief', 'captionDirection', 'caption', 'hashtags', 'primaryCta', 'engagementPrompt', 'requiredAssets', 'selectedMediaIds', 'platformContent', 'requiresReview', 'approvalNotes', 'footerDisclaimer']) assert.ok(EDITABLE_FIELDS.includes(f), f);
     for (const f of ['status', 'revision', 'publicationIds', 'strategyId', 'project_id']) assert.ok(!EDITABLE_FIELDS.includes(f), f);
-    assert.deepEqual([...REGEN_FIELDS].sort(), ['angle', 'caption', 'captionDirection', 'contentBrief', 'creativeDirection', 'engagementPrompt', 'hashtags', 'hook', 'onCreativeText', 'primaryCta', 'topic']);
+    assert.deepEqual([...REGEN_FIELDS].sort(), ['angle', 'caption', 'captionDirection', 'contentBrief', 'creativeDirection', 'engagementPrompt', 'hashtags', 'hook', 'onCreativeText', 'primaryCta', 'slideTexts', 'topic']);
   });
 
   test('3: an empty edit changes nothing; an identical value is not a change', () => {
@@ -113,11 +113,11 @@ describe('validateItemInput — platforms (Facebook -> Facebook + Instagram)', (
     assert.deepEqual(run({ platforms: ['instagram', 'facebook'] }, item({ platforms: ['instagram'] })).set.platforms, ['facebook', 'instagram']);
   });
 
-  test('11: a platform that is not connected is REFUSED with a clear message - never silently added', () => {
+  test('11: a strategy platform that is NOT connected can still be planned (an account is needed only to schedule)', () => {
     const r = run({ platforms: ['facebook', 'instagram'] }, item(), ctx({ connected: { facebook: true, instagram: false } }));
-    assert.deepEqual(codes(r), ['PLATFORM_NOT_CONNECTED']);
-    assert.match(r.errors[0].message, /Connect your Instagram account/);
-    assert.deepEqual(codes(run({ platforms: ['facebook'] }, item({ platforms: ['instagram'] }), ctx({ connected: { facebook: false, instagram: true } }))), ['PLATFORM_NOT_CONNECTED']);
+    assert.equal(r.ok, true, JSON.stringify(r.errors));
+    assert.deepEqual(r.set.platforms, ['facebook', 'instagram']);
+    assert.equal(run({ platforms: ['facebook'] }, item({ platforms: ['instagram'] }), ctx({ connected: { facebook: false, instagram: false } })).ok, true);
   });
 
   test('12: a connected platform the strategy does not cover is refused', () => {
@@ -329,7 +329,7 @@ describe('validateItemInput — a manual item (same model)', () => {
       const { [f]: _omit, ...rest } = create();
       assert.equal(validateItemInput(rest, { current: null, ctx: ctx() }).ok, false, `${f} is required`);
     }
-    assert.deepEqual(codes(validateItemInput(create({ platforms: ['instagram'] }), { current: null, ctx: ctx({ connected: { facebook: true, instagram: false } }) })), ['PLATFORM_NOT_CONNECTED']);
+    assert.equal(validateItemInput(create({ platforms: ['instagram'] }), { current: null, ctx: ctx({ connected: { facebook: true, instagram: false } }) }).ok, true, 'a manual draft needs no connected account');
     assert.deepEqual(codes(validateItemInput(create({ date: '2027-01-01' }), { current: null, ctx: ctx() })), ['DATE_OUT_OF_RANGE']);
   });
 

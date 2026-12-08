@@ -31,6 +31,9 @@ const ERROR_STATUS = {
   DESIGN_NEEDS_ATTENTION: 409,
   PLATFORM_NOT_SUPPORTED: 400,
   ACCOUNT_NOT_FOUND: 404,
+  ACCOUNT_REQUIRED: 409,
+  ACCOUNT_MISMATCH: 409,
+  EDIT_IN_CALENDAR: 409,
   ACCOUNT_NOT_CONNECTED: 409,
   INVALID_MEDIA: 400,
   INVALID_SCHEDULE: 400,
@@ -203,13 +206,15 @@ export async function schedulePublicationHandler(req, res) {
   const projectId = req.projectId;
   const userId = req.userId;
   const { publicationId } = req.params;
-  const { scheduledAt, timezone } = req.body;
+  const { scheduledAt, timezone, socialAccountId } = req.body;
   if (!scheduledAt) return res.status(400).json(ResponseUtil.error('scheduledAt is required.', 400, { code: 'SCHEDULED_AT_REQUIRED' }));
+  if (socialAccountId !== undefined && socialAccountId !== null && typeof socialAccountId !== 'string') return res.status(400).json(ResponseUtil.error('socialAccountId must be an account id.', 400, { code: 'INVALID_ACCOUNT' }));
 
   try {
     // dryRun: every scheduling check, nothing written, the planned Graph calls returned (never published)
     const dryRun = req.body?.dryRun === true;
-    const result = await schedulePublication(projectId, publicationId, userId, scheduledAt, timezone, { dryRun });
+    // socialAccountId: the destination the person confirmed; binds a calendar draft made before any account was connected (checked: this project, this platform)
+    const result = await schedulePublication(projectId, publicationId, userId, scheduledAt, timezone, { dryRun, socialAccountId: socialAccountId || null });
     if (!result.success && !result.dryRun) {
       const status = statusFor(result.error.code);
       return res.status(status).json(ResponseUtil.error(result.error.message, status, { code: result.error.code }));

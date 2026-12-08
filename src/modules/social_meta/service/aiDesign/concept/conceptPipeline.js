@@ -93,12 +93,17 @@ const headlineOnly = (qc) => !qc.hardFail && (qc.checks?.headline_awkward || qc.
  * @param {object} [a.slide]         { index, total } - a carousel slide (the counter)
  * @param {string} [a.qcContext]     extra context for the visual check (e.g. "slide 3 of 7")
  * @param {string[]} [a.extraExpected] texts on the image that are not words of the brief (the slide number, the counter)
+ * @param {{ headline: string, cta?: string }} [a.lockText]  APPROVED words: printed exactly - no judge pick, no headline swap, no subline,
+ *                                   no image labels, no kicker, and a revised concept keeps them. If they do not fit, TEXT_DOES_NOT_FIT is thrown
+ *                                   (never shortened, never dropped).
  */
 export async function renderConcept({
   concept, provider, brand, logo = null, caption, facts, shape = 'portrait', quality = 'medium', qcRetries = QC_MAX_RETRIES, kicker = null, onStage = null,
   referenceImages = [], slide = null, qcContext = '', extraExpected = [], step = 'image',
-  reviseConcept = null, beforeCompose = null, conceptRetries = 1, skipQc = false,
+  reviseConcept = null, beforeCompose = null, conceptRetries = 1, skipQc = false, lockText = null,
 }) {
+  const locked = (c) => (lockText ? { ...c, hook_headline: lockText.headline, headline_ranked: [], subline: '', image_labels: [], cta: lockText.cta || '' } : c);
+  if (lockText) { concept = locked(concept); beforeCompose = null; kicker = null; }
   const stage = async (s) => { if (onStage) { try { await onStage(s); } catch { /* progress is best effort */ } } };
   const started = Date.now();
   const size = CONCEPT_SIZES[shape] || CONCEPT_SIZES.portrait;
@@ -163,6 +168,7 @@ export async function renderConcept({
       composed = await composeConcept({ brief, image: picture, size, brand, logo, slide, footerDomain });
     } catch (error) {
       if (error?.code !== 'TEXT_DOES_NOT_FIT') throw error;
+      if (lockText) throw error; // approved words are never dropped or shortened: the person shortens them
       if (['subline', 'stack'].includes(error.reason) && brief.subline) {
         brief = { ...brief, subline: '' };
         dropped = 'subline';
@@ -207,7 +213,7 @@ export async function renderConcept({
       // eslint-disable-next-line no-await-in-loop
       const revised = await reviseConcept({ concept: current, qc });
       calls.push(...(revised.calls || []).map((c) => ({ kind: 'text', ...c })));
-      current = { ...current, ...revised.concept };
+      current = locked({ ...current, ...revised.concept });
       headlines = ranked(current);
       promptExtra = [];
       retryType = 'concept';
@@ -251,6 +257,7 @@ export async function generateConceptOptions({ input, count = 1, provider, brand
     try {
       return await renderConcept({
         concept, provider, brand, logo, caption: input.caption, facts: input.facts, shape, quality, qcRetries, kicker: input.pillar || null, onStage: count === 1 ? onStage : null,
+        lockText: input.approved ? { headline: input.approved.coverText, cta: '' } : null,
         reviseConcept: ({ concept: cur, qc }) => reviseConcept({ concept: cur, problems: (qc.issues || []).filter((i) => !/^possible \(mild\)/.test(i)).slice(0, 6), input, brand }),
       });
     } catch (error) {

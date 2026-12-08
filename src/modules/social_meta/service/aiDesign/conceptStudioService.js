@@ -21,6 +21,8 @@ import { planCarousel, regenerateSlides, captionPoints, carouselEligibility, out
 import { referenceFrom } from './concept/conceptPipeline.js';
 import { claudeCostUsd, imageCostUsd, MIN_CAROUSEL_POINTS, MAX_CAROUSEL_POINTS } from './concept/conceptConfig.js';
 import { CONCEPT_SIZES } from './designConfig.js';
+import { approvalFor, approvedText, slideLock, slideLabel } from './approvedInputs.js';
+import { designFormatForPlan } from './concept/designFormat.js';
 import { LoggerUtil } from '../../../../utils/LoggerUtil.js';
 
 /**
@@ -101,8 +103,19 @@ async function pipelineContext(pub) {
   const assets = await loadDesignAssets(pub, context.liveProfile);
   const recentRecords = await SocialDesignGeneration.find({ project_id: pub.project_id, status: 'ready', 'creative.pipeline': PIPELINE.CONCEPT }).sort({ createdAt: -1 }).limit(5).select('creative.concept').lean();
   const brand = await withBrandFonts(conceptBrand(context.snapshotData, context.liveProfile), context.liveProfile);
-  const input = conceptInput(pub, context.snapshotData, recentConcepts(recentRecords));
-  return { context, assets, brand, input };
+  // an approved calendar post is designed from its approval record (exact image text), never from the live calendar item
+  const approved = approvedText(await approvalFor(pub));
+  const input = conceptInput(pub, context.snapshotData, recentConcepts(recentRecords), { approved });
+  // the approved image text is part of what the business said: the brief, the slide planner and the quality check read it with the caption
+  if (approved) input.caption = [pub.content, '', ...[approved.coverText, ...approved.slideTexts, approved.ctaText].filter(Boolean)].join('\n');
+  return { context, assets, brand, input, approved };
+}
+
+/** Why a slide with approved words failed, in the person's words: which slide, and what to do. */
+function lockedSlideFailure(approved, id, code) {
+  const label = slideLabel(approved, id);
+  if (code === 'TEXT_DOES_NOT_FIT') return { code: 'TEXT_DOES_NOT_FIT', slide: id, message: `The text on ${label} does not fit on the image. Shorten it under "Review slides", approve the post again, then generate the design.` };
+  return { code: code || 'GENERATION_FAILED', slide: id, message: `${label.charAt(0).toUpperCase()}${label.slice(1)} could not be made. Generate the design again.` };
 }
 
 // ── read model ─────────────────────────────────────────────────────────────
@@ -137,7 +150,7 @@ export function toApiConceptGeneration(rec, pub = null) {
     costUsd: rec.cost?.usd != null ? round4(rec.cost.usd) : null,
     startedAt: rec.generation?.startedAt ? new Date(rec.generation.startedAt).toISOString() : null,
     finishedAt: rec.generation?.finishedAt ? new Date(rec.generation.finishedAt).toISOString() : null,
-    failure: rec.status === 'failed' ? { code: rec.failure?.code || 'GENERATION_FAILED', message: rec.failure?.message || DESIGN_FAILURE_MESSAGES.GENERATION_FAILED } : null,
+    failure: rec.status === 'failed' ? { code: rec.failure?.code || 'GENERATION_FAILED', message: rec.failure?.message || DESIGN_FAILURE_MESSAGES.GENERATION_FAILED, slide: rec.failure?.slide || null } : null,
   };
 }
 
@@ -255,14 +268,14 @@ export async function runConceptCompare(generationId, lockedBy) {
     const carousel = rec.studio?.format === 'carousel';
     const brief = await generateCreativeBrief({
       ...input, count: COMPARE_COUNT, brand, format: 'single_image',
-      direction: carousel ? 'These are three different HOOK concepts for a carousel (the cover slide that makes people swipe); the chosen one opens the carousel.' : '',
+      direction: [input.direction, carousel ? 'These are three different HOOK concepts for a carousel (the cover slide that makes people swipe); the chosen one opens the carousel.' : ''].filter(Boolean).join('\n'),
     });
     await recordCalls(lock, ids, brief.calls.map((c) => ({ kind: 'text', ...c })));
     await SocialDesignGeneration.updateOne(lock, { $set: { 'generation.stage': 'previews', ...Object.fromEntries(brief.concepts.flatMap((c, i) => [[`candidates.${i}.concept`, c], [`candidates.${i}.label`, `${STYLE_LABELS[c.visual_style] || c.visual_style} · ${c.layout.replace(/_/g, ' ')}`]])) } });
 
     const results = await Promise.all(brief.concepts.map(async (concept, i) => {
       try {
-        const out = await renderConcept({ concept, provider, brand, caption: input.caption, facts: input.facts, shape: shapeFor(), quality: PREVIEW_QUALITY, qcRetries: 0, kicker: input.pillar || null, skipQc: true });
+        const out = await renderConcept({ concept, provider, brand, caption: input.caption, facts: input.facts, shape: shapeFor(), quality: PREVIEW_QUALITY, qcRetries: 0, kicker: input.pillar || null, skipQc: true, lockText: input.approved ? { headline: input.approved.coverText, cta: '' } : null });
         const media = await storeDesign(out.png, projectId, pub.platform); stored.push(media.url);
         const picture = await storePicture(out.picture, projectId); stored.push(picture.url);
         await recordCalls(lock, ids, out.calls);
@@ -317,7 +330,7 @@ export async function regenerateConceptPreview(projectId, userId, input = {}, { 
       const revised = await reviseConcept({ concept: cand.concept, problems: [instruction ? `The person asked: "${instruction}"` : 'The person wants a different idea for this option.', ...(others.length ? [`It must differ from the other options: ${others.join(' | ')}`] : [])], input: pin, brand });
       await recordCalls(lock, ids, revised.calls.map((c) => ({ kind: 'text', ...c })));
       await SocialDesignGeneration.updateOne(lock, { $set: { 'generation.stage': 'previews' } });
-      const out = await renderConcept({ concept: revised.concept, provider: getDesignProvider(), brand, caption: pin.caption, facts: pin.facts, shape: shapeFor(), quality: PREVIEW_QUALITY, qcRetries: 0, skipQc: true });
+      const out = await renderConcept({ concept: revised.concept, provider: getDesignProvider(), brand, caption: pin.caption, facts: pin.facts, shape: shapeFor(), quality: PREVIEW_QUALITY, qcRetries: 0, skipQc: true, lockText: pin.approved ? { headline: pin.approved.coverText, cta: '' } : null });
       const media = await storeDesign(out.png, String(projectId), pub.platform);
       const picture = await storePicture(out.picture, String(projectId));
       await recordCalls(lock, ids, out.calls);
@@ -367,6 +380,8 @@ async function attachMedia(rec, pub, userId, mediaUrls, format, model) {
   const attach = await attachGeneratedDesign(rec.project_id, rec.publication_id, userId || rec.requestedBy, {
     contentVersion: rec.contentVersion, baseDesignVersion: rec.baseDesignVersion, baseApprovalState: rec.baseApprovalState,
     media: mediaUrls.map((url) => ({ url, type: 'image' })), design: { generationId: rec._id, model, format },
+    // pinned to the approval the job started from (a record made before approvals existed has no such field: not checked)
+    ...(rec.approvalId !== undefined ? { approvalId: rec.approvalId } : {}),
   });
   if (!attach.success) return attach;
   if (attach.publication.approvalState === 'content_approved') await submitDesignForApproval(rec.project_id, rec.publication_id, userId || rec.requestedBy);
@@ -383,6 +398,22 @@ async function attachMedia(rec, pub, userId, mediaUrls, format, model) {
  */
 export async function postDesignFormat(pub, { explicit = null } = {}) {
   const { planItem, product } = await loadPlan(pub);
+  // an approved calendar post: the format and the slides were approved - the design follows them (a different format is an edit of the post)
+  const approved = approvedText(await approvalFor(pub));
+  if (approved) {
+    const format = designFormatForPlan(approved.format) || 'single';
+    const carouselAvailable = conceptPipelineActive({ imageProviderOverridden: isDesignProviderOverridden() }) && !(product?.images || []).length;
+    const wrongChoice = explicit && explicit !== format;
+    const unavailable = format === 'carousel' && !carouselAvailable;
+    return {
+      format, source: 'approved', plannedFormat: approved.format, plannedDesignFormat: format,
+      carousel: { allowed: format === 'carousel', available: carouselAvailable, points: approved.slideTexts.length, source: 'approved', style: null },
+      needsChoice: !!(wrongChoice || unavailable),
+      code: wrongChoice ? 'FORMAT_APPROVED' : unavailable ? 'CAROUSEL_UNAVAILABLE' : null,
+      message: wrongChoice ? `This post was approved as a ${format === 'carousel' ? 'carousel' : 'single image'}. Change the format in the calendar (the post is then approved again) to design it differently.` : unavailable ? FORMAT_MESSAGES.CAROUSEL_UNAVAILABLE : null,
+      current: currentDesignFormat(pub), mismatch: formatMismatch(pub, approved.format),
+    };
+  }
   // carousels are made on the concept pipeline, which cannot place real product photos yet
   const carouselAvailable = conceptPipelineActive({ imageProviderOverridden: isDesignProviderOverridden() }) && !(product?.images || []).length;
   const resolved = resolveDesignFormat({ explicit, plannedFormat: planItem?.format || null, caption: pub.content, carouselAvailable });
@@ -431,7 +462,8 @@ export async function startConceptCarousel(projectId, userId, input = {}, { back
   if (!checked.success) return checked;
   const { pub } = checked;
   if (pub.approvalState === 'design_approved' && (pub.media || []).length && input?.replaceApproved !== true) return fail('DESIGN_ALREADY_APPROVED', 'This design is already approved. Replacing it sends the post back to design review.');
-  if (!carouselEligibility(pub.content).allowed) return fail('CAROUSEL_NEEDS_POINTS', FORMAT_MESSAGES.CHOSEN_NO_POINTS);
+  const approvedCarousel = approvedText(await approvalFor(pub));
+  if (approvedCarousel ? approvedCarousel.slideTexts.length < MIN_CAROUSEL_POINTS : !carouselEligibility(pub.content).allowed) return fail('CAROUSEL_NEEDS_POINTS', FORMAT_MESSAGES.CHOSEN_NO_POINTS);
   if (!getDesignProvider()?.isAvailable?.()) return fail('AI_UNAVAILABLE', DESIGN_FAILURE_MESSAGES.AI_UNAVAILABLE);
   await recoverStaleDesignGenerations(projectId, { publicationId: String(pub._id) });
   const running = await SocialDesignGeneration.findOne({ publication_id: pub._id, active: true }).lean();
@@ -443,6 +475,7 @@ export async function startConceptCarousel(projectId, userId, input = {}, { back
     rec = await SocialDesignGeneration.create({
       project_id: pub.project_id, publication_id: pub._id, status: 'generating', active: true, mode: 'studio', platform: pub.platform, contentVersion: pub.contentVersion,
       baseDesignVersion: pub.designVersion, baseApprovalState: pub.approvalState, replaceApproved: input?.replaceApproved === true, provider: 'openai', size: CONCEPT_SIZES.portrait.request,
+      approvalId: pub.generation?.approvalId || null,
       studio: { pipeline: 'concept', phase: 'render', format: 'carousel', action: 'auto_carousel' },
       candidates: [{ slot: 0, status: 'pending' }],
       generation: { startedAt: new Date(), lockedBy, stage: 'concept', promptVersion: 'concept-studio-v1' }, cost: { usd: 0, calls: [] }, requestedBy: userId || null,
@@ -458,7 +491,7 @@ export async function startConceptCarousel(projectId, userId, input = {}, { back
     const ids = { projectId: String(projectId), publicationId: String(pub._id), generationId: String(rec._id) };
     try {
       const { brand, input: pin } = await pipelineContext(pub);
-      const brief = await generateCreativeBrief({ ...pin, count: 1, brand, format: 'single_image', direction: 'This is the HOOK concept of a carousel: the cover slide that makes people swipe.' });
+      const brief = await generateCreativeBrief({ ...pin, count: 1, brand, format: 'single_image', direction: [pin.direction, 'This is the HOOK concept of a carousel: the cover slide that makes people swipe.'].filter(Boolean).join('\n') });
       await recordCalls(lock, ids, brief.calls.map((c) => ({ kind: 'text', ...c })));
       const concept = brief.concepts[0];
       const picked = await SocialDesignGeneration.findOneAndUpdate(lock, { $set: { 'candidates.0.status': 'ready', 'candidates.0.concept': concept, 'candidates.0.label': `${STYLE_LABELS[concept.visual_style] || concept.visual_style} · ${concept.layout.replace(/_/g, ' ')}` } }, { new: true }).lean();
@@ -491,17 +524,21 @@ export async function runConceptRender(generationId, lockedBy, userId = null) {
     const pub = await SocialPublication.findOne({ _id: rec.publication_id, project_id: rec.project_id }).lean();
     if (!pub || pub.status !== 'draft' || pub.contentVersion !== rec.contentVersion || !DESIGNABLE_STATES.includes(pub.approvalState)) throw Object.assign(new Error('stale'), { code: 'DESIGN_STALE' });
     const account = await activeAccountFor(rec.project_id, rec.platform);
-    if (!account || String(account._id) !== String(pub.social_account_id)) throw Object.assign(new Error('account gone'), { code: 'PLATFORM_NOT_CONNECTED' });
+    if (pub.social_account_id && (!account || String(account._id) !== String(pub.social_account_id))) throw Object.assign(new Error('account gone'), { code: 'PLATFORM_NOT_CONNECTED' });
+    // the job is tied to the approval it started from: a newer approval (the post was edited and approved again) makes it stale
+    if (rec.approvalId !== undefined && String(rec.approvalId || '') !== String(pub.generation?.approvalId || '')) throw Object.assign(new Error('approval changed'), { code: 'DESIGN_STALE', reason: 'STALE_APPROVAL' });
     const cand = rec.candidates.find((c) => String(c._id) === String(rec.studio.pickedCandidateId));
-    const { brand, input } = await pipelineContext(pub);
+    const { brand, input, approved } = await pipelineContext(pub);
     const provider = getDesignProvider();
     const format = rec.studio.format;
+    const lockFor = approved ? (id) => slideLock(approved, id) : null;
     let mediaUrls; let model = null; let creative = null;
 
     if (format === 'single') {
       await SocialDesignGeneration.updateOne(lock, { $set: { 'generation.stage': 'image' } });
       const out = await renderConcept({
         concept: cand.concept, provider, brand, caption: input.caption, facts: input.facts, shape: shapeFor(), quality: FINAL_QUALITY, kicker: input.pillar || null,
+        lockText: approved ? { headline: approved.coverText, cta: '' } : null,
         onStage: (s) => SocialDesignGeneration.updateOne(lock, { $set: { 'generation.stage': s === 'image' ? 'image' : s === 'quality' ? 'quality' : 'image' } }),
         reviseConcept: ({ concept: cur, qc }) => reviseConcept({ concept: cur, problems: (qc.issues || []).filter((i) => !/^possible \(mild\)/.test(i)).slice(0, 6), input, brand }),
       });
@@ -520,7 +557,9 @@ export async function runConceptRender(generationId, lockedBy, userId = null) {
       await SocialDesignGeneration.updateOne(lock, { $set: { 'generation.stage': 'concept' } });
       const c0 = cand.concept;
       // the points: stored ones (same caption version), else the caption's own 3-6 point list, else Claude's outline of the caption
-      let carouselPoints = Array.isArray(rec.carousel?.points) && rec.carousel.points.length ? rec.carousel.points : null;
+      // an approved post: its slides ARE the approved slide texts, one per slide, in order (never outlined or merged by AI)
+      let carouselPoints = approved ? approved.slideTexts.map((text, i) => ({ number: i + 1, text })) : (Array.isArray(rec.carousel?.points) && rec.carousel.points.length ? rec.carousel.points : null);
+      if (approved) await SocialDesignGeneration.updateOne(lock, { $set: { 'carousel.points': carouselPoints, 'carousel.pointsSource': 'approved' } });
       if (!carouselPoints) {
         const listed = captionPoints(input.caption);
         let pointsSource = 'caption';
@@ -537,24 +576,27 @@ export async function runConceptRender(generationId, lockedBy, userId = null) {
       // the SPLIT brief: the look + hook first (the hook picture starts at once), the other slides written in parallel meanwhile
       const plan = await planCarousel({
         ...input, brand, points: carouselPoints,
-        direction: `Hook slide: use THIS chosen concept - idea: ${c0.big_idea}; visual style: ${c0.visual_style}; headline: "${c0.hook_headline}"; picture: ${c0.image_prompt}. Every other slide continues the same world and style.`,
+        direction: [input.direction, `Hook slide: use THIS chosen concept - idea: ${c0.big_idea}; visual style: ${c0.visual_style}; headline: "${approved ? approved.coverText : c0.hook_headline}"; picture: ${c0.image_prompt}. Every other slide continues the same world and style.`].filter(Boolean).join('\n'),
       });
       await recordCalls(lock, ids, plan.calls.map((c) => ({ kind: 'text', ...c })));
       const points = plan.points;
       const order = ['hook', ...points.map((p) => `p${p.number}`), 'cta'];
-      const slideDoc = (key, position) => ({ key, kind: key === 'hook' ? 'hook' : key === 'cta' ? 'cta' : 'point', position, status: 'pending', concept: { hook_headline: key === 'hook' ? plan.look.hook.headline : null, number: key.startsWith('p') ? Number(key.slice(1)) : null, big_idea: null } });
+      const slideDoc = (key, position) => ({ key, kind: key === 'hook' ? 'hook' : key === 'cta' ? 'cta' : 'point', position, status: 'pending', concept: { hook_headline: lockFor?.(key)?.headline || (key === 'hook' ? plan.look.hook.headline : null), number: key.startsWith('p') ? Number(key.slice(1)) : null, big_idea: null } });
       await SocialDesignGeneration.updateOne(lock, { $set: { slides: order.map(slideDoc), 'generation.stage': 'hook' } });
       const hookJudgeFor = async (id) => (await plan.hookJudge).picks?.[id] || null;
       // the other slides' briefs arrive while the hook picture is made; their headlines show in the progress as soon as they do
       const restReady = plan.rest.then(async (rest) => {
         await recordCalls(lock, ids, rest.calls.map((c) => ({ kind: 'text', ...c })));
-        await SocialDesignGeneration.updateOne(lock, { $set: { 'carousel.brief': rest.carousel, ...Object.fromEntries(order.slice(1).flatMap((key, i) => { const s = getSlide(rest.carousel, key); return [[`slides.${i + 1}.concept.hook_headline`, s?.headline || null], [`slides.${i + 1}.concept.big_idea`, s?.visual_idea || null]]; })) } });
+        await SocialDesignGeneration.updateOne(lock, { $set: { 'carousel.brief': rest.carousel, ...Object.fromEntries(order.slice(1).flatMap((key, i) => { const s = getSlide(rest.carousel, key); return [[`slides.${i + 1}.concept.hook_headline`, lockFor?.(key)?.headline || s?.headline || null], [`slides.${i + 1}.concept.big_idea`, s?.visual_idea || null]]; })) } });
         return rest;
       });
       const persist = async (out) => {
         const key = out.id;
         if (out.error) {
-          await SocialDesignGeneration.updateOne({ ...lock, 'slides.key': key }, { $set: { 'slides.$.status': 'failed', 'slides.$.stage': null, 'slides.$.failure': { code: out.error.code, message: designFailureFor(out.error).message } } });
+          const lockedFailure = approved ? lockedSlideFailure(approved, key, out.error.code) : null;
+          await SocialDesignGeneration.updateOne({ ...lock, 'slides.key': key }, { $set: { 'slides.$.status': 'failed', 'slides.$.stage': null, 'slides.$.failure': { code: out.error.code, message: lockedFailure ? lockedFailure.message : designFailureFor(out.error).message } } });
+          // every approved slide must be on the post: one that cannot be made fails the whole design, naming the slide
+          if (lockedFailure) throw Object.assign(new Error('slide failed'), { code: lockedFailure.code, lockedFailure });
           return null;
         }
         const media = await storeDesign(out.png, projectId, pub.platform); stored.push(media.url);
@@ -570,21 +612,26 @@ export async function runConceptRender(generationId, lockedBy, userId = null) {
       };
       const onSlideStart = (key) => SocialDesignGeneration.updateOne({ ...lock, 'slides.key': key }, { $set: { 'slides.$.status': 'generating', 'slides.$.stage': 'image' } });
       const [[hook], rest] = await Promise.all([
-        regenerateSlides({ carousel: plan.partial, ids: ['hook'], reference: null, provider, brand, input, points, quality: FINAL_QUALITY, judgeFor: hookJudgeFor, onSlideStart, total: plan.total }),
+        regenerateSlides({ carousel: plan.partial, ids: ['hook'], reference: null, provider, brand, input, points, quality: FINAL_QUALITY, judgeFor: hookJudgeFor, onSlideStart, total: plan.total, lockFor }),
         restReady,
       ]);
       const hookStored = await persist(hook);
       if (!hookStored) throw Object.assign(new Error('hook failed'), { code: hook.error?.code || 'GENERATION_FAILED' });
+      if (approved && !lockFor('cta')) throw Object.assign(new Error('cta text missing'), { code: 'TEXT_DOES_NOT_FIT', lockedFailure: { code: 'CTA_TEXT_MISSING', slide: 'cta', message: 'The last slide has no approved call to action. Add it under "More options", approve the post again, then generate the design.' } });
       await SocialDesignGeneration.updateOne(lock, { $set: { 'carousel.reference': hookStored.picture, 'carousel.brief': { ...rest.carousel, hook: { ...rest.carousel.hook, headline: hook.concept?.hook_headline || rest.carousel.hook.headline } }, 'generation.stage': 'slides' } });
       const reference = await referenceFrom(hook.picture);
       const judgeFor = async (id) => (await rest.judge).picks?.[id] || null;
-      await regenerateSlides({ carousel: rest.carousel, ids: order.slice(1), reference, provider, brand, input, points, quality: FINAL_QUALITY, judgeFor, onSlideStart, onSlideDone: persist });
+      let slideFailure = null;
+      const persistLocked = async (out) => { try { return await persist(out); } catch (error) { if (!error?.lockedFailure) throw error; slideFailure = slideFailure || error; return null; } };
+      await regenerateSlides({ carousel: rest.carousel, ids: order.slice(1), reference, provider, brand, input, points, quality: FINAL_QUALITY, judgeFor, onSlideStart, onSlideDone: persistLocked, lockFor });
+      if (slideFailure) throw slideFailure;
       const [hj, rj] = await Promise.all([plan.hookJudge, rest.judge]);
       await recordCalls(lock, ids, [{ kind: 'text', ...hj.call }, { kind: 'text', ...rj.call }]);
       await SocialDesignGeneration.updateOne(lock, { $set: { 'generation.stage': 'quality' } });
       const now = await SocialDesignGeneration.findById(generationId).lean();
       const ready = (now.slides || []).filter((s) => s.status === 'ready').sort((a, b) => a.position - b.position);
       if (ready.length < MIN_CAROUSEL_SLIDES) throw Object.assign(new Error('too few slides'), { code: 'GENERATION_FAILED' });
+      if (approved && ready.length !== order.length) throw Object.assign(new Error('missing slide'), { code: 'GENERATION_FAILED' });
       mediaUrls = ready.map((s) => s.media.url);
     }
 
@@ -601,8 +648,10 @@ export async function runConceptRender(generationId, lockedBy, userId = null) {
     for (const url of stored) await mediaStorageService.deleteByUrl(url); // eslint-disable-line no-await-in-loop
     if (error?.calls) await recordCalls(lock, ids, error.calls.map((c) => ({ kind: 'text', ...c })));
     const f = designFailureFor(error);
-    const code = error?.code === 'DESIGN_STALE' ? 'DESIGN_STALE' : error?.code === 'CAROUSEL_NEEDS_POINTS' ? 'CAROUSEL_NEEDS_POINTS' : f.code;
-    await SocialDesignGeneration.updateOne(lock, { $set: { status: 'failed', active: false, 'generation.stage': null, 'generation.finishedAt': new Date(), 'generation.durationMs': Date.now() - started, failure: { code, message: code === 'CAROUSEL_NEEDS_POINTS' ? CONCEPT_STUDIO_MESSAGES.NOT_A_LIST : f.message, at: new Date() } } });
+    const locked = error?.lockedFailure || (error?.code === 'TEXT_DOES_NOT_FIT' && rec.studio?.format === 'single' && rec.approvalId ? { code: 'TEXT_DOES_NOT_FIT', slide: 'hook', message: 'The text on the image does not fit. Shorten it under "Text on the image", approve the post again, then generate the design.' } : null);
+    const code = locked ? locked.code : error?.code === 'DESIGN_STALE' ? 'DESIGN_STALE' : error?.code === 'CAROUSEL_NEEDS_POINTS' ? 'CAROUSEL_NEEDS_POINTS' : f.code;
+    const message = locked ? locked.message : code === 'CAROUSEL_NEEDS_POINTS' ? CONCEPT_STUDIO_MESSAGES.NOT_A_LIST : f.message;
+    await SocialDesignGeneration.updateOne(lock, { $set: { status: 'failed', active: false, 'generation.stage': null, 'generation.finishedAt': new Date(), 'generation.durationMs': Date.now() - started, failure: { code, message, at: new Date(), slide: locked?.slide || null } } });
     LoggerUtil.error(`${EVENT} render_failed`, { event: 'render_failed', ...ids, failureCode: code, providerCode: error?.code || null, reason: error?.reason || null, durationMs: Date.now() - started });
     return null;
   }
@@ -646,7 +695,7 @@ export async function regenerateCarouselSlide(projectId, userId, input = {}, { b
       if (slide.key !== 'hook' && !reference) throw Object.assign(new Error('reference missing'), { code: 'DESIGN_FILE_MISSING' });
       await SocialDesignGeneration.updateOne({ ...lock, 'slides.key': slide.key }, { $set: { 'slides.$.status': 'generating', 'slides.$.stage': 'image' } });
       const c = rec.carousel.brief;
-      const [out] = await regenerateSlides({ carousel: c, ids: [slide.key], reference, provider: getDesignProvider(), brand, input: pin, points: Array.isArray(rec.carousel?.points) && rec.carousel.points.length ? rec.carousel.points : captionPoints(pub.content), quality: FINAL_QUALITY });
+      const [out] = await regenerateSlides({ carousel: c, ids: [slide.key], reference, provider: getDesignProvider(), brand, input: pin, points: Array.isArray(rec.carousel?.points) && rec.carousel.points.length ? rec.carousel.points : captionPoints(pub.content), quality: FINAL_QUALITY, lockFor: pin.approved ? (id) => slideLock(pin.approved, id) : null });
       if (out.error) throw Object.assign(new Error('slide failed'), { code: out.error.code });
       const media = await storeDesign(out.png, String(projectId), pub.platform); stored.push(media.url);
       const picture = await storePicture(out.picture, String(projectId)); stored.push(picture.url);

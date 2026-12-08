@@ -40,7 +40,7 @@ import { LoggerUtil } from '../../../utils/LoggerUtil.js';
  * and editing approved content/design invalidates the approval (planEditEffects).
  */
 
-export const APPROVAL_STATES = ['content_review', 'content_approved', 'design_review', 'design_approved'];
+export const APPROVAL_STATES = ['plan_review', 'content_review', 'content_approved', 'design_review', 'design_approved'];
 /** `$in` list for "may be scheduled/published": unmanaged (null/missing) or fully approved. */
 export const PUBLISHABLE_APPROVAL_STATES = [null, 'design_approved'];
 /** Approval changes only apply while the post is still pre-publication. */
@@ -48,6 +48,7 @@ export const APPROVABLE_STATUSES = ['draft', 'scheduled'];
 export const MAX_REASON_LENGTH = 2000;
 
 const REVIEW_LABEL = {
+  plan_review: 'waiting for its edited wording to be approved in the calendar',
   content_review: 'waiting for content approval',
   content_approved: 'waiting for its design to be submitted',
   design_review: 'waiting for design approval',
@@ -63,9 +64,9 @@ const fail = (code, message) => ({ success: false, error: { code, message } });
 /** A filter clause pinning "has media" / "has none" to what the decision was made from (the media itself is pinned by designVersion). */
 const mediaPin = (doc) => ((Array.isArray(doc?.media) && doc.media.length > 0) ? { 'media.0': { $exists: true } } : { 'media.0': { $exists: false } });
 
-const CLEAR_CONTENT_APPROVAL = { contentApprovedAt: null, contentApprovedBy: null, contentApprovedVersion: null };
-const CLEAR_DESIGN_APPROVAL = { designApprovedAt: null, designApprovedBy: null, designApprovedVersion: null, designSubmittedAt: null, designSubmittedBy: null };
-const CLEAR_CHANGES = { changesRequestedAt: null, changesRequestedBy: null, changesRequestedReason: null, changesRequestedStage: null, changesRequestedForVersion: null };
+export const CLEAR_CONTENT_APPROVAL = { contentApprovedAt: null, contentApprovedBy: null, contentApprovedVersion: null };
+export const CLEAR_DESIGN_APPROVAL = { designApprovedAt: null, designApprovedBy: null, designApprovedVersion: null, designSubmittedAt: null, designSubmittedBy: null };
+export const CLEAR_CHANGES = { changesRequestedAt: null, changesRequestedBy: null, changesRequestedReason: null, changesRequestedStage: null, changesRequestedForVersion: null };
 
 // ── pure helpers ────────────────────────────────────────────────────────
 
@@ -78,6 +79,7 @@ export function isApprovalSatisfied(doc) {
 export function approvalGateError(doc) {
   if (isApprovalSatisfied(doc)) return null;
   const messages = {
+    plan_review: 'This post was edited after it was approved. Approve the post again in the calendar before it can be scheduled or published.',
     content_review: 'This post\'s content has not been approved yet. Approve the content before it can be scheduled or published.',
     content_approved: 'This post\'s design has not been submitted for approval yet. It cannot be scheduled or published until the design is approved.',
     design_review: 'This post\'s design has not been approved yet. Approve the design before it can be scheduled or published.',
@@ -111,15 +113,21 @@ export function needsChanges(doc) {
  */
 export function designNeedOf(doc) {
   const hasMedia = Array.isArray(doc?.media) && doc.media.length > 0;
-  if (hasMedia) return 'review';
+  // an out-of-date design (the approved wording printed on it changed since) is kept for reference only: the post needs a new one
+  if (hasMedia) return doc?.design?.outOfDate ? 'missing' : 'review';
+  // a calendar post approved with a visual format needs a design on every platform (only a planned text post skips it)
+  if (doc?.generation?.approvalId && doc?.generation?.printedKey && doc.generation.printedKey !== TEXT_POST_KEY) return 'missing';
   return doc?.platform === 'instagram' ? 'missing' : 'none';
 }
+
+/** The printed key of an approved calendar post planned as a text post (nothing to design). */
+export const TEXT_POST_KEY = 'text_post';
 
 /**
  * The fields of an approved-content transition. Who approved and when is recorded on the post (contentApprovedBy/At/Version, and the
  * same for the design); a stage that is skipped or auto-approved records approvedBy: null, so it is never claimed as a person's approval.
  */
-function afterContentApproved(settings, { contentVersion, designVersion }, now, approvedBy, need = 'missing') {
+export function afterContentApproved(settings, { contentVersion, designVersion }, now, approvedBy, need = 'missing') {
   const base = { contentApprovedAt: now, contentApprovedBy: approvedBy, contentApprovedVersion: contentVersion, ...CLEAR_CHANGES };
   // no design required by the project, or nothing to design (a text post): fully approved, ready to schedule
   if (!settings.designApprovalRequired || need === 'none') {
@@ -183,18 +191,19 @@ export async function getApprovalSettings(projectId) {
   return {
     contentApprovalRequired: doc ? doc.contentApprovalRequired !== false : APPROVAL_SETTING_DEFAULTS.contentApprovalRequired,
     designApprovalRequired: doc ? doc.designApprovalRequired !== false : APPROVAL_SETTING_DEFAULTS.designApprovalRequired,
+    separateWordingReview: doc ? doc.separateWordingReview === true : APPROVAL_SETTING_DEFAULTS.separateWordingReview,
     updatedAt: doc?.updatedAt || null,
   };
 }
 
-export async function updateApprovalSettings(projectId, userId, { contentApprovalRequired, designApprovalRequired } = {}) {
+export async function updateApprovalSettings(projectId, userId, { contentApprovalRequired, designApprovalRequired, separateWordingReview } = {}) {
   const set = { updatedBy: userId };
-  for (const [key, value] of Object.entries({ contentApprovalRequired, designApprovalRequired })) {
+  for (const [key, value] of Object.entries({ contentApprovalRequired, designApprovalRequired, separateWordingReview })) {
     if (value === undefined) continue;
     if (typeof value !== 'boolean') return fail('INVALID_SETTINGS', `${key} must be true or false.`);
     set[key] = value;
   }
-  if (Object.keys(set).length === 1) return fail('INVALID_SETTINGS', 'Provide contentApprovalRequired and/or designApprovalRequired.');
+  if (Object.keys(set).length === 1) return fail('INVALID_SETTINGS', 'Provide contentApprovalRequired, designApprovalRequired and/or separateWordingReview.');
   await SocialApprovalSettings.findOneAndUpdate(
     { project_id: toObjectId(projectId) },
     { $set: set, $setOnInsert: { project_id: toObjectId(projectId) } },
@@ -306,6 +315,7 @@ export async function requestContentChanges(projectId, publicationId, userId, { 
 export async function submitDesign(projectId, publicationId, userId) {
   const cur = await loadForAction(projectId, publicationId);
   if (!cur) return fail('NOT_FOUND', 'That publication was not found.');
+  if (cur.design?.outOfDate) return fail('DESIGN_OUT_OF_DATE', 'This design no longer matches the approved wording. Generate a new design first.');
   const settings = await getApprovalSettings(projectId);
   const now = new Date();
   const dv = cur.designVersion || 1;
@@ -315,7 +325,7 @@ export async function submitDesign(projectId, publicationId, userId) {
     : { approvalState: 'design_approved', designSubmittedAt: now, designSubmittedBy: userId, designApprovedAt: now, designApprovedBy: null, designApprovedVersion: dv, ...CLEAR_CHANGES };
 
   return guarded(projectId, publicationId, 'submit the design for review', {
-    filter: { approvalState: 'content_approved', designVersion: dv, ...mediaPin(cur) },
+    filter: { approvalState: 'content_approved', designVersion: dv, 'design.outOfDate': { $ne: true }, ...mediaPin(cur) },
     update: { $set: set },
     expectedStates: ['content_approved'],
     event: 'DESIGN_SUBMITTED',
@@ -326,7 +336,7 @@ export async function approveDesign(projectId, publicationId, userId, version) {
   const v = parseVersion(version);
   if (v === null) return fail('VERSION_REQUIRED', 'version (the design version being approved) is required.');
   return guarded(projectId, publicationId, 'approve the design', {
-    filter: { approvalState: 'design_review', designVersion: v },
+    filter: { approvalState: 'design_review', designVersion: v, 'design.outOfDate': { $ne: true } },
     update: { $set: { approvalState: 'design_approved', designApprovedAt: new Date(), designApprovedBy: userId, designApprovedVersion: v, ...CLEAR_CHANGES } },
     expectedStates: ['design_review'], versionField: 'designVersion', version: v,
     event: 'DESIGN_APPROVED',

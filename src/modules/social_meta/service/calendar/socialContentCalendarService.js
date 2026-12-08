@@ -11,7 +11,8 @@ import { CALENDAR_PROMPT_VERSION } from './calendarPromptBuilder.js';
 import {
   CALENDAR_LEASE_MS, CALENDAR_MIN_DAYS, CALENDAR_MAX_DAYS, CALENDAR_MIN_MONTHS, CALENDAR_MAX_MONTHS, CALENDAR_MAX_POSTS,
 } from './calendarConfig.js';
-import { effectiveStatusOf, isItemLocked, contentIdOf } from './calendarItemRules.js';
+import { effectiveStatusOf, isItemHardLocked, contentIdOf } from './calendarItemRules.js';
+import { itemStageOf, publicationStage, approvalInputsOf, coverTextOf, slideTextsOf } from './postApproval.js';
 import { listCalendarVersions, getCalendarVersion, restoreCalendarVersion } from './calendarHistoryService.js';
 import { reserveCalendarQuota, getUsageSummary, checkQuotaFor } from './calendarQuotaService.js';
 import { toApiPlanning } from '../aiStrategy/strategyPlanning.js';
@@ -73,12 +74,24 @@ export function toApiItem(doc, publications = []) {
     editedFields: [...(doc.editedFields || [])],
     planApprovedAt: iso(doc.planApprovedAt),
     effectiveStatus: effectiveStatusOf(doc, publications),
-    locked: isItemLocked(doc, publications),
+    // the ONE stage a person sees (draft -> ready_for_design -> design_ready -> ready_to_schedule -> scheduled -> published, see postApproval)
+    stage: itemStageOf(doc, publications),
+    approvalId: doc.approvalId ? String(doc.approvalId) : null,
+    locked: isItemHardLocked(doc, publications),
+    // the text printed on the cover and on each slide: what the person wrote, else the default the approval would use
+    slideTexts: [...(doc.slideTexts || [])],
+    coverTextDefault: doc.format === 'text_post' ? '' : coverTextOf(doc),
+    slideTextsDefault: doc.format === 'carousel' ? slideTextsOf(doc) : [],
+    // the printed key of the CURRENT wording: an existing design whose key equals it still matches ("Keep current design")
+    printedKey: (doc.platforms || []).length ? approvalInputsOf(doc).printedKey : null,
+    removedAt: iso(doc.removedAt),
+    removedFromStatus: doc.removedFromStatus || null,
     caption: doc.caption || '',
     hashtags: [...(doc.hashtags || [])],
     platformContent: (doc.platformContent || []).map((p) => ({ platform: p.platform, caption: p.caption || '', primaryCta: p.primaryCta || '', hashtags: [...(p.hashtags || [])] })),
     selectedMediaIds: (doc.selectedMediaIds || []).map(String),
-    publications,
+    // each linked post with its own stage (the editor acts on the least advanced one)
+    publications: publications.map((p) => ({ ...p, stage: publicationStage(p) })),
     order: doc.order,
     date: doc.contentDate,
     dayOfWeek: doc.dayOfWeek,
@@ -322,16 +335,8 @@ export async function startCalendarGeneration(projectId, userId, rawInput = {}, 
   const blockers = generationBlockers(buildProfileData(live.resolvedProfile));
   if (blockers.length) return fail('INSUFFICIENT_PROFILE', blockers[0].reason, { blockers });
 
-  // Platforms: connected NOW (decided here from the database, never from the client) and covered by the strategy.
-  const connected = await connectedPlatforms(projectId);
-  const missing = config.platforms.filter((p) => !connected[p]);
-  const label = (p) => (p === 'facebook' ? 'Facebook Page' : 'Instagram account');
-  if (missing.length) {
-    const states = await platformStates(projectId);
-    const expired = missing.filter((p) => states[p] === 'expired');
-    if (expired.length) return fail('PLATFORM_RECONNECT_REQUIRED', `The connection to your ${expired.map(label).join(' and ')} has expired or was revoked in Meta. Reconnect ${expired.length > 1 ? 'them' : 'it'} before planning content for ${expired.length > 1 ? 'them' : 'it'}.`, { platforms: expired });
-  }
-  if (missing.length) return fail('PLATFORM_NOT_CONNECTED', `Connect your ${missing.map((p) => (p === 'facebook' ? 'Facebook Page' : 'Instagram account')).join(' and ')} before planning content for ${missing.length > 1 ? 'them' : 'it'}.`, { platforms: missing });
+  // Platforms: covered by the strategy. A connected account is NOT needed to plan: posts are drafted, approved and designed first,
+  // and each is bound to an account when it is scheduled (see schedulePublication).
   const uncovered = config.platforms.filter((p) => !(strategy.platformStrategy || []).some((s) => s.platform === p));
   if (uncovered.length) return fail('PLATFORM_NOT_IN_STRATEGY', `Your current strategy does not cover ${uncovered.join(' and ')}. Regenerate the strategy to include it.`, { platforms: uncovered });
 

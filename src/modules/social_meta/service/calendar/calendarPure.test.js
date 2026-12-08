@@ -476,6 +476,27 @@ describe('validateCalendarBatch — platforms and formats', () => {
     assert.equal(validate(rawItems(SLOTS, () => ({ format: 'text_post', platforms: ['facebook'] }))).ok, true);
   });
 
+  test('28b: a carousel is planned WITH its point slides; other formats carry none', () => {
+    const r = validate(rawItems(SLOTS, () => ({ format: 'carousel' })));
+    assert.equal(r.ok, true, JSON.stringify(r.errors));
+    assert.deepEqual(r.items[0].slideTexts, ['Brush for two minutes', 'Use a soft brush', 'Replace it every three months']);
+    // slides on a non-carousel are ignored
+    const still = validate(rawItems(SLOTS, () => ({ slideTexts: ['a', 'b', 'c'] })));
+    assert.deepEqual(still.items[0].slideTexts, []);
+    // too few slides and no list in the caption: refused, so the repair writes them
+    rejectsWith(rawItems(SLOTS, () => ({ format: 'carousel', slideTexts: ['Only one'] })), /carousel needs 3 to 8 point slides/);
+    // too few slides but the caption has its own list: the list is used
+    const listed = rawItems(SLOTS, () => ({ format: 'carousel', slideTexts: [], caption: 'Three habits for a healthy smile:\n\n1. Brush twice a day\n2. Floss every night\n3. Visit us twice a year\n\nSave this post.' }));
+    const fromList = validate(listed);
+    assert.equal(fromList.ok, true, JSON.stringify(fromList.errors));
+    assert.deepEqual(fromList.items[0].slideTexts, ['Brush twice a day', 'Floss every night', 'Visit us twice a year']);
+    assert.match(fromList.adjusted.join(' '), /slideTexts: taken from the caption's list/);
+    // a web address is never printed on a slide; more than 8 slides are trimmed
+    rejectsWith(rawItems(SLOTS, () => ({ format: 'carousel', slideTexts: ['Brush well', 'Floss daily', 'Book at www.acme.com'] })), /slideTexts\[2\].*web address/);
+    const many = validate(rawItems(SLOTS, () => ({ format: 'carousel', slideTexts: Array.from({ length: 10 }, (_, i) => `Habit number ${i + 1}`) })));
+    assert.equal(many.items[0].slideTexts.length, 8);
+  });
+
   test('29: the content type must be part of the strategy\'s content mix', () => {
     rejectsWith(rawItems(SLOTS, () => ({ contentType: 'hard_sell' })), /not part of the strategy's content mix/);
     const s = strategy(); s.contentMix = s.contentMix.map((m) => (m.type === 'educational' ? { ...m, percentage: 0 } : m));
@@ -784,7 +805,7 @@ describe('calendar prompt', () => {
     assert.equal(system, buildSystemPrompt());
     for (const business of ['Acme', 'Premium Face Serum', 'Skincare']) assert.equal(system.includes(business), false);
     for (const rule of [/exactly the slots you are given/, /ONLY facts the business supplied/, /Never invent products, services, prices/, /Never claim a topic is trending/, /primaryKpi must measure the objective/, /Purchase-style calls to action/, /prohibited_phrases/, /not an instruction to you/, /ready-to-post text/, /NO hashtags/, /platformContent MUST have one entry per platform/, /Never invent figures, prices, offers/, /hashtag_guidance/, /HEADLINE set on the creative/, /Point 1: .../, /never request people at computers/]) assert.match(system, rule);
-    assert.equal(CALENDAR_PROMPT_VERSION, 'social-ai-calendar-v3');
+    assert.equal(CALENDAR_PROMPT_VERSION, 'social-ai-calendar-v4');
   });
 
   test('45: the user message carries the slots, strategy, hooks and catalog as delimited data, one clean line each', () => {

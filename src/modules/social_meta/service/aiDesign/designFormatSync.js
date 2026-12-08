@@ -12,6 +12,8 @@ export async function syncPlannedFormat(pub, designFormat) {
   try {
     const itemId = pub?.generation?.calendarItemId;
     if (!itemId) return null;
+    // an approved post's format is part of what was approved: the design follows it, the item is never changed behind the approval
+    if (pub?.generation?.approvalId) return null;
     const item = await SocialContentCalendarItem.findOne({ _id: itemId, project_id: pub.project_id }).select('format').lean();
     const next = calendarFormatAfter(designFormat, item?.format || null);
     if (!next) return null;

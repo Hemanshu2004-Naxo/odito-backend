@@ -21,10 +21,12 @@ const socialPublicationSchema = new mongoose.Schema({
     required: true,
     index: true,
   },
+  // The destination account. null = a calendar draft made before the platform's account was connected: it can be approved and
+  // designed, and the account is chosen (and checked) when it is scheduled. Every publish path refuses a post without one.
   social_account_id: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'SocialAccount',
-    required: true,
+    default: null,
     index: true,
   },
   platform: {
@@ -246,7 +248,8 @@ const socialPublicationSchema = new mongoose.Schema({
   // auto-approved — and enforced here in the backend, never in a client.
   approvalState: {
     type: String,
-    enum: ['content_review', 'content_approved', 'design_review', 'design_approved', null],
+    // 'plan_review' (additive): a calendar post whose approved inputs were edited in the calendar; it waits for "Approve post" again.
+    enum: ['plan_review', 'content_review', 'content_approved', 'design_review', 'design_approved', null],
     default: null,
   },
   // What an approval applies to. contentVersion bumps whenever `content`
@@ -304,6 +307,11 @@ const socialPublicationSchema = new mongoose.Schema({
     // so the text of a draft can always be traced to the exact approved plan it came from.
     planRevision: { type: Number, default: null },
     planApprovedAt: { type: Date, default: null },
+    // "Approve post" (additive): the immutable SocialPostApproval this text came from, and the key of everything printed on the visual.
+    approvalId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    printedKey: { type: String, default: null },
+    // one live publication per (calendar item, platform): `${itemId}:${platform}`, unset when the post is cancelled (unique below)
+    linkKey: { type: String, default: undefined },
   },
   // Provenance of the CURRENT design (media) when an AI design generation produced it: which generation,
   // for which content version, as which design version. No prompt, no provider output, no key. It describes
@@ -318,6 +326,11 @@ const socialPublicationSchema = new mongoose.Schema({
     designVersion: { type: Number, default: null },
     model: { type: String, default: null },
     generatedAt: { type: Date, default: null },
+    // (additive) the approval the design was made from and its printed key; `outOfDate` = the approved wording printed on the image
+    // changed (or a new design was asked for) since: the visual stays for reference but cannot be submitted, approved or scheduled.
+    approvalId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    printedKey: { type: String, default: null },
+    outOfDate: { type: Boolean, default: false },
   },
 }, {
   timestamps: { createdAt: 'createdAt', updatedAt: 'updatedAt' },
@@ -348,6 +361,11 @@ socialPublicationSchema.index(
 socialPublicationSchema.index(
   { importBatchId: 1, importRowNumber: 1 },
   { unique: true, partialFilterExpression: { importBatchId: { $type: 'objectId' } } },
+);
+// One live publication per calendar item and platform ("Approve post" creates or reuses exactly one).
+socialPublicationSchema.index(
+  { 'generation.linkKey': 1 },
+  { unique: true, partialFilterExpression: { 'generation.linkKey': { $type: 'string' } }, name: 'unique_calendar_item_platform_post' },
 );
 // The scheduler's own due-publication scan (Phase 9): status='scheduled'
 // across ALL projects, ordered by scheduledAt.

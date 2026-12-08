@@ -13,6 +13,11 @@ import SocialAccount from '../model/SocialAccount.js';
 import SocialBusinessProfile from '../model/SocialBusinessProfile.js';
 import { resolveSocialBusinessProfile, GBP_STALE_AFTER_DAYS } from './socialBusinessProfileResolver.js';
 import { updateProfile, getEditableProfile, validateProfileUpdate, LIMITS } from './socialBusinessProfileService.js';
+import { buildProfileData, hashProfileData } from './aiStrategy/profileSnapshot.js';
+import { snapshotFactsText } from './aiStrategy/profileSnapshot.js';
+import { buildUserPrompt as strategyPrompt } from './aiStrategy/socialAIStrategyPromptBuilder.js';
+import { buildUserPrompt as contentPrompt } from './aiContent/socialContentPromptBuilder.js';
+import { buildUserPrompt as calendarPrompt } from './calendar/calendarPromptBuilder.js';
 
 /**
  * Real MongoDB (module convention). The logo resolver is injected so no test
@@ -42,7 +47,7 @@ const websiteLogo = async () => ({ brandLogo: 'https://site.example/logo.png', f
 /** The Brand Kit as the API returns it before the user has set anything: every value empty, none invented. */
 const EMPTY_BRAND_KIT = {
   primaryColor: null, secondaryColor: null, accentColor: null, fontHeading: null, fontBody: null,
-  name: null, description: null, voice: null, personality: [], tagline: null, keyMessages: [], preferredWords: [], additionalInstructions: null, logo: null,
+  name: null, description: null, voice: null, personality: [], tagline: null, keyMessages: [], preferredWords: [], additionalInstructions: null, voiceNotes: null, whyChooseUs: null, aiNotes: null, logo: null,
   fonts: { heading: { regular: null, bold: null }, body: { regular: null, bold: null } },
 };
 
@@ -516,5 +521,116 @@ describe('SocialBusinessProfile — resolver + service (real MongoDB)', () => {
     assert.equal(await SocialBusinessProfile.countDocuments({ project_id: project._id }), 1);
     const p = await getEditableProfile(pid);
     assert.deepEqual([p.goals, p.contentPillars], [['from A'], ['from B']]);
+  });
+
+  // ── one-line location override + honest "verified" label ──────────────────
+  test('29: with no location override, `place` falls back to the structured address and the parts keep their sources', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    const loc = (await resolve()).resolvedProfile.business.location;
+    assert.deepEqual([loc.place.value, loc.place.source], ['2 Verified Rd', 'verified_business']);
+    assert.deepEqual([loc.city.value, loc.city.source], ['Leeds', 'verified_business']);
+    // no address anywhere: "city, region, country" (the ISO country code of the project is never shown as a place)
+    await SeoProject.updateOne({ _id: project._id }, { $unset: { 'verified_business.address': 1, location: 1, extracted_metadata: 1 } });
+    const loc2 = (await resolve()).resolvedProfile.business.location;
+    assert.deepEqual([loc2.place.value, loc2.place.source], ['Leeds, West Yorkshire, United Kingdom', 'verified_business']);
+  });
+
+  test('30: the location override wins, replaces (never parses into) city/address/country, keeps the old value as `underlying`, and clearing it restores the fallback', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    await seedGoogle(project);
+    await updateProfile(pid, userId, { overrides: { location: 'Nashik, Maharashtra' } });
+    const loc = (await resolve()).resolvedProfile.business.location;
+    assert.deepEqual([loc.place.value, loc.place.source], ['Nashik, Maharashtra', 'social_override']);
+    assert.deepEqual(loc.place.underlying, { value: '1 Main St', source: 'google_business_profile' });
+    for (const k of ['address', 'city', 'region', 'country', 'postalCode']) {
+      assert.deepEqual([loc[k].value, loc[k].source, loc[k].detail], [null, 'unavailable', 'replaced_by_location_override'], k);
+    }
+    // the stored structured data is untouched
+    assert.equal((await SeoProject.findById(pid).lean()).verified_business.city, 'Leeds');
+
+    await updateProfile(pid, userId, { overrides: { location: null } });
+    const back = (await resolve()).resolvedProfile.business.location;
+    assert.deepEqual([back.place.source, back.city.value, back.address.value], ['google_business_profile', 'Leeds', '1 Main St']);
+  });
+
+  test('31: the AI snapshot carries the override as location.place with no contradicting city; without it the snapshot (and its hash) is unchanged', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    const before = buildProfileData((await resolve()).resolvedProfile);
+    assert.equal('place' in before.business.location, false, 'no new key without an override (old strategy hashes stay valid)');
+    const hashBefore = hashProfileData(before);
+    await updateProfile(pid, userId, { overrides: { location: 'Nashik' } });
+    const data = buildProfileData((await resolve()).resolvedProfile);
+    assert.deepEqual(data.business.location, { address: null, city: null, region: null, country: null, place: 'Nashik' });
+    assert.notEqual(hashProfileData(data), hashBefore);
+    await updateProfile(pid, userId, { overrides: { location: null } });
+    assert.equal(hashProfileData(buildProfileData((await resolve()).resolvedProfile)), hashBefore, 'clearing it restores the original hash');
+  });
+
+  test('32: a city typed during setup (no Places match) is the project own data, never labelled verified', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    const typed = await newProject({ location_source: 'user_entered', verified_business: { city: 'nashik' } });
+    const loc = (await resolve(typed._id.toString())).resolvedProfile.business.location;
+    assert.deepEqual([loc.city.value, loc.city.source, loc.city.detail], ['nashik', 'seo_project', 'entered_at_setup']);
+    assert.equal(loc.place.source, 'seo_project');
+    // a Places-backed snapshot still is
+    const places = await newProject({ verified_business: { placeId: 'ChIJ-test', city: 'Pune', verifiedAt: NOW } });
+    assert.equal((await resolve(places._id.toString())).resolvedProfile.business.location.city.source, 'verified_business');
+  });
+
+  test('34: values edited on Business Profile reach the strategy, calendar, content and design AI context', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    await updateProfile(pid, userId, {
+      overrides: { businessName: 'Edited Name Co', location: 'Baner, Pune' },
+      audience: { primary: 'Busy parents in Pune' }, toneOfVoice: { primary: 'Playful' },
+    });
+    const snapshotData = buildProfileData((await resolve()).resolvedProfile);
+    const prompts = {
+      strategy: strategyPrompt({ snapshotData }),
+      calendar: calendarPrompt({ snapshotData, strategy: {}, config: {}, slots: [], progress: {}, catalog: {} }),
+      content: contentPrompt({ snapshotData, strategy: {}, platform: 'facebook', pillar: { name: 'Tips', description: '' }, objective: 'awareness' }),
+      design: snapshotFactsText(snapshotData), // the facts the concept designer and content checker may use
+    };
+    for (const [name, text] of Object.entries(prompts)) {
+      for (const value of ['Edited Name Co', 'Baner, Pune']) assert.ok(String(text).includes(value), `${name} has ${value}`);
+      assert.equal(String(text).includes('Leeds'), false, `${name} has no contradicting old city`);
+    }
+    for (const value of ['Busy parents in Pune', 'Playful']) assert.ok(prompts.strategy.includes(value), `strategy has ${value}`);
+    await updateProfile(pid, userId, { overrides: { businessName: null, location: null }, audience: { primary: null }, toneOfVoice: { primary: null } });
+  });
+
+  test('35: a merged Brand Kit field saved EMPTY stays empty; the old values stay stored but no longer reach the AI', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    await updateProfile(pid, userId, { uniqueSellingPoints: ['Open late'], brand: { keyMessages: ['Gentle care'] } });
+    let { editableProfile, resolvedProfile } = await resolve();
+    assert.deepEqual(editableProfile.brandText.whyChooseUs, { text: ['Open late', 'Gentle care'].join('\n'), saved: false });
+    assert.deepEqual(buildProfileData(resolvedProfile).uniqueSellingPoints, ['Open late']);
+
+    await updateProfile(pid, userId, { brand: { whyChooseUs: '   ' } });
+    ({ editableProfile, resolvedProfile } = await resolve());
+    assert.equal(editableProfile.brand.whyChooseUs, '', 'stored as empty text, not null');
+    assert.deepEqual(editableProfile.brandText.whyChooseUs, { text: '', saved: true });
+    assert.deepEqual(editableProfile.uniqueSellingPoints, ['Open late'], 'the old value is kept in the database');
+    const data = buildProfileData(resolvedProfile);
+    assert.deepEqual(data.uniqueSellingPoints, []);
+    assert.equal(snapshotFactsText(data).includes('Gentle care'), false);
+
+    const two = ['Open late', 'Free parking'].join('\n');
+    await updateProfile(pid, userId, { brand: { whyChooseUs: two } });
+    assert.equal(buildProfileData((await resolve()).resolvedProfile).brandKit.whyChooseUs, two);
+    assert.equal(validateProfileUpdate({ brand: { voiceNotes: 'x'.repeat(4001) } }).error.code, 'INVALID_PROFILE');
+    await updateProfile(pid, userId, { uniqueSellingPoints: [], brand: { keyMessages: [], whyChooseUs: null } });
+  });
+
+  test('36: the profile tells the Brand Kit which fonts the design renderer ships', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    const { designFonts } = await resolve();
+    assert.ok(designFonts.families.includes('Poppins') && designFonts.families.includes('Inter'));
+    assert.equal(designFonts.default, 'Poppins');
+  });
+
+  test('33: overrides.location is validated like the other text overrides', () => {
+    assert.ok(validateProfileUpdate({ overrides: { location: 'Nashik' } }).set);
+    assert.equal(validateProfileUpdate({ overrides: { location: 'x'.repeat(301) } }).error.code, 'INVALID_PROFILE');
+    assert.equal(validateProfileUpdate({ overrides: { location: { $ne: 1 } } }).error !== undefined, true);
   });
 });

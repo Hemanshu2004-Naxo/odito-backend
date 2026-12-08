@@ -1,4 +1,5 @@
 import { generateConceptOptions } from './conceptPipeline.js';
+import { approvalFor, approvedText, approvedDirection } from '../approvedInputs.js';
 import { isBriefProviderOverridden } from './creativeBrief.js';
 import { snapshotFactsText } from '../../aiStrategy/profileSnapshot.js';
 import { BRIEF_VERSION, SINGLE_LAYOUTS } from './conceptConfig.js';
@@ -54,11 +55,13 @@ export const BRIEF_FORMAT = Object.freeze({ single: 'single_image', carousel: 'c
  * The pipeline input for a post. `recent` = the project's latest concept designs, newest first (for style/layout rotation).
  * `format` is the RESOLVED design format; a carousel's slides are written by carousel.js, so its hook concept is briefed as one image.
  */
-export function conceptInput(pub, snapshotData, recent = [], { format = 'single' } = {}) {
+export function conceptInput(pub, snapshotData, recent = [], { format = 'single', approved = null } = {}) {
   if (!BRIEF_FORMAT[format]) throw Object.assign(new Error(`unknown design format ${format}`), { code: 'GENERATION_FAILED' });
   return {
     caption: pub.content, pillar: pub.generation?.contentPillar || '', platform: pub.platform, objective: pub.generation?.objective || '',
     audience: snapshotData?.audience?.primary || '', facts: snapshotFactsText(snapshotData).slice(0, 3500), recent, designFormat: format, format: BRIEF_FORMAT.single,
+    // an approved calendar post: the exact words printed on the image(s) and the creative direction (see approvedInputs.js)
+    ...(approved ? { approved, direction: approvedDirection(approved) } : {}),
   };
 }
 
@@ -76,7 +79,8 @@ export async function produceConceptDesign({ pub, snapshotData, liveProfile, rec
   // ONE image: a carousel is made by conceptStudioService.startConceptCarousel (the format is resolved before this is called)
   if (format !== 'single') throw Object.assign(new Error(`produceConceptDesign makes one image, not ${format}`), { code: 'DESIGN_FORMAT_INVALID' });
   const brand = await withBrandFonts(conceptBrand(snapshotData, liveProfile), liveProfile);
-  const run = await generateConceptOptions({ input: conceptInput(pub, snapshotData, recent, { format }), count: 1, provider, brand, logo, shape: 'portrait', quality, onStage });
+  const approved = approvedText(await approvalFor(pub));
+  const run = await generateConceptOptions({ input: conceptInput(pub, snapshotData, recent, { format, approved }), count: 1, provider, brand, logo, shape: 'portrait', quality, onStage });
   const option = run.options[0];
   if (option?.cause && typeof option.cause === 'object') { option.cause.costUsd = run.costUsd; throw option.cause; }
   if (!option || option.error) {

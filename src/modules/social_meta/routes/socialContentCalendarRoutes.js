@@ -4,8 +4,9 @@ import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
 import { listCalendarVersionsHandler, getCalendarVersionHandler, restoreCalendarVersionHandler, getContentCalendarHandler, getContentCalendarStatusHandler, generateContentCalendarHandler, previewContentCalendarHandler, resumeContentCalendarHandler, cancelContentCalendarHandler } from '../controller/socialContentCalendarController.js';
 import {
   getOptionsHandler, getItemHandler, updateItemHandler, createItemHandler, approveItemHandler, revokeApprovalHandler, regenerateItemHandler, generateItemContentHandler,
+  getItemApprovalHandler, removeItemHandler, restoreItemHandler, bulkApprovePreviewHandler, bulkApproveHandler, bulkDesignPreviewHandler, bulkDesignHandler, bulkDesignStatusHandler,
 } from '../controller/socialContentCalendarItemController.js';
-import { socialAICalendarGenerateRateLimiter, socialAICalendarItemAIRateLimiter } from '../middleware/socialAIStrategyRateLimiter.js';
+import { socialAICalendarGenerateRateLimiter, socialAICalendarItemAIRateLimiter, socialAIDesignGenerateRateLimiter } from '../middleware/socialAIStrategyRateLimiter.js';
 
 const router = express.Router();
 
@@ -37,7 +38,16 @@ router.get('/items/:itemId', auth, validateProjectAccess(), getItemHandler);
 router.patch('/items/:itemId', auth, validateProjectAccess(), updateItemHandler);
 router.post('/items/:itemId/approve', auth, validateProjectAccess(), approveItemHandler);
 router.post('/items/:itemId/revoke-approval', auth, validateProjectAccess(), revokeApprovalHandler);
+router.get('/items/:itemId/approval', auth, validateProjectAccess(), getItemApprovalHandler);
+router.post('/items/:itemId/remove', auth, validateProjectAccess(), removeItemHandler);
+router.post('/items/:itemId/restore', auth, validateProjectAccess(), restoreItemHandler);
 router.post('/items/:itemId/regenerate', auth, validateProjectAccess(), socialAICalendarItemAIRateLimiter, regenerateItemHandler);
+// Bulk actions: built from the single-post operations (approval and design stay separate actions)
+router.post('/bulk/approve/preview', auth, validateProjectAccess(), bulkApprovePreviewHandler);
+router.post('/bulk/approve', auth, validateProjectAccess(), bulkApproveHandler);
+router.post('/bulk/design/preview', auth, validateProjectAccess(), bulkDesignPreviewHandler);
+router.post('/bulk/design', auth, validateProjectAccess(), socialAIDesignGenerateRateLimiter, bulkDesignHandler);
+router.get('/bulk/design/status', auth, validateProjectAccess(), bulkDesignStatusHandler);
 router.post('/items/:itemId/generate-content', auth, validateProjectAccess(), socialAICalendarItemAIRateLimiter, generateItemContentHandler);
 
 export default router;

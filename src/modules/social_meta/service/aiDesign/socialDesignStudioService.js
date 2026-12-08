@@ -12,6 +12,7 @@ import {
   toApiGeneration, recoverStaleDesignGenerations, briefFailureCode, PHOTO_FALLBACK_NOTE,
 } from './socialDesignGenerationService.js';
 import sharp from 'sharp';
+import { approvalFor, approvedPlanItem } from './approvedInputs.js';
 import { buildDesignRequest, DESIGN_PROMPT_VERSION } from './designBrief.js';
 import { produceWithPhotoFallback } from './designProducer.js';
 import { interpretChange } from './designDirector.js';
@@ -92,7 +93,7 @@ export async function loadDesignablePost(projectId, publicationId, contentVersio
   if (pub.contentVersion !== contentVersion) return fail('VERSION_MISMATCH', `The caption changed since you loaded it (you saw version ${contentVersion}, current is ${pub.contentVersion}). Reload and try again.`, { currentContentVersion: pub.contentVersion });
   if (!PLATFORM_DESIGN[pub.platform]) return fail('PLATFORM_NOT_SUPPORTED', 'Design generation is not available for this platform.');
   const account = await activeAccountFor(projectId, pub.platform);
-  if (!account || String(account._id) !== String(pub.social_account_id)) return fail('PLATFORM_NOT_CONNECTED', `Reconnect the ${pub.platform === 'facebook' ? 'Facebook Page' : 'Instagram account'} before creating a design for this post.`);
+  if (pub.social_account_id && (!account || String(account._id) !== String(pub.social_account_id))) return fail('PLATFORM_NOT_CONNECTED', `Reconnect the ${pub.platform === 'facebook' ? 'Facebook Page' : 'Instagram account'} before creating a design for this post.`);
   return { success: true, pub };
 }
 
@@ -100,7 +101,8 @@ const currentMediaUrl = (pub) => (Array.isArray(pub.media) && pub.media[0]?.type
 
 /** The calendar item the post was written from and its product, both looked up inside this project only. */
 export async function loadPlan(pub) {
-  const planItem = pub.generation?.calendarItemId ? await SocialContentCalendarItem.findOne({ _id: pub.generation.calendarItemId, project_id: pub.project_id }).lean() : null;
+  const liveItem = pub.generation?.calendarItemId ? await SocialContentCalendarItem.findOne({ _id: pub.generation.calendarItemId, project_id: pub.project_id }).lean() : null;
+  const planItem = approvedPlanItem(await approvalFor(pub), liveItem);
   const product = planItem?.productId ? await SocialProduct.findOne({ _id: planItem.productId, project_id: pub.project_id, status: 'active' }).lean() : null;
   return { planItem, product };
 }
@@ -363,7 +365,7 @@ export async function runStudioGeneration(generationId, lockedBy, userId = null)
     const pub = await SocialPublication.findOne({ _id: rec.publication_id, project_id: rec.project_id }).lean();
     if (!pub || pub.status !== 'draft' || pub.contentVersion !== rec.contentVersion || !DESIGNABLE_STATES.includes(pub.approvalState)) throw Object.assign(new Error('stale'), { code: 'DESIGN_STALE' });
     const account = await activeAccountFor(rec.project_id, rec.platform);
-    if (!account || String(account._id) !== String(pub.social_account_id)) throw Object.assign(new Error('account gone'), { code: 'PLATFORM_NOT_CONNECTED' });
+    if (pub.social_account_id && (!account || String(account._id) !== String(pub.social_account_id))) throw Object.assign(new Error('account gone'), { code: 'PLATFORM_NOT_CONNECTED' });
 
     const context = await loadBriefContext(pub);
     const assets = await loadDesignAssets(pub, context.liveProfile, { productMediaIds: (rec.studio?.productMediaIds || []).map(String) });

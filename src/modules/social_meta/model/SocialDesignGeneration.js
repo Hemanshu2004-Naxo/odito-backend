@@ -18,7 +18,7 @@ import { DESIGN_RECORD_TTL_DAYS } from '../service/aiDesign/designConfig.js';
  * The versions pin what the design was made for: `contentVersion` (the approved caption) and
  * `baseDesignVersion` (the design version the claim saw). The media is attached only if both are still current.
  */
-export const DESIGN_GENERATION_STATUSES = ['generating', 'attaching', 'ready', 'failed'];
+export const DESIGN_GENERATION_STATUSES = ['queued', 'generating', 'attaching', 'ready', 'failed'];
 
 /**
  * Creative Studio candidates. A STUDIO generation produces several (three) distinct creative directions for ONE post. They are
@@ -103,6 +103,11 @@ const socialDesignGenerationSchema = new mongoose.Schema({
   baseDesignVersion: { type: Number, required: true, min: 1 },
   // the approval state the claim saw; decides whether the design is submitted for review after it is attached
   baseApprovalState: { type: String, enum: ['content_approved', 'design_review', 'design_approved'], required: true },
+  // (additive) the approval ("Approve post") this design is made from: the run reads its inputs and attaches only while the post still names it
+  approvalId: { type: mongoose.Schema.Types.ObjectId, default: null },
+  // (additive) a job of "Generate designs" for several posts waits here until the queue starts it (active stays true: one job per post)
+  queuedAt: { type: Date, default: null },
+  bulkId: { type: String, default: null, maxlength: 60 },
   replaceApproved: { type: Boolean, default: false },
 
   // 'single' = the original one-image flow (attached and submitted for review by the run itself); 'studio' = Creative Studio candidates.
@@ -236,6 +241,8 @@ const socialDesignGenerationSchema = new mongoose.Schema({
     code: { type: String, default: null },
     message: { type: String, default: null },
     at: { type: Date, default: null },
+    // (additive) the slide whose approved text did not fit ('hook' = the cover, 'p1'..), so the person knows what to shorten
+    slide: { type: String, default: null },
   },
 
   requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },

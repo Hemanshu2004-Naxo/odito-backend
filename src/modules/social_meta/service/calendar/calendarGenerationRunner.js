@@ -122,6 +122,7 @@ function itemDocument(it, doc, strategyDoc) {
     hook: it.hook,
     hookRef: it.hookRef,
     onCreativeText: it.onCreativeText,
+    slideTexts: it.slideTexts || [],
     creativeDirection: it.creativeDirection,
     contentBrief: it.contentBrief,
     captionDirection: it.captionDirection,

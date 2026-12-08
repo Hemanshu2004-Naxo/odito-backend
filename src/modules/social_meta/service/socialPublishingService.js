@@ -155,8 +155,15 @@ async function schedulingReadinessError(doc, media) {
   }
   const platformProblem = await platformMediaProblem(doc.project_id, doc.platform, media);
   if (platformProblem) return platformProblem;
+  // a calendar draft made before any account was connected is bound to one when it is scheduled (schedulePublication)
+  if (!doc.social_account_id) return { ...ACCOUNT_REQUIRED(doc.platform) };
   const resolved = await resolveAccount(doc.project_id, doc.platform, String(doc.social_account_id));
   return resolved.error || null;
+}
+
+/** The error for a post that has no social account to publish to yet. */
+export function ACCOUNT_REQUIRED(platform) {
+  return { code: 'ACCOUNT_REQUIRED', message: `Connect ${platform === 'facebook' ? 'a Facebook Page' : 'an Instagram account'} and choose it before scheduling this post.` };
 }
 
 /** Structured schedule event: safe identifiers only (no caption, token, prompt or credential). */
@@ -339,20 +346,27 @@ function toApiGeneration(doc) {
   const g = doc.generation;
   if (!g || (g.source !== 'ai' && g.source !== 'calendar_plan')) return null;
   const base = { source: g.source, type: g.type || (g.source === 'ai' ? 'social_content' : 'calendar_item'), strategyVersion: g.strategyVersion ?? null, contentPillar: g.contentPillar || null, objective: g.objective || null };
-  return g.source === 'calendar_plan' ? { ...base, planRevision: g.planRevision ?? null, planApprovedAt: g.planApprovedAt || null } : base;
+  return g.source === 'calendar_plan'
+    ? { ...base, planRevision: g.planRevision ?? null, planApprovedAt: g.planApprovedAt || null, calendarItemId: g.calendarItemId ? String(g.calendarItemId) : null, approvalId: g.approvalId ? String(g.approvalId) : null }
+    : base;
 }
 
 /** Safe provenance of the current design (only while it still describes the media): no prompt, no provider data. */
 function toApiDesign(doc) {
   const d = doc.design;
   if (!d || d.source !== 'ai' || d.designVersion !== doc.designVersion) return null;
-  return { source: 'ai', designVersion: d.designVersion, contentVersion: d.contentVersion ?? null, generatedAt: d.generatedAt || null, format: d.format || ((doc.media || []).length > 1 ? 'carousel' : 'single'), generationId: d.generationId ? String(d.generationId) : null };
+  return {
+    source: 'ai', designVersion: d.designVersion, contentVersion: d.contentVersion ?? null, generatedAt: d.generatedAt || null,
+    format: d.format || ((doc.media || []).length > 1 ? 'carousel' : 'single'), generationId: d.generationId ? String(d.generationId) : null,
+    // which approved wording the design was made from, and whether that wording has changed since (the design is then kept for reference only)
+    approvalId: d.approvalId ? String(d.approvalId) : null, outOfDate: !!d.outOfDate,
+  };
 }
 
 function toApiPublication(doc) {
   return {
     id: doc._id.toString(),
-    socialAccountId: doc.social_account_id.toString(),
+    socialAccountId: doc.social_account_id ? doc.social_account_id.toString() : null,
     platform: doc.platform,
     externalPostId: doc.externalPostId,
     permalink: doc.permalink || null,
@@ -480,9 +494,18 @@ async function findOwned(projectId, publicationId) {
  * produce two publications — a concurrent/retried bulk import surfaces
  * that as an E11000 the caller recovers from idempotently.
  */
-export async function createPublication(projectId, userId, { platform, socialAccountId, content = '', media = [], scheduledAt, timezone = null, importBatchId = null, importRowNumber = null, allowPastSchedule = false, generation = null } = {}) {
-  const resolved = await resolveAccount(projectId, platform, socialAccountId);
-  if (resolved.error) return { success: false, error: resolved.error };
+export async function createPublication(projectId, userId, { platform, socialAccountId, content = '', media = [], scheduledAt, timezone = null, importBatchId = null, importRowNumber = null, allowPastSchedule = false, generation = null, allowUnbound = false } = {}) {
+  // `allowUnbound` (internal only, never from an HTTP body): a calendar post may be drafted before its account is connected; it is bound
+  // to an account when it is scheduled. Every other create still needs a connected account.
+  let accountId = null;
+  if (allowUnbound && !socialAccountId) {
+    if (!['facebook', 'instagram'].includes(platform)) return { success: false, error: { code: 'PLATFORM_NOT_SUPPORTED', message: 'Only Facebook and Instagram posts are supported.' } };
+    if (scheduledAt) return { success: false, error: ACCOUNT_REQUIRED(platform) };
+  } else {
+    const resolved = await resolveAccount(projectId, platform, socialAccountId);
+    if (resolved.error) return { success: false, error: resolved.error };
+    accountId = resolved.account._id;
+  }
 
   const mediaValidation = validateMedia(media);
   if (mediaValidation.error) return { success: false, error: mediaValidation.error };
@@ -499,7 +522,7 @@ export async function createPublication(projectId, userId, { platform, socialAcc
 
   const doc = await SocialPublication.create({
     project_id: toObjectId(projectId),
-    social_account_id: resolved.account._id,
+    social_account_id: accountId,
     platform,
     content: content || '',
     media: media || [],
@@ -549,6 +572,10 @@ export async function updatePublication(projectId, publicationId, userId, { cont
     if (!EDITABLE_STATUSES.includes(existing.status)) {
       return { success: false, error: { code: 'NOT_EDITABLE', message: `A ${existing.status} publication can no longer be edited.` } };
     }
+    if (existing.generation?.approvalId && content !== undefined && sameCaptionKey(content) !== sameCaptionKey(existing.content)) {
+      return { success: false, error: { code: 'EDIT_IN_CALENDAR', message: 'This post comes from your content calendar. Edit its caption in the calendar, then approve it again.' } };
+    }
+    if (parsedSchedule && !existing.social_account_id) return { success: false, error: ACCOUNT_REQUIRED(existing.platform) };
 
     const set = { updatedBy: userId };
     if (content !== undefined) set.content = content;
@@ -643,9 +670,13 @@ export async function updatePublication(projectId, publicationId, userId, { cont
  * Returns { success:true, publication, designVersion } or { success:false, error:{ code } } where code is
  * NOT_FOUND | STALE_CONTENT | STALE_DESIGN | STALE_STATE | NOT_EDITABLE. Never throws for a lost race.
  */
-export async function attachGeneratedDesign(projectId, publicationId, userId, { contentVersion, baseDesignVersion, baseApprovalState, media, design }) {
+export async function attachGeneratedDesign(projectId, publicationId, userId, { contentVersion, baseDesignVersion, baseApprovalState, media, design, approvalId = undefined }) {
   const existing = await findOwned(projectId, publicationId);
   if (!existing) return { success: false, error: { code: 'NOT_FOUND', message: 'That publication was not found.' } };
+  // A calendar post's design is made from ONE approved wording: a job that started from an earlier approval (the post was edited and
+  // approved again meanwhile) never lands on the newer revision.
+  const boundApproval = existing.generation?.approvalId ? String(existing.generation.approvalId) : null;
+  if (approvalId !== undefined && String(approvalId || '') !== String(boundApproval || '')) return { success: false, error: { code: 'STALE_APPROVAL', message: 'The post was edited and approved again while the design was being generated.' } };
   if (existing.status !== 'draft') return { success: false, error: { code: 'NOT_EDITABLE', message: `A ${existing.status} publication can no longer be edited.` } };
   if (existing.contentVersion !== contentVersion) return { success: false, error: { code: 'STALE_CONTENT', message: 'The caption changed while the design was being generated.' } };
   if (existing.designVersion !== baseDesignVersion) return { success: false, error: { code: 'STALE_DESIGN', message: 'The design changed while the new one was being generated.' } };
@@ -655,13 +686,16 @@ export async function attachGeneratedDesign(projectId, publicationId, userId, { 
   const effects = planEditEffects(existing, { contentChanged: false, mediaChanged: true }, settings, { userId });
   const nextDesignVersion = existing.designVersion + 1;
   const updated = await SocialPublication.findOneAndUpdate(
-    { _id: existing._id, project_id: existing.project_id, status: 'draft', contentVersion, ...effects.filter },
+    { _id: existing._id, project_id: existing.project_id, status: 'draft', contentVersion, 'generation.approvalId': existing.generation?.approvalId || null, ...effects.filter },
     {
       $set: {
         ...effects.set,
         updatedBy: userId,
         media,
-        design: { source: 'ai', generationId: design.generationId, contentVersion, designVersion: nextDesignVersion, model: design.model || null, generatedAt: new Date(), format: design.format || (media.length > 1 ? 'carousel' : 'single') },
+        design: {
+          source: 'ai', generationId: design.generationId, contentVersion, designVersion: nextDesignVersion, model: design.model || null, generatedAt: new Date(), format: design.format || (media.length > 1 ? 'carousel' : 'single'),
+          approvalId: existing.generation?.approvalId || null, printedKey: existing.generation?.printedKey || null, outOfDate: false,
+        },
       },
       $inc: effects.inc,
     },
@@ -800,7 +834,7 @@ export async function deletePublication(projectId, publicationId, { historyOnly 
     return { success: false, error: { code: 'EXTERNAL_POST_ID_MISSING', message: 'This post has no recorded Facebook post ID, so Odito cannot verify what to delete on Facebook. The Odito record was NOT deleted.' } };
   }
 
-  const resolved = await resolveAccount(projectId, 'facebook', doc.social_account_id.toString());
+  const resolved = await resolveAccount(projectId, 'facebook', String(doc.social_account_id));
   if (resolved.error) {
     return { success: false, error: { code: resolved.error.code, message: `Could not verify the connected Facebook Page (${resolved.error.message}). The Odito record was NOT deleted.` } };
   }
@@ -825,7 +859,7 @@ export async function deletePublication(projectId, publicationId, { historyOnly 
   return removed;
 }
 
-export async function schedulePublication(projectId, publicationId, userId, scheduledAt, timezone = null, { dryRun = false } = {}) {
+export async function schedulePublication(projectId, publicationId, userId, scheduledAt, timezone = null, { dryRun = false, socialAccountId = null } = {}) {
   const existing = await findOwned(projectId, publicationId);
   if (!existing) return { success: false, error: { code: 'NOT_FOUND', message: 'That publication was not found.' } };
   const reject = (error) => {
@@ -837,9 +871,23 @@ export async function schedulePublication(projectId, publicationId, userId, sche
   if (!EDITABLE_STATUSES.includes(existing.status)) {
     return reject({ code: 'NOT_EDITABLE', message: `A ${existing.status} publication cannot be scheduled.` });
   }
-  // Approval gate: a post still in review cannot be scheduled (see approvalWorkflow.js).
+  // Approval gate: a post still in review cannot be scheduled (see approvalWorkflow.js). Checked before the account, so a post in
+  // review says so whatever account is named.
   const gateError = approvalGateError(existing);
   if (gateError) return reject(gateError);
+  // The destination account: a post bound to an account keeps it (a different one is refused, never silently switched); an unbound
+  // calendar draft is bound to the account the person chose, which must belong to this project and match the post's platform.
+  let bindAccountId = null;
+  if (socialAccountId && existing.social_account_id && String(existing.social_account_id) !== String(socialAccountId)) {
+    return reject({ code: 'ACCOUNT_MISMATCH', message: 'This post is already set to publish to a different account.' });
+  }
+  if (!existing.social_account_id) {
+    if (!socialAccountId) return reject(ACCOUNT_REQUIRED(existing.platform));
+    const chosen = await resolveAccount(existing.project_id, existing.platform, String(socialAccountId));
+    if (chosen.error) return reject(chosen.error);
+    bindAccountId = chosen.account._id;
+    existing.social_account_id = bindAccountId; // the readiness checks below judge the account it will publish to
+  }
   const parsed = parseAbsoluteScheduledAt(scheduledAt);
   if (parsed.error) return reject(parsed.error);
   const tzValidation = validateTimezone(timezone);
@@ -876,9 +924,10 @@ export async function schedulePublication(projectId, publicationId, userId, sche
   // approval workflow the write is also pinned to the content + design version that were just read and checked, so an
   // edit that lands in between (which bumps a version and withdraws approval) can never be scheduled as "approved".
   const managedPin = existing.approvalState ? { approvalState: existing.approvalState, contentVersion: existing.contentVersion, designVersion: existing.designVersion } : {};
+  const accountPin = bindAccountId ? { social_account_id: null } : { social_account_id: existing.social_account_id };
   const updated = await SocialPublication.findOneAndUpdate(
-    { _id: existing._id, project_id: existing.project_id, status: { $in: EDITABLE_STATUSES }, approvalState: { $in: PUBLISHABLE_APPROVAL_STATES }, ...managedPin },
-    { $set: { scheduledAt: parsed.scheduledDate, timezone: timezone || null, status: 'scheduled', updatedBy: userId, ...RETRY_STATE_RESET } },
+    { _id: existing._id, project_id: existing.project_id, status: { $in: EDITABLE_STATUSES }, approvalState: { $in: PUBLISHABLE_APPROVAL_STATES }, ...managedPin, ...accountPin },
+    { $set: { scheduledAt: parsed.scheduledDate, timezone: timezone || null, status: 'scheduled', updatedBy: userId, ...RETRY_STATE_RESET, ...(bindAccountId ? { social_account_id: bindAccountId } : {}) } },
     { new: true },
   );
   if (!updated) {
@@ -897,7 +946,8 @@ export async function schedulePublication(projectId, publicationId, userId, sche
 export async function cancelPublication(projectId, publicationId, userId) {
   const doc = await SocialPublication.findOneAndUpdate(
     { _id: publicationId, project_id: toObjectId(projectId), status: { $in: CANCELLABLE_STATUSES } },
-    { $set: { status: 'cancelled', updatedBy: userId, nextRetryAt: null } },
+    // a cancelled calendar post frees its (item, platform) link, so approving the item again can make a new post
+    { $set: { status: 'cancelled', updatedBy: userId, nextRetryAt: null }, $unset: { 'generation.linkKey': '' } },
     { new: true },
   );
   if (!doc) return { success: false, error: { code: 'NOT_CANCELLABLE', message: 'That publication cannot be cancelled (it may already be published, failed, or not found).' } };
@@ -1132,7 +1182,9 @@ export async function publishNow(projectId, publicationId, userId, { trigger = '
     return { success: false, error: { ...PROJECT_UNAVAILABLE } };
   }
 
-  const resolved = await resolveAccount(projectId, claimed.platform, claimed.social_account_id.toString());
+  const resolved = claimed.social_account_id
+    ? await resolveAccount(projectId, claimed.platform, claimed.social_account_id.toString())
+    : { error: ACCOUNT_REQUIRED(claimed.platform) };
   if (resolved.error) {
     return conclude({ ...resolved.error, category: 'PERMANENT', retryable: false, outcome: 'not_published' });
   }

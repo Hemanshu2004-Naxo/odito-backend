@@ -106,7 +106,7 @@ describe('calendar history (real MongoDB, scripted providers)', () => {
     const old = versions.find((v) => v.version === 1);
     assert.equal(old.counts.edited, 1);
     assert.equal(old.counts.approvedPlans, 1);
-    assert.equal(old.counts.withPosts, 0);
+    assert.equal(old.counts.withPosts, 1, '"Approve post" links one draft post per platform in the same step');
     assert.equal(old.counts.total, (await items(v1._id)).length);
     assert.equal(versions[0].counts.edited, 0);
     assert.equal(versions[0].counts.total, (await items(v2._id)).length);
@@ -142,7 +142,7 @@ describe('calendar history (real MongoDB, scripted providers)', () => {
     assert.equal(state.calendar.version, 1, 'version 1 is the current calendar again');
     const back = state.items.find((i) => i.id === editedId);
     assert.equal(back.caption, 'My own words for version one.', 'the edit survived');
-    assert.equal(back.status, 'plan_approved', 'the approval survived');
+    assert.equal(back.approvalId !== null && back.stage !== 'draft', true, 'the approval survived (the post is past Draft)');
     assert.deepEqual((await SocialContentCalendar.find({ project_id: project._id }).sort({ version: 1 }).lean()).map((c) => [c.version, c.status]), [[1, 'ready'], [2, 'archived']]);
     assert.deepEqual((await items(v2._id)).map((i) => [String(i._id), i.topic]), v2Items, 'version 2 is untouched, in history');
 

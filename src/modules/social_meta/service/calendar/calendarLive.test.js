@@ -140,16 +140,14 @@ describe('Content Calendar generation (real MongoDB, scripted providers)', () =>
     assert.equal(await SocialContentCalendar.countDocuments({ project_id: project._id }), 0);
   });
 
-  test('3: a platform that is not connected is rejected (decided from the database), and so is one the strategy does not cover', async (t) => {
+  test('3: a strategy platform that is not connected can still be planned (drafts come before connecting); one the strategy does not cover is refused', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     await SocialAccount.updateMany({ project_id: project._id, platform: 'instagram' }, { $set: { status: 'revoked', isActive: false } });
     await seedStrategy();
     const provider = mockCalendarProvider();
     let r = await generate(provider, { platforms: ['facebook', 'instagram'] });
-    assert.equal(r.error.code, 'PLATFORM_NOT_CONNECTED');
-    assert.deepEqual(r.error.platforms, ['instagram']);
-    assert.match(r.error.message, /Instagram account/);
-    assert.equal((await generate(provider, { platforms: ['facebook'] })).success, true, 'the connected platform alone is fine');
+    assert.equal(r.generation?.status, 'ready', JSON.stringify(r.error));
+    assert.ok((await current()).items.some((i) => i.platforms.includes('instagram')), 'Instagram posts are planned without an account');
 
     // a strategy that does not cover Instagram
     await SocialAccount.updateMany({ project_id: project._id, platform: 'instagram' }, { $set: { status: 'active', isActive: true } });
@@ -693,16 +691,13 @@ describe('Content Calendar generation (real MongoDB, scripted providers)', () =>
     const state = await current();
     assert.deepEqual(state.platformStates, { facebook: 'expired', instagram: 'expired' });
     assert.deepEqual(state.connectedPlatforms, { facebook: false, instagram: false });
+    // planning needs no live connection: the calendar is made, and the expiry stays reported (fix: Reconnect) for when the person schedules
     const r = await generate(provider, { platforms: ['facebook', 'instagram'] });
-    assert.equal(r.error.code, 'PLATFORM_RECONNECT_REQUIRED');
-    assert.deepEqual(r.error.platforms, ['facebook', 'instagram']);
-    assert.match(r.error.message, /expired or was revoked in Meta\. Reconnect them/);
-    assert.equal(provider.calls.length, 0);
-    assert.equal(await SocialContentCalendar.countDocuments({ project_id: project._id }), 0);
-    // a project that never connected anything still says "connect"
+    assert.equal(r.generation?.status, 'ready', JSON.stringify(r.error));
+    assert.deepEqual((await current()).platformStates, { facebook: 'expired', instagram: 'expired' });
+    // a project that never connected anything says "none" (connect), never "expired"
     await SocialAccount.deleteMany({ project_id: project._id });
     assert.deepEqual((await current()).platformStates, { facebook: 'none', instagram: 'none' });
-    assert.equal((await generate(provider, { platforms: ['facebook'] })).error.code, 'PLATFORM_NOT_CONNECTED');
   });
 
   test('R2: only the Instagram connection expired: Facebook stays usable and only Instagram asks for a reconnect', async (t) => {
@@ -711,9 +706,8 @@ describe('Content Calendar generation (real MongoDB, scripted providers)', () =>
     await SocialAccount.updateMany({ project_id: project._id, platform: 'instagram' }, { $set: { status: 'expired' } });
     assert.deepEqual((await current()).platformStates, { facebook: 'connected', instagram: 'expired' });
     const r = await generate(mockCalendarProvider(), { platforms: ['facebook', 'instagram'] });
-    assert.equal(r.error.code, 'PLATFORM_RECONNECT_REQUIRED');
-    assert.deepEqual(r.error.platforms, ['instagram']);
-    assert.equal((await generate(mockCalendarProvider(), { platforms: ['facebook'], postsPerWeek: 2 })).generation.status, 'ready');
+    assert.equal(r.generation?.status, 'ready', JSON.stringify(r.error));
+    assert.deepEqual((await current()).connectedPlatforms, { facebook: true, instagram: false });
   });
 
   test('34: posts follow the strategy\'s posting days, every whole week has the requested count, nothing is outside the range; without days the weekdays vary', async (t) => {

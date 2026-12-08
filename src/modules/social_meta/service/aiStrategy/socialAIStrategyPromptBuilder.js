@@ -53,6 +53,8 @@ export function buildSystemPrompt() {
 
 const MAX_VALUE = 600;
 const clean = (v) => cleanPromptValue(v, { max: MAX_VALUE }); // one line, bounded, and nothing in it can imitate a `</block>` delimiter (promptSafety.js)
+// multi-line merged Brand Kit text is sent line by line (each line bounded like a list item), so a long field is not cut to one value
+const asLines = (t) => (typeof t === 'string' ? t.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) : null);
 const line = (label, value) => (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length) ? null : `${label}: ${Array.isArray(value) ? value.map(clean).join(' | ') : clean(value)}`);
 
 const BUSINESS_MODEL_TEXT = Object.freeze({
@@ -90,6 +92,8 @@ function brandKitLines(kit) {
     line('brand_name', kit.name), line('brand_description', kit.description), line('brand_voice', kit.voice),
     line('brand_personality', kit.personality), line('tagline', kit.tagline), line('key_messages', kit.keyMessages),
     line('preferred_words', kit.preferredWords), line('brand_instructions', kit.instructions),
+    // merged Brand Kit fields (present only when saved; the older lines above are then absent)
+    line('voice_notes', asLines(kit.voiceNotes)), line('why_customers_choose_us', asLines(kit.whyChooseUs)), line('other_brand_notes', asLines(kit.aiNotes)),
   ];
 }
 
@@ -119,7 +123,7 @@ export function buildUserPrompt({ snapshotData, profileGaps = [], previous = nul
     line('website', b.website),
     line('language', b.language),
     line('seo_scope', b.seoScope),
-    line('city', loc.city), line('region', loc.region), line('country', loc.country), line('address', loc.address),
+    line('location', loc.place), line('city', loc.city), line('region', loc.region), line('country', loc.country), line('address', loc.address),
     line('service_area', Array.isArray(b.serviceArea) ? b.serviceArea : b.serviceArea),
     line('business_model', BUSINESS_MODEL_TEXT[d.businessModel]),
     line('google_rating', b.rating), line('google_review_count', b.reviewCount),

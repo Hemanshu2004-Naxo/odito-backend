@@ -182,6 +182,7 @@ export function validRawCalendarItem(slot, overrides = {}) {
     hook: '',
     hookRef: slot.index % 6,
     onCreativeText: '',
+    slideTexts: overrides.format === 'carousel' ? ['Brush for two minutes', 'Use a soft brush', 'Replace it every three months'] : [],
     creativeDirection: 'Clean, bright photo of the clinic',
     contentBrief: 'Explain one simple habit in plain language.',
     captionDirection: 'Warm, plain language, one clear takeaway.',

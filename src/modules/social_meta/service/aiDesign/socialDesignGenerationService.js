@@ -23,6 +23,7 @@ import { imageCostUsd } from './concept/conceptConfig.js';
 import { CREATIVE_TYPES } from './designStrategy.js';
 import { DESIGN_STALE_MS, PLATFORM_DESIGN, MAX_REFERENCE_IMAGES } from './designConfig.js';
 import { syncPlannedFormat } from './designFormatSync.js';
+import { approvalFor, approvedPlanItem } from './approvedInputs.js';
 import { LoggerUtil } from '../../../../utils/LoggerUtil.js';
 
 /**
@@ -92,6 +93,8 @@ export const DESIGN_FAILURE_MESSAGES = Object.freeze({
   // the image service refused or failed the request for another reason (details are in the server log)
   DESIGN_IMAGE_FAILED: 'The AI image service could not make the photograph for this design. Layouts without a photograph still work. Please try again later.',
   GENERATION_FAILED: 'Design generation failed. Please try again.',
+  // an approved calendar post: its exact words are never shortened or dropped - the person shortens them
+  TEXT_DOES_NOT_FIT: 'The approved text does not fit on the image. Shorten it under "Text on the image", approve the post again, then generate the design.',
 });
 
 /** A design whose photograph could not be made was rendered in a layout without one: what the card says about it. */
@@ -137,7 +140,7 @@ export function toApiGeneration(rec, { currentUrl = null } = {}) {
     costUsd: rec.cost?.usd ?? null,
     startedAt: iso(rec.generation?.startedAt),
     finishedAt: iso(rec.generation?.finishedAt),
-    failure: rec.status === 'failed' ? { code: rec.failure?.code || 'GENERATION_FAILED', message: rec.failure?.message || DESIGN_FAILURE_MESSAGES.GENERATION_FAILED } : null,
+    failure: rec.status === 'failed' ? { code: rec.failure?.code || 'GENERATION_FAILED', message: rec.failure?.message || DESIGN_FAILURE_MESSAGES.GENERATION_FAILED, slide: rec.failure?.slide || null } : null,
   };
 }
 
@@ -247,7 +250,7 @@ export async function startDesignGeneration(projectId, userId, input = {}, { now
   if (!PLATFORM_DESIGN[pub.platform]) return fail('PLATFORM_NOT_SUPPORTED', 'Design generation is not available for this platform.');
   // Connection is decided HERE, from the database, for the post's own account.
   const account = await activeAccountFor(projectId, pub.platform);
-  if (!account || String(account._id) !== String(pub.social_account_id)) return fail('PLATFORM_NOT_CONNECTED', `Reconnect the ${pub.platform === 'facebook' ? 'Facebook Page' : 'Instagram account'} before generating a design for this post.`);
+  if (pub.social_account_id && (!account || String(account._id) !== String(pub.social_account_id))) return fail('PLATFORM_NOT_CONNECTED', `Reconnect the ${pub.platform === 'facebook' ? 'Facebook Page' : 'Instagram account'} before generating a design for this post.`);
 
   // The image provider is required only by a design that carries an AI photograph. A design made entirely by Odito's own composition does not call it.
   const provider = getProvider();
@@ -272,6 +275,7 @@ export async function startDesignGeneration(projectId, userId, input = {}, { now
       contentVersion: pub.contentVersion,
       baseDesignVersion: pub.designVersion,
       baseApprovalState: pub.approvalState,
+      approvalId: pub.generation?.approvalId || null,
       replaceApproved,
       provider: 'openai',
       size: PLATFORM_DESIGN[pub.platform].size,
@@ -373,7 +377,9 @@ export const productFacts = (product) => (product ? { name: product.name, benefi
  */
 export async function loadDesignAssets(pub, liveProfile, { productMediaIds = null } = {}) {
   const projectId = String(pub.project_id);
-  const planItem = pub.generation?.calendarItemId ? await SocialContentCalendarItem.findOne({ _id: pub.generation.calendarItemId, project_id: pub.project_id }).lean() : null;
+  const liveItem = pub.generation?.calendarItemId ? await SocialContentCalendarItem.findOne({ _id: pub.generation.calendarItemId, project_id: pub.project_id }).lean() : null;
+  // an approved calendar post is designed from what was approved (topic, image text, direction, product photos), not the live item
+  const planItem = approvedPlanItem(await approvalFor(pub), liveItem);
 
   let product = null;
   const references = [];
@@ -425,7 +431,8 @@ export async function runDesignGeneration(generationId, lockedBy, userId = null)
       throw Object.assign(new Error('stale'), { code: 'DESIGN_STALE' });
     }
     const account = await activeAccountFor(rec.project_id, rec.platform);
-    if (!account || String(account._id) !== String(pub.social_account_id)) throw Object.assign(new Error('account gone'), { code: 'PLATFORM_NOT_CONNECTED' });
+    if (pub.social_account_id && (!account || String(account._id) !== String(pub.social_account_id))) throw Object.assign(new Error('account gone'), { code: 'PLATFORM_NOT_CONNECTED' });
+    if (rec.approvalId !== undefined && String(rec.approvalId || '') !== String(pub.generation?.approvalId || '')) throw Object.assign(new Error('approval changed'), { code: 'DESIGN_STALE', reason: 'STALE_APPROVAL' });
 
     // 2. The brief: built on the server from the approved caption + stored business/brand context.
     const { request: planned, requestFor, assets, context } = await prepareDesignRequest(pub);
@@ -519,6 +526,7 @@ export async function runDesignGeneration(generationId, lockedBy, userId = null)
       baseApprovalState: rec.baseApprovalState,
       media: [{ url: media.url, type: 'image' }],
       design: { generationId, model: providerResult.model, format: 'single' },
+      ...(rec.approvalId !== undefined ? { approvalId: rec.approvalId } : {}),
     });
     if (!result.success) throw Object.assign(new Error(result.error.code), { code: 'DESIGN_STALE', reason: result.error.code });
     attached = true;

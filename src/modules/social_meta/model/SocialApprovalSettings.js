@@ -25,12 +25,15 @@ const socialApprovalSettingsSchema = new mongoose.Schema({
   },
   contentApprovalRequired: { type: Boolean, default: true },
   designApprovalRequired: { type: Boolean, default: true },
+  // A calendar post's wording is approved by "Approve post" in the calendar (that IS the content approval, recorded with the person).
+  // true = the wording ALSO needs a separate review in Review before its design can be made (e.g. a second person signs off the words).
+  separateWordingReview: { type: Boolean, default: false },
   updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
 }, {
   timestamps: { createdAt: 'createdAt', updatedAt: 'updatedAt' },
 });
 
-export const APPROVAL_SETTING_DEFAULTS = Object.freeze({ contentApprovalRequired: true, designApprovalRequired: true });
+export const APPROVAL_SETTING_DEFAULTS = Object.freeze({ contentApprovalRequired: true, designApprovalRequired: true, separateWordingReview: false });
 
 const SocialApprovalSettings = mongoose.model('SocialApprovalSettings', socialApprovalSettingsSchema);
 export default SocialApprovalSettings;

@@ -96,6 +96,11 @@ const socialBusinessProfileSchema = new mongoose.Schema({
     keyMessages: { type: [String], default: [] },
     preferredWords: { type: [String], default: [] },
     additionalInstructions: { type: String, default: null, maxlength: 1000 },
+    // Merged Brand Kit fields (service/brandKitMerge.js). null = never saved: the older fields they replace keep feeding the AI.
+    // A string (also '') = the user's value, and the only one the AI reads. The older fields are kept, never deleted.
+    voiceNotes: { type: String, default: null, maxlength: 4000 },
+    whyChooseUs: { type: String, default: null, maxlength: 6000 },
+    aiNotes: { type: String, default: null, maxlength: 6000 },
     // The logo the user uploaded (written only by the logo upload endpoint, never by the profile PUT). The file
     // lives in the shared social media storage; `storageKey` is internal and is never returned by the API.
     // The brand's OWN font files (Brand Kit upload; additive). Private storage key (never returned by the API), the family name read from
@@ -136,6 +141,9 @@ const socialBusinessProfileSchema = new mongoose.Schema({
     region: { type: String, default: null, maxlength: 100 },
     country: { type: String, default: null, maxlength: 100 },
     postalCode: { type: String, default: null, maxlength: 20 },
+    // One free-text location for social content ("Nashik, Maharashtra"). Takes priority over the structured
+    // address / city / region / country (which stay stored and are used again when this is empty). Never parsed.
+    location: { type: String, default: null, maxlength: 300 },
     secondaryCategories: { type: [String], default: undefined },
     // string (e.g. "Greater Manchester") or a short list of place names
     serviceArea: { type: mongoose.Schema.Types.Mixed, default: null },

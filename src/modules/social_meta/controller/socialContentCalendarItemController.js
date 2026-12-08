@@ -1,6 +1,7 @@
 import {
-  getItemOptions, getItem, updateItem, createItem, approveItem, revokeItemApproval, regenerateItem, generateItemContent,
+  getItemOptions, getItem, updateItem, createItem, approvePost, revokeItemApproval, regenerateItem, generateItemContent, getItemApproval, removeItem, restoreItem,
 } from '../service/calendar/socialContentCalendarItemService.js';
+import { previewBulkApprove, bulkApprove, previewBulkDesign, startBulkDesign, bulkDesignStatus } from '../service/calendar/bulkActions.js';
 import { ResponseUtil } from '../../../utils/ResponseUtil.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 
@@ -15,7 +16,15 @@ import { LoggerUtil } from '../../../utils/LoggerUtil.js';
  * POST   /items                     add a manual item to the current calendar (same model as generated items)
  * GET    /items/:itemId             one item
  * PATCH  /items/:itemId             save an edit (atomic; needs expectedRevision)
- * POST   /items/:itemId/approve     approve the PLAN (never content, design or publishing)
+ * POST   /items/:itemId/approve     "Approve post": records exactly what was approved and makes one linked post per platform (never schedules)
+ * GET    /items/:itemId/approval    the approval record (who approved what, when)
+ * POST   /items/:itemId/remove      remove from the calendar (a scheduled post needs confirmCancelSchedule; published posts stay)
+ * POST   /items/:itemId/restore     undo a removal
+ * POST   /bulk/approve/preview      which of the chosen posts "Approve" would act on, and why each other one is left out (no write)
+ * POST   /bulk/approve              approve each chosen post through the single-post operation; one result per post
+ * POST   /bulk/design/preview       the posts "Generate designs" would start (eligible only), the excluded ones with a reason, credits
+ * POST   /bulk/design               queue one design job per eligible post (re-checked now; never twice); 202
+ * GET    /bulk/design/status        queued / running bulk design jobs
  * POST   /items/:itemId/revoke-approval
  * POST   /items/:itemId/regenerate  re-plan some fields with AI (edited fields are protected unless overwriteEdited)
  * POST   /items/:itemId/generate-content  create the post draft for one platform: mode 'plan' (201) uses the plan's caption verbatim; mode 'ai' (202) writes a new one
@@ -25,7 +34,7 @@ const STATUS = {
   NOT_FOUND: 404,
   // state conflicts
   ITEM_CONFLICT: 409, ITEM_LOCKED: 409, CALENDAR_ARCHIVED: 409, PLATFORM_HAS_PUBLICATION: 409, EDITED_FIELDS: 409, NO_CALENDAR: 409,
-  NOT_APPROVABLE: 409, NOT_APPROVED: 409, NO_PLAN_CAPTION: 422, CAPTION_TOO_LONG: 422, TOO_MANY_HASHTAGS: 422, PROHIBITED_PHRASE: 422, PLAN_NOT_APPROVED: 409, ALREADY_GENERATED: 409, STRATEGY_CHANGED: 409, LIMIT_REACHED: 409, CONFLICT: 409,
+  NOT_APPROVABLE: 409, NOT_APPROVED: 409, SCHEDULE_WILL_BE_CANCELLED: 409, POST_PUBLISHED: 409, POST_APPROVED: 409, NOT_REMOVED: 409, NO_IMAGE_TEXT: 422, SLIDES_REQUIRED: 422, NO_PLAN_CAPTION: 422, CAPTION_TOO_LONG: 422, TOO_MANY_HASHTAGS: 422, PROHIBITED_PHRASE: 422, PLAN_NOT_APPROVED: 409, ALREADY_GENERATED: 409, STRATEGY_CHANGED: 409, LIMIT_REACHED: 409, CONFLICT: 409,
   // the request is well-formed but not allowed
   PLATFORM_NOT_CONNECTED: 422, PLATFORM_NOT_IN_STRATEGY: 422, FORMAT_NOT_SUPPORTED: 422, KPI_MISMATCH: 422, CTA_MISMATCH: 422,
   DATE_OUT_OF_RANGE: 422, DATE_IN_PAST: 422, NO_STRATEGY: 422, OBJECTIVE_NOT_IN_STRATEGY: 422, INSUFFICIENT_PROFILE: 422, AI_BAD_OUTPUT: 422,
@@ -60,7 +69,10 @@ export const getItemHandler = run('load the calendar item', (req) => getItem(req
 const bodyWithoutRouting = (req) => { const { projectId: _p, ...rest } = req.body || {}; return rest; };
 export const updateItemHandler = run('save the calendar item', (req) => updateItem(req.projectId, req.userId, req.params.itemId, bodyWithoutRouting(req)));
 export const createItemHandler = run('add the calendar item', (req) => createItem(req.projectId, req.userId, bodyWithoutRouting(req)), (r) => ({ item: r.item }), 201);
-export const approveItemHandler = run('approve the plan', (req) => approveItem(req.projectId, req.userId, req.params.itemId, bodyWithoutRouting(req)));
+export const approveItemHandler = run('approve the post', (req) => approvePost(req.projectId, req.userId, req.params.itemId, bodyWithoutRouting(req)));
+export const getItemApprovalHandler = run('load the approval', (req) => getItemApproval(req.projectId, req.params.itemId, { userId: req.userId }));
+export const removeItemHandler = run('remove the post from the calendar', (req) => removeItem(req.projectId, req.userId, req.params.itemId, bodyWithoutRouting(req)));
+export const restoreItemHandler = run('bring the post back', (req) => restoreItem(req.projectId, req.userId, req.params.itemId, bodyWithoutRouting(req)));
 export const revokeApprovalHandler = run('withdraw the approval', (req) => revokeItemApproval(req.projectId, req.userId, req.params.itemId, bodyWithoutRouting(req)));
 export const regenerateItemHandler = run('regenerate the plan', (req) => regenerateItem(req.projectId, req.userId, req.params.itemId, bodyWithoutRouting(req)));
 /**
@@ -80,6 +92,13 @@ export async function generateItemContentHandler(req, res) {
   }
 }
 
+export const bulkApprovePreviewHandler = run('preview the approval', (req) => previewBulkApprove(req.projectId, bodyWithoutRouting(req)));
+export const bulkApproveHandler = run('approve the posts', (req) => bulkApprove(req.projectId, req.userId, bodyWithoutRouting(req)));
+export const bulkDesignPreviewHandler = run('preview the designs', (req) => previewBulkDesign(req.projectId, bodyWithoutRouting(req)));
+export const bulkDesignHandler = run('start the designs', (req) => startBulkDesign(req.projectId, req.userId, bodyWithoutRouting(req)), undefined, 202);
+export const bulkDesignStatusHandler = run('load the design queue', (req) => bulkDesignStatus(req.projectId));
+
 export default {
   getOptionsHandler, getItemHandler, updateItemHandler, createItemHandler, approveItemHandler, revokeApprovalHandler, regenerateItemHandler, generateItemContentHandler,
+  getItemApprovalHandler, removeItemHandler, restoreItemHandler, bulkApprovePreviewHandler, bulkApproveHandler, bulkDesignPreviewHandler, bulkDesignHandler, bulkDesignStatusHandler,
 };

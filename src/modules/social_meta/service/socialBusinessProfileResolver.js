@@ -6,6 +6,7 @@ import { resolveProjectBrandAssets } from '../../../services/brandAssetService.j
 import { getActiveFacebookAccount, getActiveInstagramAccount } from './facebookAccountService.js';
 import { findProfile, toEditableProfile } from './socialBusinessProfileService.js';
 import { listActiveProducts } from './socialProductService.js';
+import { AVAILABLE_FAMILIES, DEFAULT_FAMILY } from './aiDesign/compose/designFonts.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 
 /**
@@ -27,7 +28,9 @@ import { LoggerUtil } from '../../../utils/LoggerUtil.js';
  * so the UI can show where it came from. Precedence (first filled value wins):
  *   1. social_override           (user typed it for Social AI)
  *   2. google_business_profile   (BusinessProfileMetadata)
- *   3. verified_business         (Places snapshot taken at onboarding)
+ *   3. verified_business         (Places snapshot taken at onboarding — ONLY when it is backed by a Google Places
+ *                                  match (placeId / verifiedAt); a value the user merely typed during setup is
+ *                                  reported as seo_project with detail 'entered_at_setup', never as "verified")
  *   4. seo_project               (SeoProject fields)
  *   5. website_extraction        (SeoProject.extracted_metadata)
  * with a per-field order where the spec differs (see each field below). A value
@@ -236,7 +239,12 @@ export async function resolveSocialBusinessProfile(projectId, { now = new Date()
 
   const O = (value) => ({ value: trimmed(value), source: SOURCES.OVERRIDE, at: overrideAt });
   const G = (value, at = gMeta, detail = null) => ({ value: trimmed(value), source: SOURCES.GOOGLE, at, detail });
-  const V = (value) => ({ value: trimmed(value), source: SOURCES.VERIFIED, at: vbAt });
+  // verified_business is only "verified" when it came from a Google Places match. Setup can also store a city the user
+  // typed (no placeId): that is the user's own project data, so it is labelled seo_project, never verified.
+  const vbVerified = !!(vb.placeId || vb.verifiedAt);
+  const V = (value) => (vbVerified
+    ? { value: trimmed(value), source: SOURCES.VERIFIED, at: vbAt }
+    : { value: trimmed(value), source: SOURCES.PROJECT, at: projectAt, detail: 'entered_at_setup' });
   const P = (value) => ({ value: trimmed(value), source: SOURCES.PROJECT, at: projectAt });
   const W = (value) => ({ value: trimmed(value), source: SOURCES.WEBSITE, at: exAt });
 
@@ -251,14 +259,32 @@ export async function resolveSocialBusinessProfile(projectId, { now = new Date()
   ]);
   const phone = pick([O(ov.phone), G(g?.phone), V(vb.phone), W(ex.contact_info?.phone)]);
   const website = pick([O(ov.website), G(g?.website), V(vb.website), P(project.main_url)]);
-  const address = pick([O(ov.address), G(g?.address), V(vb.address), P(project.location), W(ex.contact_info?.address)]);
+  let address = pick([O(ov.address), G(g?.address), V(vb.address), P(project.location), W(ex.contact_info?.address)]);
 
   // Structured location: Google's metadata keeps only the street lines, so city / region / country come from
   // the Places snapshot and the project. Postcode is stored nowhere, so it is reported as unavailable.
-  const city = pick([O(ov.city), V(vb.city)]);
-  const region = pick([O(ov.region), V(vb.state)]);
-  const postalCode = pick([O(ov.postalCode)], 'not_stored');
-  const country = pick([O(ov.country), V(vb.country), { ...P(project.country), detail: 'iso_code' }]);
+  let city = pick([O(ov.city), V(vb.city)]);
+  let region = pick([O(ov.region), V(vb.state)]);
+  let postalCode = pick([O(ov.postalCode)], 'not_stored');
+  let country = pick([O(ov.country), V(vb.country), { ...P(project.country), detail: 'iso_code' }]);
+
+  // `place`: the ONE location line social content uses. The user's free-text location override wins; otherwise it is
+  // built from the structured facts above (address, else "city, region, country"), labelled with the source of the
+  // part that leads it. When the override is set, the structured parts are reported as replaced — they stay stored
+  // and come back the moment the override is cleared — so an old city or address can never contradict it. The
+  // override is never parsed into parts.
+  const structuredPlace = (() => {
+    if (isFilled(address.value)) return { value: address.value, source: address.source, at: address.lastUpdated, detail: address.detail || null };
+    const parts = [city, region, country].filter((f) => isFilled(f.value) && f.detail !== 'iso_code');
+    if (!parts.length) return { value: null };
+    return { value: parts.map((f) => String(f.value).trim()).join(', '), source: parts[0].source, at: parts[0].lastUpdated, detail: parts[0].detail || null };
+  })();
+  const place = pick([O(ov.location), structuredPlace]);
+  // only the one-line location override replaces the parts (an older address / city override is a part itself)
+  if (isFilled(ov.location)) {
+    const replaced = () => unavailable('replaced_by_location_override');
+    address = replaced(); city = replaced(); region = replaced(); postalCode = replaced(); country = replaced();
+  }
   const countryCode = pick([V(vb.countryCode), P(project.country)]);
 
   // latitude / longitude are taken as a PAIR from one source so they can never come from two different places.
@@ -303,7 +329,7 @@ export async function resolveSocialBusinessProfile(projectId, { now = new Date()
   const business = {
     name, description, category, secondaryCategories, phone, website, businessModel,
     language: pick([P(project.language)]),
-    location: { address, city, region, postalCode, country, countryCode, latitude, longitude },
+    location: { place, address, city, region, postalCode, country, countryCode, latitude, longitude },
     serviceArea,
     hours: { regular, special },
     mapsUri, reviewUri, rating, reviewCount,
@@ -342,13 +368,15 @@ export async function resolveSocialBusinessProfile(projectId, { now = new Date()
       sources: {
         businessModel: businessModel.source,
         name: name.source, description: description.source, category: category.source, phone: phone.source, website: website.source,
-        address: address.source, city: city.source, region: region.source, country: country.source,
+        place: place.source, address: address.source, city: city.source, region: region.source, country: country.source,
         coordinates: latitude.source, serviceArea: serviceArea.source, hours: regular.source, rating: rating.source, logo: logo.source,
       },
     },
   };
 
-  return { resolvedProfile, editableProfile: editable, googleStatus: google.googleStatus };
+  // the fonts the design renderer ships (Brand Kit offers only these; any other name falls back to the default)
+  const designFonts = { families: [...AVAILABLE_FAMILIES], default: DEFAULT_FAMILY };
+  return { resolvedProfile, editableProfile: editable, googleStatus: google.googleStatus, designFonts };
 }
 
 export default { resolveSocialBusinessProfile, GBP_STALE_AFTER_DAYS, SOURCES };

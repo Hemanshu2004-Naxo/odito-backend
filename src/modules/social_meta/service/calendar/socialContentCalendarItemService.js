@@ -11,10 +11,13 @@ import {
   toApiItem, buildPlanningContext, connectedPlatforms, latestReadyStrategy, getCalendarProvider, calendarFailureFor,
 } from './socialContentCalendarService.js';
 import { planSummaryOf } from './calendarPlanningContext.js';
-import { validateItemInput, defaultContentType, isItemLocked, FORMAT_SUPPORT, REGEN_FIELDS, USER_LIMITS } from './calendarItemRules.js';
+import { validateItemInput, defaultContentType, isItemHardLocked, FORMAT_SUPPORT, REGEN_FIELDS, USER_LIMITS, APPROVED_INPUT_FIELDS, PRINTED_FIELDS } from './calendarItemRules.js';
 import { loadPublicationSummaries, linkPublicationToItem } from './calendarItemLinks.js';
-import { createPublication, submitContentForApproval } from '../socialPublishingService.js';
-import { getActiveFacebookAccount, getActiveInstagramAccount } from '../facebookAccountService.js';
+import { createPublication, submitContentForApproval, cancelPublication, sameCaptionKey } from '../socialPublishingService.js';
+import { getApprovalSettings } from '../approvalWorkflow.js';
+import {
+  approvalInputsOf, approvalProblem, recordApproval, loadApproval, ensureLinkedPosts, withdrawLinkedPosts,
+} from './postApproval.js';
 import { buildCalendarToolSchema, validateCalendarBatch, PURCHASE_CTA_RE } from './calendarOutputSchema.js';
 import { buildSystemPrompt, buildUserPrompt } from './calendarPromptBuilder.js';
 import { CALENDAR_MAX_REPAIR_ATTEMPTS, CALENDAR_MAX_ITEMS } from './calendarConfig.js';
@@ -48,7 +51,7 @@ import { LoggerUtil } from '../../../../utils/LoggerUtil.js';
 const toId = (id) => (mongoose.Types.ObjectId.isValid(id) ? new mongoose.Types.ObjectId(id) : null);
 const fail = (code, message, extra = {}) => ({ success: false, error: { code, message, ...extra } });
 const MAX_ITEMS_PER_CALENDAR = CALENDAR_MAX_ITEMS;
-const REGEN_LABELS = { topic: 'topic', angle: 'angle', hook: 'hook', caption: 'caption', hashtags: 'hashtags', captionDirection: 'caption direction', primaryCta: 'call to action', creativeDirection: 'creative direction', contentBrief: 'content brief', engagementPrompt: 'engagement prompt', onCreativeText: 'text on the creative' };
+const REGEN_LABELS = { topic: 'topic', angle: 'angle', hook: 'hook', caption: 'caption', hashtags: 'hashtags', captionDirection: 'caption direction', primaryCta: 'call to action', creativeDirection: 'creative direction', contentBrief: 'content brief', engagementPrompt: 'engagement prompt', onCreativeText: 'text on the creative', slideTexts: 'carousel slides' };
 
 // ── context ──────────────────────────────────────────────────────────────────
 
@@ -102,7 +105,7 @@ const validationContext = (c, today) => ({
 
 const checkEditable = (c) => {
   if (c.item.status === 'cancelled') return fail('ITEM_LOCKED', 'This item was cancelled and can no longer be edited.');
-  if (isItemLocked(c.item, c.pubs)) return fail('ITEM_LOCKED', 'Content from this plan is already scheduled or published, so the plan can no longer be edited.');
+  if (isItemHardLocked(c.item, c.pubs)) return fail('ITEM_LOCKED', 'This post is publishing or already published, so it can no longer be edited.');
   return null;
 };
 
@@ -139,11 +142,11 @@ const respond = async (projectId, doc, extra = {}) => {
  * `approvalRevoked` / `requiresReapproval` say it was withdrawn by this change, `contentLinked` that a post already exists for the plan
  * (an approval is then never withdrawn: the post keeps its own reviewed caption).
  */
-const approvalOutcome = (doc, { revoked = false, hasContent = false } = {}) => ({
-  approvalStatus: doc.status === 'plan_approved' || hasContent ? 'approved' : 'not_approved',
+const approvalOutcome = (doc, { revoked = false } = {}) => ({
+  approvalStatus: doc.approvalId || doc.status === 'plan_approved' ? 'approved' : 'not_approved',
   approvalRevoked: revoked,
   requiresReapproval: revoked,
-  contentLinked: hasContent,
+  contentLinked: (doc.publicationIds || []).length > 0,
 });
 
 /** A stored value and an AI value compared as the editor would see them: blank = missing, platform copy by its four fields. */
@@ -202,7 +205,7 @@ const failFrom = (errors) => {
  * `expectedRevision`; nothing else is read from the client.
  */
 export async function updateItem(projectId, userId, itemId, body = {}, { today } = {}) {
-  const { expectedRevision, ...fields } = body || {};
+  const { expectedRevision, confirmUnschedule, ...fields } = body || {};
   if (!validRevision(expectedRevision)) return needRevision();
   const c = await loadContext(projectId, itemId);
   if (!c.ok) return { success: false, error: c.error };
@@ -216,12 +219,25 @@ export async function updateItem(projectId, userId, itemId, body = {}, { today }
     return respond(projectId, c.item, { changed: [] });
   }
 
-  const hasContent = c.pubs.length > 0;
+  const livePubs = c.pubs.filter((p) => p.status !== 'cancelled');
+  const hasContent = livePubs.length > 0;
   const edited = [...new Set([...(c.item.editedFields || []), ...result.edited])];
   const $set = { ...result.set, updatedBy: toId(userId), editedFields: edited };
-  // A person's change reopens the plan: it needs approving again. Once content exists the planning status stays (the publication owns what comes next).
-  if (!hasContent) { $set.status = 'edited'; $set.planApprovedAt = null; $set.planApprovedBy = null; }
-  const approvalRevoked = !hasContent && c.item.status === 'plan_approved';
+  // Only a change to what was APPROVED (wording, image text, format, platforms, product photos...) needs approving again. The planned date,
+  // notes or KPI can change without touching an approval.
+  const approvedChanged = result.changed.some((f) => APPROVED_INPUT_FIELDS.includes(f));
+  const wasApproved = c.item.status === 'plan_approved' || !!c.item.approvalId || hasContent;
+  const withdraws = approvedChanged && wasApproved;
+  if (withdraws) {
+    // A scheduled post would lose its schedule: say so first, and only go on when the person confirmed it.
+    const scheduled = livePubs.filter((p) => p.status === 'scheduled');
+    if (scheduled.length && confirmUnschedule !== true) {
+      return fail('SCHEDULE_WILL_BE_CANCELLED', `This post is scheduled (${scheduled.map((p) => `${p.platform === 'facebook' ? 'Facebook' : 'Instagram'} ${p.scheduledAt}`).join(', ')}). Saving this change cancels the schedule: the post must be approved, designed if needed, and scheduled again. The scheduled version will not be published.`, { scheduled: scheduled.map((p) => ({ platform: p.platform, scheduledAt: p.scheduledAt, timezone: p.timezone })) });
+    }
+    Object.assign($set, { status: 'edited', planApprovedAt: null, planApprovedBy: null, approvalId: null, approvedRevision: null });
+  } else if (!wasApproved && approvedChanged) {
+    $set.status = 'edited';
+  }
 
   const doc = await SocialContentCalendarItem.findOneAndUpdate(
     { _id: c.item._id, project_id: toId(projectId), calendar_id: c.calendar._id, revision: expectedRevision, status: { $ne: 'cancelled' } },
@@ -230,8 +246,20 @@ export async function updateItem(projectId, userId, itemId, body = {}, { today }
   ).lean();
   if (!doc) return conflict(projectId, itemId);
 
+  // The linked posts lose their approval (and any schedule) right after the item records the edit; a post that the scheduler claimed in
+  // between is reported (it was already publishing - the cancellation did not happen for it).
+  let withdrawal = { withdrawn: [], failed: [] };
+  if (withdraws && hasContent) {
+    withdrawal = await withdrawLinkedPosts({ projectId, userId, publicationIds: livePubs.map((p) => p.id), printedChanged: result.changed.some((f) => PRINTED_FIELDS.includes(f)) });
+  }
+
   if (result.changed.includes('contentPillar') || result.changed.includes('platforms')) await recomputePlanSummary(projectId, c.calendar._id);
-  return respond(projectId, doc, { changed: result.changed, ...approvalOutcome(doc, { revoked: approvalRevoked, hasContent }) });
+  return respond(projectId, doc, {
+    changed: result.changed,
+    ...approvalOutcome(doc, { revoked: withdraws }),
+    scheduleCancelled: withdrawal.withdrawn.filter((w) => w.wasScheduled).map((w) => ({ platform: w.platform, previousScheduledAt: w.previousScheduledAt })),
+    notWithdrawn: withdrawal.failed,
+  });
 }
 
 /** A manual item: the same model, planned by a person, attached to the current calendar. */
@@ -298,30 +326,160 @@ export async function createItem(projectId, userId, body = {}, { today } = {}) {
 
 // ── plan approval ────────────────────────────────────────────────────────────
 
-/** Approves the PLAN. It sets the item's planning status only; no publication is created, approved, scheduled or changed. */
-export async function approveItem(projectId, userId, itemId, { expectedRevision } = {}, { today } = {}) {
+const APPROVABLE_ITEM_STATUSES = ['planned', 'edited', 'draft', 'plan_approved'];
+
+/**
+ * "Approve post": a person approves exactly what they see for this post (both platforms' captions and hashtags, the text on the image or
+ * slides, format, creative direction, product photos). Records it immutably (SocialPostApproval) and makes ONE linked post per platform
+ * from it, approved by this person - ready for its design (or for a separate wording review when the project asks for one).
+ *
+ * Safe to repeat: a double click or a retried request finds the approval already recorded and changes nothing (one post per platform:
+ * a unique link key). `keepDesign` (re-approval after a caption-only edit) keeps an existing design that still matches the printed text.
+ * Never schedules or publishes; no account is needed.
+ */
+export async function approvePost(projectId, userId, itemId, { expectedRevision, keepDesign = false } = {}, { today } = {}) {
   if (!validRevision(expectedRevision)) return needRevision();
+  if (typeof keepDesign !== 'boolean') return fail('INVALID_FIELD', 'keepDesign must be true or false.', { field: 'keepDesign' });
   const c = await loadContext(projectId, itemId);
   if (!c.ok) return { success: false, error: c.error };
   const blocked = checkEditable(c);
   if (blocked) return blocked;
-  if (c.item.status === 'plan_approved') {
-    if (c.item.revision !== expectedRevision) return conflict(projectId, itemId);
-    return respond(projectId, c.item, { alreadyApproved: true });
-  }
-  if (!['planned', 'edited', 'draft'].includes(c.item.status)) return fail('NOT_APPROVABLE', 'Content has already been created from this plan, so the plan cannot be approved again.');
+  const settings = await getApprovalSettings(projectId);
+  const deps = { createPublication, sameCaption: (a, b) => sameCaptionKey(a) === sameCaptionKey(b) };
 
-  // an incomplete or inconsistent plan cannot be approved: re-run the rules on what is stored
+  // Already approved (a double click, a second tab, a retry): nothing new is recorded; the linked posts are made sure of.
+  if (c.item.approvalId) {
+    const approval = await loadApproval(projectId, c.item.approvalId);
+    if (approval) {
+      const posts = await ensureLinkedPosts({ projectId, userId, item: c.item, approval, settings, keepDesign, ...deps });
+      const fresh = await SocialContentCalendarItem.findOne({ _id: c.item._id, project_id: toId(projectId) }).lean();
+      return respond(projectId, fresh, { alreadyApproved: true, approval: toApiApproval(approval), posts });
+    }
+  }
+  if (c.item.revision !== expectedRevision) return conflict(projectId, itemId);
+  if (!APPROVABLE_ITEM_STATUSES.includes(c.item.status)) return fail('NOT_APPROVABLE', 'Posts were already created from this plan. Review them in Review.');
+
+  // An incomplete or inconsistent post cannot be approved: the stored values are checked by the same rules as an edit, then the snapshot.
   const check = validateItemInput({}, { current: c.item, ctx: validationContext(c, today) });
   if (!check.ok) return failFrom(check.errors);
+  const latest = await latestReadyStrategy(projectId);
+  if (!latest || String(latest._id) !== String(c.item.strategyId)) return fail('STRATEGY_CHANGED', 'Your strategy has changed since this calendar was planned. Regenerate the calendar before approving posts from it.');
+  const { inputs, printedKey } = approvalInputsOf(c.item);
+  const ctx = await buildPlanningContext(c.strategyDoc, projectId);
+  const problem = approvalProblem(inputs, { prohibitedPhrases: ctx.prohibitedPhrases });
+  if (problem) return fail(problem.code, problem.message, { field: problem.field });
 
+  const approval = await recordApproval({ projectId, item: c.item, userId, inputs, printedKey, revision: expectedRevision });
+  // The item moves to approved at exactly the revision the person saw. The defaults that were approved (cover text, slide list) are
+  // written into the item so the editor shows exactly what was approved.
+  const $set = { status: 'plan_approved', planApprovedAt: approval.approvedAt, planApprovedBy: toId(userId), updatedBy: toId(userId), approvalId: approval._id, approvedRevision: expectedRevision + 1 };
+  if (inputs.format === 'carousel' && !(c.item.slideTexts || []).length) $set.slideTexts = inputs.slideTexts;
+  if (inputs.format !== 'text_post' && !c.item.onCreativeText) $set.onCreativeText = inputs.coverText;
   const doc = await SocialContentCalendarItem.findOneAndUpdate(
-    { _id: c.item._id, project_id: toId(projectId), revision: expectedRevision, status: { $in: ['planned', 'edited', 'draft'] }, 'publicationIds.0': { $exists: false } },
-    { $set: { status: 'plan_approved', planApprovedAt: new Date(), planApprovedBy: toId(userId), updatedBy: toId(userId) }, $inc: { revision: 1 } },
+    { _id: c.item._id, project_id: toId(projectId), calendar_id: c.calendar._id, revision: expectedRevision, status: { $in: APPROVABLE_ITEM_STATUSES } },
+    { $set, $inc: { revision: 1 } },
+    { new: true },
+  ).lean();
+  if (!doc) {
+    const now = await SocialContentCalendarItem.findOne({ _id: c.item._id, project_id: toId(projectId) }).lean();
+    if (now && String(now.approvalId || '') === String(approval._id)) return respond(projectId, now, { alreadyApproved: true, approval: toApiApproval(approval) });
+    return conflict(projectId, itemId);
+  }
+  const posts = await ensureLinkedPosts({ projectId, userId, item: doc, approval, settings, keepDesign, ...deps });
+  LoggerUtil.info('[SOCIAL_POST_APPROVAL] post approved', { projectId: String(projectId), itemId: String(itemId), approvalId: String(approval._id), revision: expectedRevision, separateWordingReview: settings.separateWordingReview });
+  const fresh = await SocialContentCalendarItem.findOne({ _id: doc._id, project_id: toId(projectId) }).lean();
+  return respond(projectId, fresh, { approval: toApiApproval(approval), posts, separateWordingReview: settings.separateWordingReview });
+}
+
+/** The approval record as the client sees it: who approved what, when (the exact inputs). */
+export function toApiApproval(a) {
+  if (!a) return null;
+  return {
+    id: String(a._id), revision: a.revision, approvedAt: a.approvedAt, approvedBy: a.approvedBy ? String(a.approvedBy) : null, source: a.source,
+    printedKey: a.printedKey,
+    inputs: {
+      ...a.inputs,
+      productId: a.inputs.productId ? String(a.inputs.productId) : null,
+      selectedMediaIds: (a.inputs.selectedMediaIds || []).map(String),
+      copy: (a.inputs.copy || []).map((x) => ({ platform: x.platform, caption: x.caption, hashtags: [...(x.hashtags || [])], text: x.text })),
+    },
+  };
+}
+
+/** The approval record of an item (or null when it is not approved / was approved before these records existed). */
+export async function getItemApproval(projectId, itemId, { userId = null } = {}) {
+  const iid = toId(itemId);
+  if (!iid) return fail('NOT_FOUND', 'That calendar item was not found.');
+  const item = await SocialContentCalendarItem.findOne({ _id: iid, project_id: toId(projectId) }).select('approvalId').lean();
+  if (!item) return fail('NOT_FOUND', 'That calendar item was not found.');
+  const approval = toApiApproval(await loadApproval(projectId, item.approvalId));
+  if (approval?.approvedBy && mongoose.Types.ObjectId.isValid(approval.approvedBy)) {
+    const user = await User.findById(approval.approvedBy).select('firstName lastName').lean();
+    approval.approvedByName = user ? `${user.firstName || ''} ${user.lastName || ''}`.trim() || null : null;
+  }
+  if (approval) approval.approvedByYou = !!userId && approval.approvedBy === String(userId);
+  return { success: true, approval };
+}
+
+/** The old plan-approval endpoint is "Approve post" now (one approval, not three). */
+export const approveItem = approvePost;
+
+// ── remove from calendar ─────────────────────────────────────────────────────
+
+/**
+ * "Remove from calendar". A draft is hidden and can be brought back (restoreItem). A scheduled post is only removed after the person
+ * confirmed that its schedule is cancelled (it is cancelled first, so it can never publish). A published post stays: it is history.
+ */
+export async function removeItem(projectId, userId, itemId, { expectedRevision, confirmCancelSchedule = false } = {}) {
+  if (!validRevision(expectedRevision)) return needRevision();
+  const c = await loadContext(projectId, itemId, { catalog: false });
+  if (!c.ok) return { success: false, error: c.error };
+  if (c.item.status === 'cancelled') return respond(projectId, c.item, { alreadyRemoved: true });
+  if (c.item.revision !== expectedRevision) return conflict(projectId, itemId);
+  const live = c.pubs.filter((p) => p.status !== 'cancelled');
+  if (live.some((p) => ['published', 'publishing'].includes(p.status))) return fail('POST_PUBLISHED', 'This post is published (or publishing), so it stays in your calendar as history.');
+  const scheduled = live.filter((p) => p.status === 'scheduled');
+  if (scheduled.length && confirmCancelSchedule !== true) {
+    return fail('SCHEDULE_WILL_BE_CANCELLED', `This post is scheduled. Removing it cancels the schedule (${scheduled.map((p) => `${p.platform === 'facebook' ? 'Facebook' : 'Instagram'} ${p.scheduledAt}`).join(', ')}) and it will not be published.`, { scheduled: scheduled.map((p) => ({ platform: p.platform, scheduledAt: p.scheduledAt, timezone: p.timezone })) });
+  }
+  // the item first (so nothing re-approves it meanwhile), then its posts
+  const doc = await SocialContentCalendarItem.findOneAndUpdate(
+    { _id: c.item._id, project_id: toId(projectId), revision: expectedRevision, status: { $ne: 'cancelled' } },
+    { $set: { status: 'cancelled', removedAt: new Date(), removedBy: toId(userId), removedFromStatus: c.item.status, approvalId: null, approvedRevision: null, updatedBy: toId(userId) }, $inc: { revision: 1 } },
     { new: true },
   ).lean();
   if (!doc) return conflict(projectId, itemId);
-  return respond(projectId, doc);
+  const cancelled = [];
+  const notCancelled = [];
+  for (const p of live) {
+    // eslint-disable-next-line no-await-in-loop
+    const r = await cancelPublication(projectId, p.id, userId);
+    if (r.success) cancelled.push({ platform: p.platform, wasScheduled: p.status === 'scheduled' }); else notCancelled.push({ platform: p.platform, code: r.error?.code });
+  }
+  await recomputePlanSummary(projectId, c.calendar._id);
+  LoggerUtil.info('[SOCIAL_CALENDAR] post removed from calendar', { projectId: String(projectId), itemId: String(itemId), cancelled, notCancelled });
+  return respond(projectId, doc, { removed: true, cancelledPosts: cancelled, notCancelled, canUndo: true });
+}
+
+/** Undo "Remove from calendar": the post comes back as a draft. Its posts were cancelled, so an approved post must be approved again. */
+export async function restoreItem(projectId, userId, itemId, { expectedRevision } = {}) {
+  if (!validRevision(expectedRevision)) return needRevision();
+  const iid = toId(itemId);
+  if (!iid) return fail('NOT_FOUND', 'That calendar item was not found.');
+  const item = await SocialContentCalendarItem.findOne({ _id: iid, project_id: toId(projectId) }).lean();
+  if (!item) return fail('NOT_FOUND', 'That calendar item was not found.');
+  if (item.status !== 'cancelled' || !item.removedAt) return fail('NOT_REMOVED', 'This post is not removed.');
+  const calendar = await currentCalendar(projectId);
+  if (!calendar || String(calendar._id) !== String(item.calendar_id)) return fail('CALENDAR_ARCHIVED', 'This post belongs to an earlier version of the calendar.');
+  const back = ['planned', 'edited'].includes(item.removedFromStatus) ? item.removedFromStatus : 'edited';
+  const doc = await SocialContentCalendarItem.findOneAndUpdate(
+    { _id: item._id, project_id: toId(projectId), revision: expectedRevision, status: 'cancelled' },
+    { $set: { status: back, removedAt: null, removedBy: null, removedFromStatus: null, planApprovedAt: null, planApprovedBy: null, updatedBy: toId(userId) }, $inc: { revision: 1 } },
+    { new: true },
+  ).lean();
+  if (!doc) return conflict(projectId, itemId);
+  await recomputePlanSummary(projectId, calendar._id);
+  return respond(projectId, doc, { restored: true });
 }
 
 /** Takes plan approval back (only while no content exists for the item). */
@@ -332,11 +490,11 @@ export async function revokeItemApproval(projectId, userId, itemId, { expectedRe
   const blocked = checkEditable(c);
   if (blocked) return blocked;
   if (c.item.status !== 'plan_approved') return fail('NOT_APPROVED', 'This plan is not approved.');
-  if (c.pubs.length) return fail('NOT_APPROVABLE', 'Content has already been created from this plan, so its approval cannot be withdrawn.');
+  if (c.pubs.some((p) => p.status !== 'cancelled')) return fail('NOT_APPROVABLE', 'Posts were already created from this approval. Edit the post to change it; it will need approving again.');
   const back = (c.item.editedFields || []).length ? 'edited' : 'planned';
   const doc = await SocialContentCalendarItem.findOneAndUpdate(
-    { _id: c.item._id, project_id: toId(projectId), revision: expectedRevision, status: 'plan_approved', 'publicationIds.0': { $exists: false } },
-    { $set: { status: back, planApprovedAt: null, planApprovedBy: null, updatedBy: toId(userId) }, $inc: { revision: 1 } },
+    { _id: c.item._id, project_id: toId(projectId), revision: expectedRevision, status: 'plan_approved' },
+    { $set: { status: back, planApprovedAt: null, planApprovedBy: null, approvalId: null, approvedRevision: null, updatedBy: toId(userId) }, $inc: { revision: 1 } },
     { new: true },
   ).lean();
   if (!doc) return conflict(projectId, itemId);
@@ -380,6 +538,7 @@ export async function regenerateItem(projectId, userId, itemId, body = {}) {
   const blocked = checkEditable(c);
   if (blocked) return blocked;
   if (c.item.revision !== expectedRevision) return conflict(projectId, itemId);
+  if (c.item.approvalId || c.pubs.some((p) => p.status !== 'cancelled')) return fail('POST_APPROVED', 'This post is approved. Edit its wording yourself (it will need approving again), so an AI rewrite never replaces approved words unseen.');
 
   // per-platform copy (captions, CTAs, hashtags) is part of the caption / hashtags: editing it protects them too
   const edited = c.item.editedFields || [];
@@ -436,6 +595,7 @@ export async function regenerateItem(projectId, userId, itemId, body = {}) {
   const $set = { updatedBy: toId(userId) };
   for (const f of fields) {
     if (f === 'caption' || f === 'hashtags') { $set[f] = result[f]; continue; }
+    if (f === 'slideTexts' && item.format !== 'carousel') continue; // only a carousel has point slides
     if (f === 'primaryCta' && PURCHASE_CTA_RE.test(result.primaryCta) && item.objective !== 'conversion') { warnings.push('The suggested call to action asks for a purchase, which does not suit this post, so it was kept as it was.'); continue; }
     $set[f] = result[f];
   }
@@ -449,7 +609,7 @@ export async function regenerateItem(projectId, userId, itemId, body = {}) {
   if (identical) {
     const current = await SocialContentCalendarItem.findOne({ _id: item._id, project_id: toId(projectId), calendar_id: calendar._id, revision: expectedRevision, status: { $ne: 'cancelled' } }).lean();
     if (!current) return conflict(projectId, itemId); // changed while the AI was working
-    return respond(projectId, current, { regenerated: [], unchanged: true, warnings, ...approvalOutcome(current, { hasContent: c.pubs.length > 0 }) });
+    return respond(projectId, current, { regenerated: [], unchanged: true, warnings, ...approvalOutcome(current) });
   }
 
   const editedFields = (item.editedFields || []).filter((f) => !fields.includes(f) && !(rewroteCopy && f === 'platformContent'));
@@ -465,7 +625,7 @@ export async function regenerateItem(projectId, userId, itemId, body = {}) {
   ).lean();
   if (!doc) return conflict(projectId, itemId); // edited while the AI was working: nothing was overwritten
   const revoked = !hasContent && item.status === 'plan_approved';
-  return respond(projectId, doc, { regenerated: fields.filter((f) => $set[f] !== undefined), warnings, ...approvalOutcome(doc, { revoked, hasContent }) });
+  return respond(projectId, doc, { regenerated: fields.filter((f) => $set[f] !== undefined), warnings, ...approvalOutcome(doc, { revoked }) });
 }
 
 // ── content hand-off ─────────────────────────────────────────────────────────
@@ -525,8 +685,6 @@ export async function generateItemContent(projectId, userId, itemId, body = {}) 
   const lowered = text.toLowerCase();
   const banned = ctx.prohibitedPhrases.find((p) => lowered.includes(String(p).toLowerCase()));
   if (banned) return fail('PROHIBITED_PHRASE', `The ${label} caption uses "${banned}", which your business profile says never to use. Edit the caption in the plan first.`);
-  const account = platform === 'facebook' ? await getActiveFacebookAccount(projectId) : await getActiveInstagramAccount(projectId);
-  if (!account) return fail('PLATFORM_NOT_CONNECTED', `Connect your ${platform === 'facebook' ? 'Facebook Page' : 'Instagram account'} before creating a post for it.`);
 
   // Claim the item at the revision the person saw (one atomic update): a double click, a second tab or an edit made meanwhile gets a
   // conflict instead of a second draft or a draft of text that has since changed.
@@ -539,7 +697,7 @@ export async function generateItemContent(projectId, userId, itemId, body = {}) 
 
   const created = await createPublication(projectId, userId, {
     platform,
-    socialAccountId: String(account._id),
+    allowUnbound: true,
     content: text,
     generation: {
       source: 'calendar_plan',
@@ -565,4 +723,4 @@ export async function generateItemContent(projectId, userId, itemId, body = {}) 
   return { ...(await respond(projectId, fresh)), mode: 'plan', publication: submitted.success ? submitted.publication : created.publication };
 }
 
-export default { getItemOptions, getItem, updateItem, createItem, approveItem, revokeItemApproval, regenerateItem, generateItemContent, recomputePlanSummary };
+export default { getItemOptions, getItem, updateItem, createItem, approveItem, approvePost, getItemApproval, removeItem, restoreItem, revokeItemApproval, regenerateItem, generateItemContent, recomputePlanSummary };

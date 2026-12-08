@@ -12,13 +12,14 @@ import SocialContentCalendarItem from '../../model/SocialContentCalendarItem.js'
 import SocialContentGeneration from '../../model/SocialContentGeneration.js';
 import SocialProduct from '../../model/SocialProduct.js';
 import SocialPublication from '../../model/SocialPublication.js';
+import SocialPostApproval from '../../model/SocialPostApproval.js';
 import { updateProfile, findProfile } from '../socialBusinessProfileService.js';
 import productService from '../socialProductService.js';
 import { startGeneration as startStrategy, setProviderOverride as setStrategyProvider, resetProviderOverride as resetStrategyProvider } from '../aiStrategy/socialAIStrategyService.js';
 import { startCalendarGeneration, getCalendarState, setCalendarProviderOverride, resetCalendarProviderOverride } from './socialContentCalendarService.js';
 import { setContentProviderOverride, resetContentProviderOverride } from '../aiContent/socialContentGenerationService.js';
 import {
-  getItemOptions, getItem, updateItem, createItem, approveItem, revokeItemApproval, regenerateItem, generateItemContent,
+  getItemOptions, getItem, updateItem, createItem, approvePost, revokeItemApproval, regenerateItem, generateItemContent,
 } from './socialContentCalendarItemService.js';
 import {
   validRawStrategy, mockProvider, mockCalendarProvider, validRawCalendarItem, mockContentProvider, validRawPost,
@@ -36,7 +37,7 @@ before(async () => {
   try {
     await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 1500 });
     mongoAvailable = true;
-    await Promise.all([SocialContentCalendar.init(), SocialContentCalendarItem.init(), SocialAIStrategy.init(), SocialProduct.init(), SocialContentGeneration.init()]);
+    await Promise.all([SocialContentCalendar.init(), SocialContentCalendarItem.init(), SocialAIStrategy.init(), SocialProduct.init(), SocialContentGeneration.init(), SocialPostApproval.init(), SocialPublication.init()]);
   } catch { mongoAvailable = false; }
 });
 after(async () => {
@@ -80,6 +81,18 @@ describe('Content Calendar item workspace (real MongoDB, scripted providers)', (
   const edit = async (item, fields, uid = userId, id = pid) => updateItem(id, uid, String(item._id), { expectedRevision: item.revision ?? 0, ...fields });
   const reload = (item) => SocialContentCalendarItem.findById(item._id).lean();
   const ok = (r) => { assert.equal(r.success, true, JSON.stringify(r.error)); return r; };
+  // The pre-redesign PLAN approval (status plan_approved, no approval record, no linked post). "Approve post" replaced it in the
+  // product, but records approved that way still exist, so the generate-content / regenerate paths below keep being proven on them.
+  async function approveItem(id, uid, itemId, { expectedRevision } = {}) {
+    if (!Number.isInteger(expectedRevision)) return { success: false, error: { code: 'INVALID_FIELD' } };
+    const cur = await SocialContentCalendarItem.findOne({ _id: itemId, project_id: id }).lean();
+    if (!cur) return { success: false, error: { code: 'NOT_FOUND' } };
+    if (cur.status === 'plan_approved') return { success: true, alreadyApproved: true, item: cur };
+    if (cur.revision !== expectedRevision) return { success: false, error: { code: 'ITEM_CONFLICT' } };
+    const item = await SocialContentCalendarItem.findOneAndUpdate({ _id: itemId, revision: expectedRevision },
+      { $set: { status: 'plan_approved', planApprovedAt: new Date(), planApprovedBy: uid }, $inc: { revision: 1 } }, { new: true }).lean();
+    return { success: true, item };
+  }
 
   beforeEach(async () => {
     if (!mongoAvailable) return;
@@ -269,10 +282,9 @@ describe('Content Calendar item workspace (real MongoDB, scripted providers)', (
     await seedStrategy(); await seedCalendar();
     await SocialAccount.updateMany({ project_id: project._id, platform: 'instagram' }, { $set: { status: 'revoked', isActive: false } });
     const doc = await first();
-    const r = await edit(doc, { platforms: ['facebook', 'instagram'] });
-    assert.equal(r.error.code, 'PLATFORM_NOT_CONNECTED');
-    assert.match(r.error.message, /Connect your Instagram account/);
-    assert.deepEqual((await reload(doc)).platforms, ['facebook']);
+    // A draft does not need the account: it is planned and approved first, and only scheduling asks for the connection.
+    ok(await edit(doc, { platforms: ['facebook', 'instagram'] }));
+    assert.deepEqual((await reload(doc)).platforms, ['facebook', 'instagram']);
   });
 
   test('12: a text-only post cannot target Instagram, and an Instagram item cannot become one', async (t) => {
@@ -417,25 +429,31 @@ describe('Content Calendar item workspace (real MongoDB, scripted providers)', (
     assert.equal(calendar.version, 2);
     const r = await edit(old, { topic: 'Editing history' });
     assert.equal(r.error.code, 'CALENDAR_ARCHIVED');
-    assert.equal((await approveItem(pid, userId, String(old._id), { expectedRevision: 0 })).error.code, 'CALENDAR_ARCHIVED');
+    assert.equal((await approvePost(pid, userId, String(old._id), { expectedRevision: 0 })).error.code, 'CALENDAR_ARCHIVED');
     assert.equal((await getItem(pid, String(old._id))).success, true, 'it can still be read');
     assert.equal((await reload(old)).topic, old.topic);
   });
 
   // ── plan approval ────────────────────────────────────────────────────────
-  test('22: approving the PLAN sets the planning status only - no publication is created, approved, scheduled or touched', async (t) => {
+  test('22: "Approve post" records who approved exactly what and creates ONE linked draft post per platform - nothing scheduled, sent or generated', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     await seedStrategy(); await seedCalendar();
     const doc = await first();
-    const r = ok(await approveItem(pid, userId, String(doc._id), { expectedRevision: 0 }));
-    assert.equal(r.item.status, 'plan_approved');
-    assert.equal(r.item.effectiveStatus, 'plan_approved');
-    assert.ok(r.item.planApprovedAt);
+    const r = ok(await approvePost(pid, userId, String(doc._id), { expectedRevision: 0 }));
+    assert.ok(r.approval.id);
+    assert.equal(r.approval.approvedBy, String(userId));
+    assert.equal(r.approval.revision, 0);
     const saved = await reload(doc);
     assert.equal(String(saved.planApprovedBy), String(userId));
-    assert.equal(saved.revision, 1);
-    assert.deepEqual(saved.publicationIds, []);
-    assert.equal(await SocialPublication.countDocuments({ project_id: project._id }), 0);
+    assert.equal(String(saved.approvalId), r.approval.id);
+    assert.equal(saved.revision, 2, 'approved (1) and linked to its post (2)');
+    const pubs = await SocialPublication.find({ project_id: project._id }).lean();
+    assert.equal(pubs.length, saved.platforms.length);
+    for (const p of pubs) {
+      assert.equal(p.status, 'draft');
+      assert.equal(String(p.generation?.approvalId), r.approval.id);
+      assert.equal(p.scheduledAt ?? null, null);
+    }
     assert.equal(await SocialContentGeneration.countDocuments({ project_id: project._id }), 0);
     assert.deepEqual(fetchCalls, [], 'nothing was sent anywhere');
   });
@@ -444,27 +462,33 @@ describe('Content Calendar item workspace (real MongoDB, scripted providers)', (
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     await seedStrategy(); await seedCalendar();
     const [a, b] = await items();
-    ok(await approveItem(pid, userId, String(a._id), { expectedRevision: 0 }));
-    const again = ok(await approveItem(pid, userId, String(a._id), { expectedRevision: 1 }));
+    // a double click: both requests carry the revision the person saw; exactly one approval and one post per platform result
+    const [x, y] = await Promise.all([0, 0].map((rev) => approvePost(pid, userId, String(a._id), { expectedRevision: rev })));
+    assert.equal(x.success && y.success, true, JSON.stringify([x.error, y.error]));
+    const again = ok(await approvePost(pid, userId, String(a._id), { expectedRevision: 2 }));
     assert.equal(again.alreadyApproved, true);
-    assert.equal((await reload(a)).revision, 1);
-    assert.equal((await approveItem(pid, userId, String(b._id), { expectedRevision: 5 })).error.code, 'ITEM_CONFLICT');
-    assert.equal((await approveItem(pid, userId, String(b._id), {})).error.code, 'INVALID_FIELD');
+    const savedA = await reload(a);
+    assert.equal(savedA.revision, 2, 'the repeats changed nothing');
+    assert.equal(await SocialPublication.countDocuments({ project_id: project._id }), savedA.platforms.length);
+    assert.equal((await approvePost(pid, userId, String(b._id), { expectedRevision: 5 })).error.code, 'ITEM_CONFLICT');
+    assert.equal((await approvePost(pid, userId, String(b._id), {})).error.code, 'INVALID_FIELD');
     await SocialContentCalendarItem.updateOne({ _id: b._id }, { $set: { primaryKpi: 'purchases' } }); // corrupt: does not measure the objective
-    assert.equal((await approveItem(pid, userId, String(b._id), { expectedRevision: 0 })).error.code, 'KPI_MISMATCH');
+    assert.equal((await approvePost(pid, userId, String(b._id), { expectedRevision: 0 })).error.code, 'KPI_MISMATCH');
     assert.equal((await reload(b)).status, 'planned');
   });
 
-  test('24: editing an approved plan reopens it (the approval is withdrawn); the approval can also be taken back', async (t) => {
+  test('24: editing the wording of an approved post makes a revision that needs approving again; a legacy plan approval can still be taken back', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     await seedStrategy(); await seedCalendar();
     const [a, b] = await items();
-    ok(await approveItem(pid, userId, String(a._id), { expectedRevision: 0 }));
-    const r = ok(await updateItem(pid, userId, String(a._id), { expectedRevision: 1, topic: 'Changed after approval' }));
+    ok(await approvePost(pid, userId, String(a._id), { expectedRevision: 0 }));
+    const r = ok(await updateItem(pid, userId, String(a._id), { expectedRevision: 2, topic: 'Changed after approval' }));
     assert.equal(r.approvalRevoked, true);
     const saved = await reload(a);
-    assert.equal(saved.status, 'edited');
-    assert.equal(saved.planApprovedAt, null);
+    assert.equal(saved.approvalId ?? null, null, 'the approval no longer covers the edited post');
+    const pubs = await SocialPublication.find({ project_id: project._id }).lean();
+    assert.ok(pubs.length >= 1);
+    for (const p of pubs) assert.notEqual(p.approvalState, 'design_approved');
 
     ok(await approveItem(pid, userId, String(b._id), { expectedRevision: 0 }));
     const back = ok(await revokeItemApproval(pid, userId, String(b._id), { expectedRevision: 1 }));
@@ -862,9 +886,6 @@ describe('Content Calendar item workspace (real MongoDB, scripted providers)', (
     const doc0 = await first();
     assert.equal((await create(doc0)).error.code, 'PLAN_NOT_APPROVED');
     const doc = await approvedItem();
-    await SocialAccount.updateMany({ project_id: project._id, platform: 'facebook' }, { $set: { status: 'revoked' } });
-    assert.equal((await create(doc)).error.code, 'PLATFORM_NOT_CONNECTED');
-    await SocialAccount.updateMany({ project_id: project._id, platform: 'facebook' }, { $set: { status: 'active' } });
     await seedStrategy();
     assert.equal((await create(doc)).error.code, 'STRATEGY_CHANGED');
     assert.equal(await SocialPublication.countDocuments({ project_id: project._id }), 0);
@@ -952,7 +973,7 @@ describe('Content Calendar item workspace (real MongoDB, scripted providers)', (
     await SocialAccount.updateMany({ project_id: project._id, platform: 'instagram' }, { $set: { status: 'revoked' } });
     const before = await SocialContentCalendarItem.countDocuments({ calendar_id: calendar._id });
     for (const [over, code] of [
-      [{ contentPillar: 'Made up' }, 'INVALID_FIELD'], [{ platforms: ['instagram'] }, 'PLATFORM_NOT_CONNECTED'], [{ date: addDays(60) }, 'DATE_OUT_OF_RANGE'], [{ date: '2020-01-01' }, 'DATE_OUT_OF_RANGE'],
+      [{ contentPillar: 'Made up' }, 'INVALID_FIELD'], [{ date: addDays(60) }, 'DATE_OUT_OF_RANGE'], [{ date: '2020-01-01' }, 'DATE_OUT_OF_RANGE'],
       [{ primaryKpi: 'bookings' }, 'KPI_MISMATCH'], [{ topic: '' }, 'INVALID_FIELD'], [{ status: 'plan_approved' }, 'UNKNOWN_FIELD'], [{ strategyId: 'x' }, 'UNKNOWN_FIELD'], [{ contentType: 'hard_sell' }, 'INVALID_FIELD'],
     ]) {
       assert.equal((await createItem(pid, userId, manual(over))).error?.code, code, JSON.stringify(over));
@@ -1107,9 +1128,9 @@ describe('Content Calendar item workspace (real MongoDB, scripted providers)', (
     const draftBefore = await SocialPublication.findById(made.publication.id).lean();
     const linked = await reload(doc);
     setCalendarProviderOverride(regenProvider());
-    const r = ok(await regenerateItem(pid, userId, String(doc._id), { expectedRevision: linked.revision, fields: ['caption'], overwriteEdited: true }));
-    assert.deepEqual([r.approvalStatus, r.approvalRevoked, r.requiresReapproval, r.contentLinked], ['approved', false, false, true]);
-    assert.ok(r.warnings.some((w) => /already created from this plan/.test(w)));
+    // An AI rewrite never replaces the words of a post that already exists: the person edits it (and approves it again) instead.
+    const r = await regenerateItem(pid, userId, String(doc._id), { expectedRevision: linked.revision, fields: ['caption'], overwriteEdited: true });
+    assert.equal(r.error.code, 'POST_APPROVED');
     const draftAfter = await SocialPublication.findById(made.publication.id).lean();
     assert.equal(draftAfter.content, draftBefore.content, 'the reviewed post text is untouched');
     assert.equal(draftAfter.status, 'draft');

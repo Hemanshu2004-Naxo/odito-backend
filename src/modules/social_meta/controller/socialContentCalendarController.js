@@ -1,3 +1,4 @@
+import { ensureBulkPump } from '../service/calendar/bulkActions.js';
 import { getCalendarState, getCalendarGenerationStatus, startCalendarGeneration, previewCalendar, resumeCalendar, cancelCalendar, listVersions, getVersion, restoreVersion } from '../service/calendar/socialContentCalendarService.js';
 import { ResponseUtil } from '../../../utils/ResponseUtil.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
@@ -42,6 +43,8 @@ export async function getContentCalendarHandler(req, res) {
   const projectId = req.projectId;
   try {
     const state = await getCalendarState(projectId, { userId: req.userId });
+    // a bulk design queue left by a restart resumes here (the pump stops itself at once when nothing is queued)
+    if (state) ensureBulkPump(projectId);
     if (!state) return res.status(404).json(ResponseUtil.error('Project not found.', 404, { code: 'NOT_FOUND' }));
     return res.json(ResponseUtil.success(state));
   } catch (error) {

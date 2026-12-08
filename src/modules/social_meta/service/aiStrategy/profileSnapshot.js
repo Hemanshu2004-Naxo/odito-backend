@@ -42,6 +42,8 @@ const list = (v) => (Array.isArray(v) ? [...v] : []);
  * instructions, the uploaded logo's URL). Returns null when the user has set none of it, so a profile that never
  * used the Brand Kit produces exactly the snapshot (and hash) it always did.
  */
+const saved = (brand, field) => typeof brand?.[field] === 'string';
+
 function buildBrandKit(resolvedProfile) {
   const b = resolvedProfile.brand || {};
   const kit = {};
@@ -50,12 +52,16 @@ function buildBrandKit(resolvedProfile) {
   };
   put('name', clip(b.name, SNAPSHOT_LIMITS.brandText));
   put('description', clip(b.description, SNAPSHOT_LIMITS.brandText));
-  put('voice', clip(b.voice, SNAPSHOT_LIMITS.brandText));
-  put('personality', list(b.personality));
+  // A merged field the user saved (brandKitMerge.js) REPLACES the older fields it combines: only one of them is sent, so the
+  // same text never reaches the AI twice, and a field saved empty sends nothing (the old values do not come back).
+  // Merged fields are not clipped: their own limits already bound them, and cutting the user's words is not acceptable.
+  if (saved(b, 'voiceNotes')) put('voiceNotes', b.voiceNotes);
+  else { put('voice', clip(b.voice, SNAPSHOT_LIMITS.brandText)); put('personality', list(b.personality)); }
   put('tagline', clip(b.tagline, SNAPSHOT_LIMITS.brandText));
-  put('keyMessages', list(b.keyMessages));
-  put('preferredWords', list(b.preferredWords));
-  put('instructions', clip(b.additionalInstructions, SNAPSHOT_LIMITS.brandText));
+  if (saved(b, 'whyChooseUs')) put('whyChooseUs', b.whyChooseUs);
+  else put('keyMessages', list(b.keyMessages));
+  if (saved(b, 'aiNotes')) put('aiNotes', b.aiNotes);
+  else { put('preferredWords', list(b.preferredWords)); put('instructions', clip(b.additionalInstructions, SNAPSHOT_LIMITS.brandText)); }
   // Only a logo the USER uploaded is referenced (a Google / website logo URL can expire or change on its own).
   const logo = resolvedProfile.media?.logo;
   if (logo?.source === 'social_override' && typeof logo.value === 'string' && logo.value) kit.logoUrl = logo.value;
@@ -110,20 +116,23 @@ export function buildProfileData(resolvedProfile, { seoScope = null } = {}) {
       website: val(b.website),
       language: val(b.language),
       seoScope: seoScope || null,
-      location: { address: val(loc.address), city: val(loc.city), region: val(loc.region), country: val(loc.country) },
+      // `place` (the user's own one-line location) is emitted ONLY when they set it, so existing strategies' hashes do not change;
+      // when it is set the resolver reports the structured parts as replaced (null here), so they cannot contradict it.
+      location: { address: val(loc.address), city: val(loc.city), region: val(loc.region), country: val(loc.country), ...(loc.city?.detail === 'replaced_by_location_override' && val(loc.place) ? { place: val(loc.place) } : {}) },
       serviceArea: val(b.serviceArea),
       rating: val(b.rating),
       reviewCount: val(b.reviewCount),
     },
     audience: { primary: s.audience?.primary ?? null, secondary: s.audience?.secondary || [] },
-    toneOfVoice: { primary: s.toneOfVoice?.primary ?? null, secondary: s.toneOfVoice?.secondary || [] },
+    // the older fields a saved merged Brand Kit field replaces are left out (see buildBrandKit)
+    toneOfVoice: { primary: s.toneOfVoice?.primary ?? null, secondary: saved(resolvedProfile.brand, 'voiceNotes') ? [] : (s.toneOfVoice?.secondary || []) },
     goals: s.goals || [],
-    uniqueSellingPoints: s.uniqueSellingPoints || [],
+    uniqueSellingPoints: saved(resolvedProfile.brand, 'whyChooseUs') ? [] : (s.uniqueSellingPoints || []),
     offers: s.offers || [],
     competitors: s.competitors || [],
     contentPillars: s.contentPillars || [],
     prohibitedPhrases: s.prohibitedPhrases || [],
-    additionalInstructions: s.additionalInstructions || '',
+    additionalInstructions: saved(resolvedProfile.brand, 'aiNotes') ? '' : (s.additionalInstructions || ''),
     // colours and fonts only: the rest of the Brand Kit is `brandKit` below, which exists only when the user used it
     brand: Object.fromEntries(VISUAL_BRAND_KEYS.filter((k) => k in (resolvedProfile.brand || {})).map((k) => [k, resolvedProfile.brand[k]])),
     hasLogo: !!val(resolvedProfile.media?.logo),
@@ -258,8 +267,8 @@ export function computeProfileGaps(data) {
   if (!hasText(b.description)) add('description', 'medium', 'There is no business description.');
   if (!hasText(b.category)) add('category', 'medium', 'There is no business category.');
   if (!hasText(data.toneOfVoice.primary)) add('toneOfVoice', 'medium', 'No tone of voice has been defined.');
-  if (!data.uniqueSellingPoints.length) add('uniqueSellingPoints', 'medium', 'No unique selling points have been defined.');
-  if (!hasText(b.location.city) && !hasText(b.location.address) && !hasText(b.location.country)) add('location', 'low', 'No business location is known.');
+  if (!data.uniqueSellingPoints.length && !hasText(data.brandKit?.whyChooseUs)) add('uniqueSellingPoints', 'medium', 'No unique selling points have been defined.');
+  if (!hasText(b.location.place) && !hasText(b.location.city) && !hasText(b.location.address) && !hasText(b.location.country)) add('location', 'low', 'No business location is known.');
   if (!data.offers.length) add('offers', 'low', 'No offers have been defined.');
   if (!data.competitors.length) add('competitors', 'low', 'No competitors have been defined.');
   if (!data.contentPillars.length) add('contentPillars', 'low', 'No content pillars have been defined; the AI proposes some.');

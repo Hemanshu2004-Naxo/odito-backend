@@ -59,7 +59,10 @@ const socialContentCalendarItemSchema = new mongoose.Schema({
   angle: { type: String, default: '', maxlength: 200 },
   hook: { type: String, default: '', maxlength: 200 },
   hookRef: { type: Number, default: null },
-  onCreativeText: { type: String, default: '', maxlength: 120 },
+  onCreativeText: { type: String, default: '', maxlength: 120 }, // the COVER text: printed on the image exactly as written
+  // Carousel slide wording ("Review slides"): one line per point slide, printed exactly as written. Empty = not written yet (the editor
+  // suggests the caption's own points). Never AI-rewritten once a person edits it (editedFields).
+  slideTexts: { type: [String], default: [] },
   creativeDirection: { type: String, default: '', maxlength: 360 },
   contentBrief: { type: String, default: '', maxlength: 380 },
   captionDirection: { type: String, default: '', maxlength: 260 },
@@ -98,6 +101,16 @@ const socialContentCalendarItemSchema = new mongoose.Schema({
   // Optimistic concurrency: every write names the revision it was based on and bumps it.
   revision: { type: Number, default: 0, min: 0 },
   publicationIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+
+  // "Approve post": the immutable SocialPostApproval of the latest approval, and the item revision it left the item at. While
+  // `approvedRevision === revision` nothing changed since; after an edit they differ and the post "needs review".
+  approvalId: { type: mongoose.Schema.Types.ObjectId, ref: 'SocialPostApproval', default: null },
+  approvedRevision: { type: Number, default: null },
+
+  // "Remove from calendar" (status 'cancelled'): when, by whom and the status to restore on Undo.
+  removedAt: { type: Date, default: null },
+  removedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  removedFromStatus: { type: String, default: null },
 }, {
   timestamps: true,
   strict: true,

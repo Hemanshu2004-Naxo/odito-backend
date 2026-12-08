@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { toPublicFonts } from './brandFontService.js';
+import { MERGED_FIELDS, MERGED_LIMITS, mergedBrandText } from './brandKitMerge.js';
 import SocialBusinessProfile, { BUSINESS_MODELS, SERVICE_STATUSES } from '../model/SocialBusinessProfile.js';
 import SeoProject from '../../app_user/model/SeoProject.js';
 import {
@@ -40,7 +41,7 @@ export const LIMITS = Object.freeze({
   font: MAX_FONT_LENGTH,
   overrides: {
     businessName: 150, description: 1000, category: 150, phone: MAX_PHONE_LENGTH, address: 300, serviceAreaItems: 20, serviceAreaLength: 100,
-    city: 100, region: 100, country: 100, postalCode: 20, secondaryCategories: { items: 10, length: 100 },
+    city: 100, region: 100, country: 100, postalCode: 20, location: 300, secondaryCategories: { items: 10, length: 100 },
   },
   brand: {
     name: 100, description: 500, voice: 300, tagline: 150, additionalInstructions: 1000,
@@ -57,8 +58,8 @@ export const LIMITS = Object.freeze({
 const BRAND_VISUAL_FIELDS = ['primaryColor', 'secondaryColor', 'accentColor', 'fontHeading', 'fontBody'];
 // Everything the profile PUT may write under `brand`. The logo is deliberately absent: it only changes through
 // the logo upload endpoint, which runs the file through the shared media validation.
-const BRAND_FIELDS = [...BRAND_VISUAL_FIELDS, 'name', 'description', 'voice', 'personality', 'tagline', 'keyMessages', 'preferredWords', 'additionalInstructions'];
-const OVERRIDE_FIELDS = ['businessName', 'description', 'category', 'secondaryCategories', 'phone', 'website', 'address', 'city', 'region', 'country', 'postalCode', 'serviceArea'];
+const BRAND_FIELDS = [...BRAND_VISUAL_FIELDS, 'name', 'description', 'voice', 'personality', 'tagline', 'keyMessages', 'preferredWords', 'additionalInstructions', ...MERGED_FIELDS];
+const OVERRIDE_FIELDS = ['businessName', 'description', 'category', 'secondaryCategories', 'phone', 'website', 'address', 'city', 'region', 'country', 'postalCode', 'location', 'serviceArea'];
 const SERVICE_FIELDS = ['id', 'name', 'description', 'category', 'features', 'benefits', 'serviceUrl', 'tags', 'status'];
 export const EDITABLE_FIELDS = Object.freeze([
   'businessModel', 'services', 'audience', 'toneOfVoice', 'goals', 'uniqueSellingPoints', 'offers', 'competitors', 'brand',
@@ -125,6 +126,8 @@ function brand(value) {
       case 'personality': set[path] = v === null ? [] : stringList(v, path, b.personality); break;
       case 'keyMessages': set[path] = v === null ? [] : stringList(v, path, b.keyMessages); break;
       case 'preferredWords': set[path] = v === null ? [] : stringList(v, path, b.preferredWords); break;
+      // a merged field saved empty is stored as '' (not null), so it stays cleared and the older fields never come back
+      case 'voiceNotes': case 'whyChooseUs': case 'aiNotes': set[path] = text(v, path, MERGED_LIMITS[key], { multiline: true }) ?? ''; break;
       default: break;
     }
   }
@@ -198,6 +201,7 @@ function overrides(value) {
     if (code !== null && !/^[A-Za-z0-9][A-Za-z0-9 -]*$/.test(code)) bad('overrides.postalCode contains characters that are not allowed.');
     set['overrides.postalCode'] = code;
   }
+  if ('location' in value) set['overrides.location'] = text(value.location, 'overrides.location', o.location);
   if ('serviceArea' in value) set['overrides.serviceArea'] = serviceArea(value.serviceArea);
   return set;
 }
@@ -264,7 +268,7 @@ const OVERRIDE_TEXT_FIELDS = OVERRIDE_FIELDS.filter((k) => k !== 'secondaryCateg
 export function toEditableProfile(doc) {
   const d = doc || {};
   const b = d.brand || {};
-  return {
+  const out = {
     exists: !!doc,
     businessModel: d.businessModel ?? null,
     services: (d.services || []).map(toPublicService),
@@ -281,6 +285,7 @@ export function toEditableProfile(doc) {
       personality: [...(b.personality || [])], tagline: b.tagline ?? null,
       keyMessages: [...(b.keyMessages || [])], preferredWords: [...(b.preferredWords || [])],
       additionalInstructions: b.additionalInstructions ?? null,
+      voiceNotes: b.voiceNotes ?? null, whyChooseUs: b.whyChooseUs ?? null, aiNotes: b.aiNotes ?? null,
       logo: toPublicLogo(b.logo),
       fonts: toPublicFonts(b.fonts),
     },
@@ -293,6 +298,9 @@ export function toEditableProfile(doc) {
     },
     updatedAt: d.updatedAt || null,
   };
+  // the three merged Brand Kit fields as the form shows them: the saved value, or the older fields combined
+  out.brandText = mergedBrandText(out);
+  return out;
 }
 
 export async function findProfile(projectId) {

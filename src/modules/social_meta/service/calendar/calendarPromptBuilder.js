@@ -17,7 +17,7 @@ import { PLATFORM_TEXT_LIMITS, MAX_HASHTAGS } from '../aiContent/contentConfig.j
  * plans and writes each post (planning fields, caption, hashtags, per-platform copy); no designs.
  */
 
-export const CALENDAR_PROMPT_VERSION = 'social-ai-calendar-v3';
+export const CALENDAR_PROMPT_VERSION = 'social-ai-calendar-v4';
 
 /** The most recent topics listed as "do not repeat" - a long calendar must not grow every later call without bound (the validator still checks every earlier topic). */
 const MAX_TOPICS_IN_PROMPT = 80;
@@ -35,7 +35,7 @@ NON-NEGOTIABLE RULES
 8. The primaryCta must suit the objective. Purchase-style calls to action (buy, shop, order, book now) are only for a conversion objective.
 9. Never use a phrase listed under prohibited_phrases. Respect the brand tone and the strategy's brand rules.
 10. Set requiresReview true and explain in approvalNotes whenever the post makes health, legal, financial, product or promotional claims, features an expert, or touches a regulated subject.
-11. contentBrief and captionDirection are short guidance for the design and for anyone editing the post. The "caption" is the real, complete, ready-to-post text: open with the slot's hook, develop the topic and angle in the brand tone, use the primaryCta, and invite the engagementPrompt where it fits. Use short paragraphs. The caption contains NO hashtags and no markdown; hashtags go only in "hashtags". onCreativeText is the HEADLINE set on the creative: at most 9 words, readable as a thumbnail, taken from the post's own topic or hook. For a list, process or checklist post write the contentBrief as the numbered points exactly as they appear in the caption ("Point 1: ...; Point 2: ...", 3 to 6 points of at most 7 words), so the design can set them. creativeDirection describes a typographic / editorial treatment (hierarchy, layout, palette); never request people at computers, generic office scenes, handshakes, lightbulbs, rockets, arrows, floating icons or stock-photo imagery.
+11. contentBrief and captionDirection are short guidance for the design and for anyone editing the post. The "caption" is the real, complete, ready-to-post text: open with the slot's hook, develop the topic and angle in the brand tone, use the primaryCta, and invite the engagementPrompt where it fits. Use short paragraphs. The caption contains NO hashtags and no markdown; hashtags go only in "hashtags". onCreativeText is the HEADLINE set on the creative: at most 9 words, readable as a thumbnail, taken from the post's own topic or hook. For a list, process or checklist post write the contentBrief as the numbered points exactly as they appear in the caption ("Point 1: ...; Point 2: ...", 3 to 6 points of at most 7 words), so the design can set them. For a carousel, write the caption with its points as a short numbered list and fill slideTexts with one slide per point (3 to 6 slides, at most 12 words each, in the caption's order, restating the caption's own points: no new facts, no web addresses); the cover uses onCreativeText and the last slide uses the primaryCta, so neither goes in slideTexts. For every other format slideTexts is an empty list. creativeDirection describes a typographic / editorial treatment (hierarchy, layout, palette); never request people at computers, generic office scenes, handshakes, lightbulbs, rockets, arrows, floating icons or stock-photo imagery.
 12. Write every caption in the business's own language and voice, using ONLY supplied facts. Never invent figures, prices, offers, results, testimonials, awards, addresses or links. If no fact fits, write plainly rather than inventing one.
 13. When a slot targets both platforms, platformContent MUST have one entry per platform with its own caption, call to action and hashtags: Instagram shorter, visual and conversational; Facebook may say a little more. Do not copy the same text twice. For a one-platform slot platformContent is an empty list.
 14. Hashtags: follow hashtag_guidance exactly. Use relevant, specific hashtags (a mix of topic, industry and local ones where a location is supplied); never a hashtag that makes a claim; no duplicates; the count must respect the limits block. If hashtags are not recommended return an empty list everywhere.
@@ -50,6 +50,8 @@ export function buildSystemPrompt() {
 const MAX_VALUE = 400;
 // angle brackets are dropped so a value can never imitate a delimiter tag
 const clean = (v) => cleanPromptValue(v, { max: MAX_VALUE }); // one line, bounded, and nothing in it can imitate a `</block>` delimiter (promptSafety.js)
+// multi-line merged Brand Kit text is sent line by line (each line bounded like a list item), so a long field is not cut to one value
+const asLines = (t) => (typeof t === 'string' ? t.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) : null);
 const line = (label, value) => (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length) ? null : `${label}: ${Array.isArray(value) ? value.map(clean).join(' | ') : clean(value)}`);
 const block = (tag, lines) => `<${tag}>\n${lines.filter(Boolean).join('\n') || '(nothing supplied)'}\n</${tag}>`;
 
@@ -99,11 +101,12 @@ export function buildUserPrompt({ snapshotData, strategy, config, slots, progres
     ]),
     block('business', [
       line('name', b.name), line('description', b.description), line('category', b.category), line('website', b.website), line('language', b.language),
-      line('city', b.location?.city), line('country', b.location?.country),
+      line('location', b.location?.place), line('city', b.location?.city), line('country', b.location?.country),
       line('primary_audience', d.audience?.primary), line('other_audiences', d.audience?.secondary),
       line('tone_of_voice', d.toneOfVoice?.primary), line('unique_selling_points', d.uniqueSellingPoints), line('goals', d.goals),
       ...(d.offers || []).map((o, i) => line(`offer_${i + 1}`, [o.name, o.description].filter(Boolean).join(' - '))),
       line('brand_voice', d.brandKit?.voice), line('key_messages', d.brandKit?.keyMessages), line('preferred_words', d.brandKit?.preferredWords),
+      line('voice_notes', asLines(d.brandKit?.voiceNotes)), line('why_customers_choose_us', asLines(d.brandKit?.whyChooseUs)), line('other_brand_notes', asLines(d.brandKit?.aiNotes)),
     ]),
     block('strategy', [
       line('summary', s.summary),

@@ -5,6 +5,7 @@ import { fitText, FIT_TOLERANCE, LIST_OVERFLOW_TOLERANCE, PROHIBITION_RE } from 
 import { unsupportedFigures } from '../aiContent/contentOutputSchema.js';
 import { PLATFORM_TEXT_LIMITS, MAX_HASHTAGS } from '../aiContent/contentConfig.js';
 import { CALENDAR_FORMATS, ASSET_TYPES } from '../../model/SocialContentCalendarItem.js';
+import { captionPoints } from '../aiDesign/concept/captionList.js';
 
 /**
  * Calendar planning output contract — ONE definition, used twice from the same constants:
@@ -35,8 +36,9 @@ export const ALL_KPIS = Object.freeze([...new Set(Object.values(KPIS_BY_OBJECTIV
 export const CALENDAR_LIMITS = Object.freeze({
   deliverable: 80, audience: 160, occasion: 100, topic: 120, angle: 200, hook: 150, onCreativeText: 100,
   creativeDirection: 360, brief: 380, captionDirection: 260, cta: 60, engagementPrompt: 140, approvalNotes: 220, disclaimer: 160, assetsMax: 4,
-  caption: 1800, hashtag: 50,
+  caption: 1800, hashtag: 50, slideText: 120, slidesMin: 3, slidesMax: 8,
 });
+const WEB_ADDRESS_RE = /(https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(com|net|org|in|co|io|info|biz|us|uk)(\/\S*)?\b/i; // same rule as calendarItemRules.js
 
 /** Purchase-style calls to action. Allowed only when the post's objective is conversion. */
 export const PURCHASE_CTA_RE = /\b(buy|shop|order|purchase|add to cart|get yours|checkout|book now|buy now)\b/i;
@@ -58,7 +60,7 @@ export function buildCalendarToolSchema({ platforms = PLATFORMS, hasServices = f
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['slot', 'platforms', 'format', 'deliverable', 'contentType', 'objective', 'primaryKpi', 'targetAudience', 'occasion', 'topic', 'angle', 'hook', 'hookRef', 'onCreativeText', 'creativeDirection', 'contentBrief', 'captionDirection', 'primaryCta', 'engagementPrompt', 'caption', 'hashtags', 'platformContent', 'requiredAssets', 'serviceId', 'productId', 'requiresReview', 'approvalNotes', 'footerDisclaimer'],
+          required: ['slot', 'platforms', 'format', 'deliverable', 'contentType', 'objective', 'primaryKpi', 'targetAudience', 'occasion', 'topic', 'angle', 'hook', 'hookRef', 'onCreativeText', 'slideTexts', 'creativeDirection', 'contentBrief', 'captionDirection', 'primaryCta', 'engagementPrompt', 'caption', 'hashtags', 'platformContent', 'requiredAssets', 'serviceId', 'productId', 'requiresReview', 'approvalNotes', 'footerDisclaimer'],
           properties: {
             slot: { type: 'integer', minimum: 0 },
             platforms: { type: 'array', minItems: 1, maxItems: platforms.length, items: { type: 'string', enum: [...platforms] } },
@@ -74,6 +76,10 @@ export function buildCalendarToolSchema({ platforms = PLATFORMS, hasServices = f
             hook: str(L.hook, 'The opening line. Use one of the strategy hooks (set hookRef) or write one for this post.'),
             hookRef: { type: ['integer', 'null'], minimum: 0, description: 'Index of the strategy hook used as-is, or null.' },
             onCreativeText: str(L.onCreativeText, 'Short text for the image itself, or an empty string.'),
+            slideTexts: {
+              type: 'array', maxItems: L.slidesMax, items: str(L.slideText),
+              description: `Carousel only: the text of each point slide between the cover and the last (call-to-action) slide, in order, ${L.slidesMin} to ${L.slidesMax} entries of at most 12 words each, restating the caption's own points (no new facts, no web addresses). An empty list for every other format.`,
+            },
             creativeDirection: str(L.creativeDirection),
             contentBrief: str(L.brief, 'What the post covers, in two sentences at most. NOT the caption.'),
             captionDirection: str(L.captionDirection, 'Guidance for the later caption writer. NOT the caption.'),
@@ -297,6 +303,22 @@ export function validateCalendarBatch(raw, ctx) {
       platformContent = PLATFORMS.map((platform) => platformContent.find((x) => x.platform === platform)).filter(Boolean);
     }
 
+    // a carousel is planned WITH its point slides, so nobody has to write them by hand; any other format has none
+    let slideTexts = [];
+    if (format === 'carousel') {
+      const { slideText: maxChars, slidesMin, slidesMax } = CALENDAR_LIMITS;
+      if (entry.slideTexts !== undefined && !Array.isArray(entry.slideTexts)) fail(`${p}.slideTexts`, 'must be a list');
+      slideTexts = (Array.isArray(entry.slideTexts) ? entry.slideTexts : []).map((t, j) => text(t, `${p}.slideTexts[${j}]`, maxChars)).filter(Boolean);
+      if (slideTexts.length < slidesMin) {
+        // the caption's own list (numbered, bullets...) is a faithful fallback; with no list the model must write the slides
+        const fromCaption = captionPoints(caption).map((pt) => String(pt?.text ?? pt).replace(/\s+/g, ' ').trim().slice(0, maxChars)).filter(Boolean).slice(0, slidesMax);
+        if (fromCaption.length >= slidesMin) { slideTexts = fromCaption; adjusted.push(`${p}.slideTexts: taken from the caption's list`); }
+        else fail(`${p}.slideTexts`, `a carousel needs ${slidesMin} to ${slidesMax} point slides (got ${slideTexts.length}): write one short slide per point of the caption`);
+      }
+      if (slideTexts.length > slidesMax) { slideTexts = slideTexts.slice(0, slidesMax); adjusted.push(`${p}.slideTexts: trimmed to ${slidesMax}`); }
+      slideTexts.forEach((t, j) => { if (WEB_ADDRESS_RE.test(t)) fail(`${p}.slideTexts[${j}]`, 'must not contain a web address (it goes in the caption)'); });
+    }
+
     items.push({
       slot: slot.index,
       contentDate: slot.date,
@@ -315,6 +337,7 @@ export function validateCalendarBatch(raw, ctx) {
       hook,
       hookRef,
       onCreativeText: text(entry.onCreativeText, `${p}.onCreativeText`, CALENDAR_LIMITS.onCreativeText),
+      slideTexts,
       creativeDirection: text(entry.creativeDirection, `${p}.creativeDirection`, CALENDAR_LIMITS.creativeDirection),
       contentBrief: text(entry.contentBrief, `${p}.contentBrief`, CALENDAR_LIMITS.brief),
       captionDirection: text(entry.captionDirection, `${p}.captionDirection`, CALENDAR_LIMITS.captionDirection),
@@ -334,7 +357,7 @@ export function validateCalendarBatch(raw, ctx) {
   for (const s of slots) if (!seenSlots.has(s.index)) fail('items', `slot ${s.index} (${s.date}) has no item`);
 
   const textOf = (it) => [it.deliverable, it.targetAudience, it.occasion, it.topic, it.angle, it.hook, it.onCreativeText, it.creativeDirection, it.contentBrief, it.captionDirection, it.primaryCta, it.engagementPrompt, it.approvalNotes, it.footerDisclaimer,
-    it.caption, ...it.platformContent.flatMap((x) => [x.caption, x.primaryCta])].join(' \n ');
+    it.caption, ...it.slideTexts, ...it.platformContent.flatMap((x) => [x.caption, x.primaryCta])].join(' \n ');
 
   // honesty: no trend claims
   items.forEach((it, i) => { if (TREND_CLAIM_RE.test(textOf(it))) fail(`items[${i}]`, 'must not claim a topic is trending or viral (there is no live trend data)'); });
@@ -348,6 +371,7 @@ export function validateCalendarBatch(raw, ctx) {
     items.forEach((it, i) => {
       const located = [
         ...['deliverable', 'targetAudience', 'occasion', 'topic', 'angle', 'hook', 'onCreativeText', 'creativeDirection', 'contentBrief', 'captionDirection', 'primaryCta', 'engagementPrompt', 'approvalNotes', 'footerDisclaimer', 'caption'].map((f) => [f, it[f]]),
+        ...it.slideTexts.map((t, j) => [`slideTexts[${j}]`, t]),
         ...it.platformContent.flatMap((x, j) => [[`platformContent[${j}].caption`, x.caption], [`platformContent[${j}].primaryCta`, x.primaryCta]]),
       ];
       for (const [field, value] of located) {
