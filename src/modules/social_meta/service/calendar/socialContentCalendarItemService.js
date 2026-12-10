@@ -16,8 +16,9 @@ import { loadPublicationSummaries, linkPublicationToItem } from './calendarItemL
 import { createPublication, submitContentForApproval, cancelPublication, sameCaptionKey } from '../socialPublishingService.js';
 import { getApprovalSettings } from '../approvalWorkflow.js';
 import {
-  approvalInputsOf, approvalProblem, recordApproval, loadApproval, ensureLinkedPosts, withdrawLinkedPosts,
+  approvalInputsOf, approvalProblem, recordApproval, loadApproval, ensureLinkedPosts, withdrawLinkedPosts, coverTextOf, slideTextsOf, webAddressNote,
 } from './postApproval.js';
+import { UPGRADE_SYSTEM, UPGRADE_TOOL_NAME, upgradeToolSchema, upgradeUserPrompt, validateUpgrade } from './designPlanUpgrade.js';
 import { buildCalendarToolSchema, validateCalendarBatch, PURCHASE_CTA_RE } from './calendarOutputSchema.js';
 import { buildSystemPrompt, buildUserPrompt } from './calendarPromptBuilder.js';
 import { CALENDAR_MAX_REPAIR_ATTEMPTS, CALENDAR_MAX_ITEMS } from './calendarConfig.js';
@@ -388,7 +389,8 @@ export async function approvePost(projectId, userId, itemId, { expectedRevision,
   const posts = await ensureLinkedPosts({ projectId, userId, item: doc, approval, settings, keepDesign, ...deps });
   LoggerUtil.info('[SOCIAL_POST_APPROVAL] post approved', { projectId: String(projectId), itemId: String(itemId), approvalId: String(approval._id), revision: expectedRevision, separateWordingReview: settings.separateWordingReview });
   const fresh = await SocialContentCalendarItem.findOne({ _id: doc._id, project_id: toId(projectId) }).lean();
-  return respond(projectId, fresh, { approval: toApiApproval(approval), posts, separateWordingReview: settings.separateWordingReview });
+  const note = webAddressNote(inputs);
+  return respond(projectId, fresh, { approval: toApiApproval(approval), posts, separateWordingReview: settings.separateWordingReview, ...(note ? { notes: [note] } : {}) });
 }
 
 /** The approval record as the client sees it: who approved what, when (the exact inputs). */
@@ -579,7 +581,8 @@ export async function regenerateItem(projectId, userId, itemId, body = {}) {
       const out = await provider.generateCalendarPlan({ system, user, schema });
       const check = validateCalendarBatch(out.parsed, {
         slots: [slot], selectedPlatforms: item.platforms, strategy: ctx.strategy, catalog: ctx.catalog,
-        prohibitedPhrases: ctx.prohibitedPhrases, allowedFactsText: ctx.allowedFactsText, usedTopics: new Set(planned.topics),
+        prohibitedPhrases: ctx.prohibitedPhrases, allowedFactsText: ctx.allowedFactsText, usedTopics: new Set(planned.topics), allowFlat: ctx.allowFlat === true,
+        lenientScenes: i > 0, // picture advice sends it back once; the rewrite is accepted
       });
       if (check.ok) validated = check; else feedback = check.errors.slice(0, 8);
     }
@@ -600,6 +603,8 @@ export async function regenerateItem(projectId, userId, itemId, body = {}) {
     $set[f] = result[f];
   }
   if (fields.includes('hook')) $set.hookRef = result.hookRef ?? null;
+  // the design plan follows a new picture idea or new printed words (its accent words and slide scenes belong to them)
+  if (result.designPlan && ['creativeDirection', 'onCreativeText', 'slideTexts'].some((f) => fields.includes(f))) $set.designPlan = result.designPlan;
   // the platform versions follow the caption / hashtags that were rewritten (an Instagram caption must not outlive a new shared one)
   const rewroteCopy = fields.includes('caption') || fields.includes('hashtags');
   if (rewroteCopy) $set.platformContent = mergePlatformCopy(item, result, { caption: fields.includes('caption'), hashtags: fields.includes('hashtags') });
@@ -724,3 +729,78 @@ export async function generateItemContent(projectId, userId, itemId, body = {}) 
 }
 
 export default { getItemOptions, getItem, updateItem, createItem, approveItem, approvePost, getItemApproval, removeItem, restoreItem, revokeItemApproval, regenerateItem, generateItemContent, recomputePlanSummary };
+
+// ── upgrade creative direction ───────────────────────────────────────────────
+
+/**
+ * "Upgrade creative direction" (2026-12-09): ONE AI call fills the design plan of an existing post (template, scene, style, accent words,
+ * optional callouts / badge / subline, a carousel's slide scenes) from its own words and brief.
+ *   - It never changes the post's words, and never changes an approval: on an APPROVED post (or one with a post already made from it)
+ *     only `designPlan` is written - no revision bump, the creative direction summary stays as approved. Its new callouts / badge / subline
+ *     are then NOT printed until the post is approved again (the design reads the picture part of the plan only; approvedInputs.js).
+ *   - On a post that is not approved yet, the plan and its short creativeDirection summary are written as an edit (revision + 1),
+ *     unless the person wrote the creative direction themselves (then only the plan is added).
+ * Conditional on `expectedRevision`, like every item write.
+ */
+export async function upgradeDesignPlan(projectId, userId, itemId, body = {}) {
+  const { expectedRevision } = body || {};
+  if (!validRevision(expectedRevision)) return needRevision();
+  const c = await loadContext(projectId, itemId);
+  if (!c.ok) return { success: false, error: c.error };
+  const blocked = checkEditable(c);
+  if (blocked) return blocked;
+  if (c.item.revision !== expectedRevision) return conflict(projectId, itemId);
+  const { item, strategyDoc } = c;
+  if (item.format === 'text_post') return fail('FORMAT_NOT_SUPPORTED', 'A text post has no picture, so it has no creative direction to upgrade.');
+
+  const provider = getCalendarProvider();
+  if (!provider.isAvailable()) return fail('AI_UNAVAILABLE', 'Creative direction upgrades are not available right now. Please try again later.');
+
+  // the words the design prints: the approved ones when the post is approved, else the live ones
+  const approval = item.approvalId ? await loadApproval(projectId, item.approvalId) : null;
+  const a = approval?.inputs || null;
+  const words = {
+    format: item.format,
+    headline: a ? a.coverText : coverTextOf(item),
+    slideTexts: a ? [...(a.slideTexts || [])] : (item.format === 'carousel' ? slideTextsOf(item) : []),
+    cta: a ? (a.ctaText || item.primaryCta || '') : (item.primaryCta || ''),
+    topic: item.topic || '', brief: item.contentBrief || '', caption: item.caption || '', creativeDirection: item.creativeDirection || '',
+  };
+
+  let checked;
+  try {
+    const ctx = await buildPlanningContext(strategyDoc, projectId);
+    const brandStyle = [ctx.snapshotData?.brandKit?.visualStyle, ctx.snapshotData?.brandKit?.imageStyle, ctx.snapshotData?.visualStyle].filter((x) => typeof x === 'string' && x.trim()).join('; ');
+    const out = await provider.generateCalendarPlan({
+      system: UPGRADE_SYSTEM, user: upgradeUserPrompt({ words, facts: ctx.allowedFactsText, brandStyle }), schema: upgradeToolSchema(),
+      toolName: UPGRADE_TOOL_NAME, toolDescription: 'Emit the design plan of this one post. Call this exactly once.',
+    });
+    checked = validateUpgrade(out.parsed, words, { facts: ctx.allowedFactsText, prohibitedPhrases: ctx.prohibitedPhrases, allowFlat: ctx.allowFlat === true });
+  } catch (error) {
+    const failure = calendarFailureFor(error);
+    LoggerUtil.error('[SOCIAL_CALENDAR] Creative direction upgrade failed', { providerCode: error?.code || null }, { projectId: String(projectId), itemId: String(itemId), failureCode: failure.code });
+    return fail(failure.code, failure.message);
+  }
+
+  // an approved post, an approved plan or a post already made from it: only the plan is added (no approval is ever touched)
+  const locked = Boolean(item.approvalId) || item.status === 'plan_approved' || c.pubs.some((p) => p.status !== 'cancelled');
+  const plan = { ...checked.plan, updatedAt: new Date() };
+  const ownDirection = (item.editedFields || []).includes('creativeDirection');
+  const update = locked || ownDirection
+    ? { $set: { designPlan: plan, updatedBy: toId(userId) } }
+    : { $set: { designPlan: plan, creativeDirection: checked.creativeDirection, updatedBy: toId(userId) }, $inc: { revision: 1 } };
+  const doc = await SocialContentCalendarItem.findOneAndUpdate(
+    { _id: item._id, project_id: toId(projectId), revision: expectedRevision, status: { $ne: 'cancelled' } },
+    update,
+    { new: true, runValidators: true },
+  ).lean();
+  if (!doc) return conflict(projectId, itemId);
+  const extras = [...plan.callouts, plan.badge, plan.subline].filter(Boolean);
+  LoggerUtil.info('[SOCIAL_CALENDAR] Creative direction upgraded', { projectId: String(projectId), itemId: String(itemId), locked, adjusted: checked.adjusted.length });
+  return respond(projectId, doc, {
+    upgraded: true,
+    // the new extra words of an approved post wait for its next approval; the picture part applies to its next design at once
+    printedWordsPending: locked && extras.length > 0,
+    adjusted: checked.adjusted,
+  });
+}

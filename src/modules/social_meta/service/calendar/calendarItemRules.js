@@ -55,7 +55,7 @@ export const USER_LIMITS = Object.freeze({
   slideText: 120, slidesMax: 8,
 });
 
-/** Text printed on an image never carries a web address (it cannot be clicked, and the design pipeline would strip it anyway). */
+/** A web address in text printed on an image: allowed, but never drawn (it cannot be clicked; the design pipeline strips it). */
 export const WEB_ADDRESS_RE = /(https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(com|net|org|in|co|io|info|biz|us|uk)(\/\S*)?\b/i;
 const TEXT_FIELDS = ['targetAudience', 'occasion', 'topic', 'angle', 'hook', 'onCreativeText', 'creativeDirection', 'contentBrief', 'captionDirection', 'primaryCta', 'engagementPrompt', 'approvalNotes', 'footerDisclaimer'];
 const MULTILINE_FIELDS = new Set(['caption']);
@@ -147,7 +147,8 @@ export function validateItemInput(input, { current = null, ctx }) {
   for (const f of TEXT_FIELDS) if (has(f)) next[f] = cleanText(input[f], f, USER_LIMITS[f], errors);
   if (has('caption')) next.caption = cleanText(input.caption, 'caption', USER_LIMITS.caption, errors);
   if (!next.topic) err('topic', 'INVALID_FIELD', 'is required');
-  if (has('onCreativeText') && WEB_ADDRESS_RE.test(next.onCreativeText)) err('onCreativeText', 'INVALID_FIELD', 'Web addresses are not printed on images. Put the link in the caption instead.');
+  // a web address in the image text is allowed (2026-12-09): the design leaves it out when it draws the words (aiDesign/concept/webAddress.js),
+  // and the editor / approval only show a note (postApproval.webAddressNote)
 
   // ── text on the carousel slides (one entry per point slide, in order) ──
   if (has('slideTexts')) {
@@ -158,7 +159,6 @@ export function validateItemInput(input, { current = null, ctx }) {
       next.slideTexts = list.map((t, i) => cleanText(t, `slideTexts[${i}]`, USER_LIMITS.slideText, errors));
       next.slideTexts.forEach((t, i) => {
         if (!t) err(`slideTexts[${i}]`, 'INVALID_FIELD', `Slide ${i + 2} has no text. Write it or remove the slide.`);
-        else if (WEB_ADDRESS_RE.test(t)) err(`slideTexts[${i}]`, 'INVALID_FIELD', 'Web addresses are not printed on images. Put the link in the caption instead.');
       });
     }
   }

@@ -9,6 +9,7 @@ import { PLATFORM_TEXT_LIMITS, MAX_HASHTAGS } from '../aiContent/contentConfig.j
 import { afterContentApproved, CLEAR_CONTENT_APPROVAL, CLEAR_DESIGN_APPROVAL, CLEAR_CHANGES, TEXT_POST_KEY } from '../approvalWorkflow.js';
 import { linkPublicationToItem } from './calendarItemLinks.js';
 import { WEB_ADDRESS_RE, USER_LIMITS } from './calendarItemRules.js';
+import { printedExtrasOf } from './designPlan.js';
 import { LoggerUtil } from '../../../../utils/LoggerUtil.js';
 
 /**
@@ -55,8 +56,20 @@ export function printedKeyOf(inputs) {
   const basis = JSON.stringify({
     f: inputs.format, c: inputs.coverText, s: inputs.format === 'carousel' ? inputs.slideTexts : [], a: inputs.ctaText, d: inputs.creativeDirection,
     p: inputs.productId ? String(inputs.productId) : null, m: (inputs.selectedMediaIds || []).map(String),
+    // the design plan's printed extras (and how the headline is drawn) - only when the post has one, so an older post keeps its key
+    ...(inputs.design ? { x: printedExtrasOf(inputs.design) } : {}),
   });
   return crypto.createHash('sha256').update(basis).digest('hex').slice(0, 40);
+}
+
+const sceneCopy = (s) => (s ? { object: s.object || '', action: s.action || '', setting: s.setting || '' } : null);
+/** A plain copy of a design plan for the approval snapshot. */
+export function designInputsOf(plan) {
+  return {
+    template: plan.template || 'A', scene: sceneCopy(plan.scene), pictureStyle: plan.pictureStyle || '3d_render',
+    accentWords: [...(plan.accentWords || [])], callouts: [...(plan.callouts || [])], badge: plan.badge || '', subline: plan.subline || '',
+    slideScenes: (plan.slideScenes || []).map(sceneCopy).filter(Boolean),
+  };
 }
 
 /** The snapshot of one item as it would be approved now. */
@@ -79,13 +92,15 @@ export function approvalInputsOf(item) {
     objective: item.objective || '',
     productId: item.productId || null,
     selectedMediaIds: [...(item.selectedMediaIds || [])],
+    // the structured design idea, approved with the words it prints (designPlan.js); absent on older posts
+    ...(item.format !== 'text_post' && item.designPlan ? { design: designInputsOf(item.designPlan) } : {}),
   };
   return { inputs, printedKey: printedKeyOf(inputs) };
 }
 
 /**
  * Why this snapshot cannot be approved (the person fixes it in the editor), or null. Words are never cut: a caption that is too long,
- * a banned phrase or a web address on the image is refused with the field to fix.
+ * or a banned phrase is refused with the field to fix. A web address on the image is NOT refused (webAddressNote).
  */
 export function approvalProblem(inputs, { prohibitedPhrases = [] } = {}) {
   for (const c of inputs.copy) {
@@ -94,21 +109,34 @@ export function approvalProblem(inputs, { prohibitedPhrases = [] } = {}) {
     if (c.text.length > PLATFORM_TEXT_LIMITS[c.platform]) return { code: 'CAPTION_TOO_LONG', field: 'caption', message: `The ${label} caption (with its hashtags) is ${c.text.length} characters; ${label} allows ${PLATFORM_TEXT_LIMITS[c.platform]}. Shorten it - Odito will not cut your words.` };
     if (c.hashtags.length > MAX_HASHTAGS[c.platform]) return { code: 'TOO_MANY_HASHTAGS', field: 'hashtags', message: `${label} posts can have at most ${MAX_HASHTAGS[c.platform]} hashtags; this post has ${c.hashtags.length}.` };
   }
-  const printed = [inputs.coverText, ...inputs.slideTexts, inputs.ctaText].join('\n').toLowerCase();
+  const extras = inputs.design ? [...(inputs.design.callouts || []), inputs.design.badge || '', inputs.design.subline || ''].filter(Boolean) : [];
+  const printed = [inputs.coverText, ...inputs.slideTexts, inputs.ctaText, ...extras].join('\n').toLowerCase();
   const all = `${inputs.copy.map((c) => c.text).join('\n').toLowerCase()}\n${printed}`;
   const banned = prohibitedPhrases.find((p) => p && all.includes(String(p).toLowerCase()));
   if (banned) return { code: 'PROHIBITED_PHRASE', field: 'caption', message: `This post uses "${banned}", which your business profile says never to use. Edit it first.` };
   if (inputs.format !== 'text_post' && !inputs.coverText) return { code: 'NO_IMAGE_TEXT', field: 'onCreativeText', message: 'Write the text for the image before approving this post.' };
-  if (WEB_ADDRESS_RE.test(inputs.coverText)) return { code: 'INVALID_FIELD', field: 'onCreativeText', message: 'Web addresses are not printed on images. Put the link in the caption instead.' };
   if (inputs.format === 'carousel') {
     const n = inputs.slideTexts.length;
     if (n < MIN_CAROUSEL_POINTS || n > MAX_CAROUSEL_POINTS) return { code: 'SLIDES_REQUIRED', field: 'slideTexts', message: `A carousel needs ${MIN_CAROUSEL_POINTS} to ${MAX_CAROUSEL_POINTS} slides after the cover (this post has ${n}). Add them under "Review slides".` };
     if (!inputs.ctaText) return { code: 'NO_IMAGE_TEXT', field: 'primaryCta', message: 'Write the call to action for the last slide (under "More options") before approving this carousel.' };
-    if (WEB_ADDRESS_RE.test(inputs.ctaText)) return { code: 'INVALID_FIELD', field: 'primaryCta', message: 'Web addresses are not printed on images. Put the link in the caption instead.' };
-    const i = inputs.slideTexts.findIndex((t) => WEB_ADDRESS_RE.test(t));
-    if (i >= 0) return { code: 'INVALID_FIELD', field: `slideTexts[${i}]`, message: `Slide ${i + 2} contains a web address. Web addresses are not printed on images.` };
   }
   return null;
+}
+
+/**
+ * A note (never a refusal, 2026-12-09) when text printed on the image carries a web address: the design leaves the address out when it
+ * draws the words, so the person knows it will not appear. null when there is none.
+ */
+export function webAddressNote(inputs) {
+  if (!inputs || inputs.format === 'text_post') return null;
+  const extras = inputs.design ? [...(inputs.design.callouts || []), inputs.design.badge || '', inputs.design.subline || ''] : [];
+  const where = [];
+  if (WEB_ADDRESS_RE.test(inputs.coverText || '')) where.push(inputs.format === 'carousel' ? 'the cover' : 'the image text');
+  (inputs.format === 'carousel' ? inputs.slideTexts || [] : []).forEach((t, i) => { if (WEB_ADDRESS_RE.test(t || '')) where.push(`slide ${i + 2}`); });
+  if (inputs.format === 'carousel' && WEB_ADDRESS_RE.test(inputs.ctaText || '')) where.push('the last slide');
+  if (extras.some((t) => t && WEB_ADDRESS_RE.test(t))) where.push('the extra words of the design');
+  if (!where.length) return null;
+  return `The web address in ${where.join(', ')} is left off the image (it cannot be clicked there). Keep the link in the caption.`;
 }
 
 /** Writes the approval record for (item, revision); a repeated request gets the record that already exists. */

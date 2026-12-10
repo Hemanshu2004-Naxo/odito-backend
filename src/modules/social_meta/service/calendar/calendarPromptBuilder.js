@@ -2,6 +2,8 @@ import { cleanPromptValue } from '../promptSafety.js';
 import { CALENDAR_TOOL_NAME, CALENDAR_LIMITS } from './calendarOutputSchema.js';
 import { MARKETING_OBJECTIVES, KPIS_BY_OBJECTIVE, CONTENT_MIX_TYPES } from '../aiStrategy/strategyOutputSchema.js';
 import { PLATFORM_TEXT_LIMITS, MAX_HASHTAGS } from '../aiContent/contentConfig.js';
+import { CREATIVE_DIRECTION_RULE } from './creativeDirection.js';
+import { DESIGN_PLAN_RULE } from './designPlan.js';
 
 /**
  * Content Calendar planning prompt — the ONLY place its prompt text and version live.
@@ -17,7 +19,8 @@ import { PLATFORM_TEXT_LIMITS, MAX_HASHTAGS } from '../aiContent/contentConfig.j
  * plans and writes each post (planning fields, caption, hashtags, per-platform copy); no designs.
  */
 
-export const CALENDAR_PROMPT_VERSION = 'social-ai-calendar-v4';
+// v4.1 (2026-12-08): the picture is planned as a concrete scene + style, and the creative direction is written from it by code
+export const CALENDAR_PROMPT_VERSION = 'social-ai-calendar-v4.2';
 
 /** The most recent topics listed as "do not repeat" - a long calendar must not grow every later call without bound (the validator still checks every earlier topic). */
 const MAX_TOPICS_IN_PROMPT = 80;
@@ -35,7 +38,10 @@ NON-NEGOTIABLE RULES
 8. The primaryCta must suit the objective. Purchase-style calls to action (buy, shop, order, book now) are only for a conversion objective.
 9. Never use a phrase listed under prohibited_phrases. Respect the brand tone and the strategy's brand rules.
 10. Set requiresReview true and explain in approvalNotes whenever the post makes health, legal, financial, product or promotional claims, features an expert, or touches a regulated subject.
-11. contentBrief and captionDirection are short guidance for the design and for anyone editing the post. The "caption" is the real, complete, ready-to-post text: open with the slot's hook, develop the topic and angle in the brand tone, use the primaryCta, and invite the engagementPrompt where it fits. Use short paragraphs. The caption contains NO hashtags and no markdown; hashtags go only in "hashtags". onCreativeText is the HEADLINE set on the creative: at most 9 words, readable as a thumbnail, taken from the post's own topic or hook. For a list, process or checklist post write the contentBrief as the numbered points exactly as they appear in the caption ("Point 1: ...; Point 2: ...", 3 to 6 points of at most 7 words), so the design can set them. For a carousel, write the caption with its points as a short numbered list and fill slideTexts with one slide per point (3 to 6 slides, at most 12 words each, in the caption's order, restating the caption's own points: no new facts, no web addresses); the cover uses onCreativeText and the last slide uses the primaryCta, so neither goes in slideTexts. For every other format slideTexts is an empty list. creativeDirection describes a typographic / editorial treatment (hierarchy, layout, palette); never request people at computers, generic office scenes, handshakes, lightbulbs, rockets, arrows, floating icons or stock-photo imagery.
+11. contentBrief and captionDirection are short guidance for the design and for anyone editing the post. The "caption" is the real, complete, ready-to-post text: open with the slot's hook, develop the topic and angle in the brand tone, use the primaryCta, and invite the engagementPrompt where it fits. Use short paragraphs. The caption contains NO hashtags and no markdown; hashtags go only in "hashtags". onCreativeText is the HEADLINE set on the creative: at most 9 words, readable as a thumbnail, taken from the post's own topic or hook. For a list, process or checklist post write the contentBrief as the numbered points exactly as they appear in the caption ("Point 1: ...; Point 2: ...", 3 to 6 points of at most 7 words), so the design can set them. For a carousel, write the caption with its points as a short numbered list and fill slideTexts with one slide per point (3 to 6 slides, at most 12 words each, in the caption's order, restating the caption's own points: no new facts, no web addresses); the cover uses onCreativeText and the last slide uses the primaryCta, so neither goes in slideTexts. For every other format slideTexts is an empty list.
+11b. ${CREATIVE_DIRECTION_RULE}
+  A carousel's scene is its COVER picture: the idea of the whole post; each point slide and the last slide get their own scene in slideScenes. When you are asked to rewrite "creativeDirection", write a new, different scene (and new slideScenes).
+11c. ${DESIGN_PLAN_RULE}
 12. Write every caption in the business's own language and voice, using ONLY supplied facts. Never invent figures, prices, offers, results, testimonials, awards, addresses or links. If no fact fits, write plainly rather than inventing one.
 13. When a slot targets both platforms, platformContent MUST have one entry per platform with its own caption, call to action and hashtags: Instagram shorter, visual and conversational; Facebook may say a little more. Do not copy the same text twice. For a one-platform slot platformContent is an empty list.
 14. Hashtags: follow hashtag_guidance exactly. Use relevant, specific hashtags (a mix of topic, industry and local ones where a location is supplied); never a hashtag that makes a claim; no duplicates; the count must respect the limits block. If hashtags are not recommended return an empty list everywhere.

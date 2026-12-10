@@ -102,11 +102,12 @@ export class ClaudeStrategyProvider extends ClaudeCampaignProvider {
    * The Content Calendar planning call: ONE batch of slots, the calendar tool (schema built by the caller for this
    * request) with the calendar budget. Same single HTTP path as the strategy; only the tool and the limits differ.
    */
-  async generateCalendarPlan({ system, user, schema }) {
+  async generateCalendarPlan({ system, user, schema, toolName = CALENDAR_TOOL_NAME, toolDescription = 'Emit the planning metadata for the requested calendar slots. Call this exactly once.' }) {
+    // calendar v5 passes its own tool name (month plan, post details): the name its prompt asks for, and the usage row's purpose
     return this.generateStructured({
       system,
       user,
-      tool: { name: CALENDAR_TOOL_NAME, description: 'Emit the planning metadata for the requested calendar slots. Call this exactly once.', schema },
+      tool: { name: toolName, description: toolDescription, schema },
       model: CALENDAR_MODEL,
       maxTokens: CALENDAR_MAX_OUTPUT_TOKENS,
       timeoutMs: CALENDAR_TIMEOUT_MS,

@@ -1,3 +1,4 @@
+import '../../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 import { describe, test, before, after, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import dotenv from 'dotenv';

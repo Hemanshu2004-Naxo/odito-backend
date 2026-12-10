@@ -128,6 +128,13 @@ const socialBusinessProfileSchema = new mongoose.Schema({
 
   prohibitedPhrases: { type: [String], default: [] },
   contentPillars: { type: [String], default: [] },
+  // Calendar v5 settings (additive; read and written ONLY by the v5 month plan endpoints, never part of the profile PUT or the
+  // strategy's profile snapshot, so existing snapshot hashes do not change). Used in every v5 stage.
+  calendarSettings: {
+    timezone: { type: String, default: null, maxlength: 64 }, // IANA, e.g. Asia/Kolkata
+    captionLanguages: { type: [String], default: undefined }, // e.g. ['en', 'mr']
+    complianceLimits: { type: [String], default: undefined }, // e.g. 'No before/after photos', 'Never promise a cure'
+  },
   additionalInstructions: { type: String, default: '', maxlength: 2000 },
 
   overrides: {

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { ILLUSTRATED_BRAND_RE } from './creativeDirection.js';
 import SocialAIStrategy from '../../model/SocialAIStrategy.js';
 import { getActiveFacebookAccount, getActiveInstagramAccount, getExpiredFacebookAccount, getExpiredInstagramAccount } from '../facebookAccountService.js';
 import { findProfile } from '../socialBusinessProfileService.js';
@@ -104,6 +105,8 @@ export async function buildPlanningContext(strategyDoc, projectId) {
     productPrimaryImage: new Map(activeProducts.map((p) => [String(p.id).toLowerCase(), (p.images.find((i) => i.isPrimary) || p.images[0])?.mediaId || null])),
     prohibitedPhrases,
     allowedFactsText: `${snapshotFactsText(snapshotData)} \n ${snapshotFactsText(strategy)}`,
+    // a flat illustration is chosen only for a brand whose own visual style is illustrated (never as a default)
+    allowFlat: ILLUSTRATED_BRAND_RE.test(JSON.stringify([snapshotData.brandKit || {}, snapshotData.visualStyle || '', strategy.brandRules || {}])),
   };
 }
 

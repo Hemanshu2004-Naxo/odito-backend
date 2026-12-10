@@ -1,3 +1,4 @@
+import '../../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 /**
  * Canonical URL, noindex and nofollow on the Wix homepage: the pure tag helpers, then the whole change flow
  * (propose -> approve -> execute -> verify -> undo) against an in-memory Wix and public page. No network.

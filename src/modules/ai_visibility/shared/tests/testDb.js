@@ -1,3 +1,4 @@
+import '../../../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 

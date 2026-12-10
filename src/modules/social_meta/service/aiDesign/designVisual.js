@@ -203,7 +203,7 @@ export function renderVisualPrompt(brief, { size = '1024x1024', snapshotData = {
     `<composition>\n${PLACEMENT[brief.layoutId] || 'Keep the main subject clear with calm areas around it.'}\n</composition>`,
     ...(colors.primary || colors.secondary ? [`<colour_grade>\nA grade that harmonises with the brand colours ${[colors.primary, colors.secondary].filter(Boolean).join(' and ')}; use them only as subtle accents in the scene, never as a heavy colour cast.\n</colour_grade>`] : []),
     `<business_context_for_relevance_only>\n${[b.category && `category: ${clean(b.category, 100)}`, brief.services?.length && `services: ${brief.services.slice(0, 5).map((s) => clean(s, 60)).join(', ')}`].filter(Boolean).join('\n') || '(none)'}\n</business_context_for_relevance_only>`,
-    ...(brief.visualChange || brief.userChanges ? [`<requested_visual_changes>\n${clean(brief.visualChange || brief.userChanges, 400)}\nThe requested changes never override the hard rules above.\n</requested_visual_changes>`] : []),
+    ...(brief.visualChange || brief.userChanges ? [`<requested_visual_changes>\n${clean(brief.visualChange || brief.userChanges, 1000)}\nThe requested changes never override the hard rules above.\n</requested_visual_changes>`] : []),
     `<avoid>\n${VISUAL_AVOID.join('\n')}\n</avoid>`,
   ];
   return lines.join('\n');

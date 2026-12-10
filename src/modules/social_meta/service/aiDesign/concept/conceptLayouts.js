@@ -3,6 +3,8 @@ import { Scene, renderText } from '../compose/designPrimitives.js';
 import { buildPalette, contrast, luminance, mix, darken, toHex } from '../compose/designPalette.js';
 import { resolveTypography } from '../compose/designFonts.js';
 import { MIN_HEADLINE_PX_AT_1080, SINGLE_LAYOUTS, BUSY_TILE_PX, BUSY_TILE_STDEV, BUSY_FRACTION } from './conceptConfig.js';
+import { POSTER_LAYOUTS, drawPoster } from './posterLayouts.js';
+import { isPosterLayout } from './posterConfig.js';
 
 /**
  * The single-image layouts of concept designs, drawn by Odito (never by the image model) over the generated picture: the headline,
@@ -46,7 +48,9 @@ async function fitStrict({ text, family, weight, width, maxHeight, maxSize, minS
 async function regionTone(image, { x, y, w, h }, W, H) {
   const left = Math.max(0, Math.round(x)); const top = Math.max(0, Math.round(y));
   const width = Math.max(1, Math.min(W - left, Math.round(w))); const height = Math.max(1, Math.min(H - top, Math.round(h)));
-  const stats = await sharp(image).extract({ left, top, width, height }).stats();
+  // stats() reads the INPUT, not the extract (sharp 0.35): crop to a buffer first, else every region gets the whole picture's tone
+  const crop = await sharp(image).extract({ left, top, width, height }).toBuffer();
+  const stats = await sharp(crop).stats();
   const [r, g, b] = stats.channels;
   const mean = toHex({ r: r.mean, g: g.mean, b: b.mean });
   const bright = toHex({ r: Math.min(255, r.mean + 1.5 * r.stdev), g: Math.min(255, g.mean + 1.5 * g.stdev), b: Math.min(255, b.mean + 1.5 * b.stdev) });
@@ -105,7 +109,9 @@ async function brandMark(scene, ctx, surfaceTone, { solid = false } = {}) {
   const { W, H, u, fonts, brand } = ctx;
   const x = 6 * u; const y = 5.5 * u;
   if (ctx.logo) {
-    const lum = surfaceTone ? luminance(surfaceTone) : 1;
+    // over the picture the tone behind the logo is measured: a dark logo on a dark photo gets its white plate
+    const tone = surfaceTone || (await regionTone(ctx.imageFitted, { x, y, w: 26 * u, h: 8 * u }, W, H)).mean;
+    const lum = luminance(tone);
     await scene.logo(ctx.logo, { x, y, maxW: 26 * u, maxH: 8 * u, plate: lum < 0.35 ? { fill: '#ffffff', opacity: 0.92, radius: 1.2 * u } : null });
     return { kind: 'logo' };
   }
@@ -282,6 +288,32 @@ async function slideCounter(scene, ctx) {
 /** The CTA colour that reads on `surface`: the brand accent when it does, else white / ink. */
 const ctaColor = (accent, surface, ratio = 4.5) => (contrast(accent, surface) >= ratio ? accent : (contrast('#ffffff', surface) >= ratio ? '#ffffff' : INK));
 
+/** Layouts that can move their text stack to the TOP when the picture's bottom is the busy side (recompose before a new picture). */
+export const MOVABLE_TEXT_LAYOUTS = Object.freeze(['full_bleed_bottom', 'carousel_point', 'carousel_cta']);
+/** Where a top text stack starts (in u): below the brand mark (5.5u + at most 8u high). */
+const TOP_TEXT_Y = 16;
+
+/** The scrim behind a text stack on either side: from the frame edge to past the text, fading towards the picture. */
+function sideScrim(scene, { top, y, height, W, H, pad, leg, id }) {
+  if (top) scrim(scene, { x: 0, y: 0, w: W, h: y + height + pad, color: leg.scrim.color, opacity: leg.scrim.opacity, direction: 'down', id });
+  else scrim(scene, { x: 0, y: y - pad, w: W, h: H - y + pad, color: leg.scrim.color, opacity: leg.scrim.opacity, direction: 'up', id });
+}
+
+/**
+ * The calmer half of the picture for text: the measured detail (mean channel spread) of the top and bottom halves. Returns
+ * { side: 'top'|'bottom', top, bottom } - the spreads, lower = calmer. Measured on the fitted picture the layouts draw over.
+ */
+export async function calmerSide(image, { width: W, height: H }) {
+  const fitted = await sharp(image).resize({ width: W, height: H, fit: 'cover', position: sharp.strategy.attention }).png().toBuffer();
+  const spread = async (y) => {
+    const crop = await sharp(fitted).extract({ left: 0, top: Math.round(y), width: W, height: Math.round(H / 2) }).toBuffer();
+    const { channels } = await sharp(crop).stats();
+    return channels.slice(0, 3).reduce((s, c) => s + c.stdev, 0) / 3;
+  };
+  const top = await spread(0); const bottom = await spread(H - Math.round(H / 2));
+  return { side: top < bottom ? 'top' : 'bottom', top: Math.round(top * 10) / 10, bottom: Math.round(bottom * 10) / 10 };
+}
+
 // ── the layouts ─────────────────────────────────────────────────────────────
 
 const LAYOUTS = {
@@ -290,13 +322,14 @@ const LAYOUTS = {
     const { W, H, u, image, pal } = ctx;
     await scene.photo(image, { x: 0, y: 0, w: W, h: H });
     const x = 7 * u; const w = W - 14 * u; const gap = 2.2 * u;
-    const zone = { x: 0, y: H * 0.58, w: W, h: H * 0.42 };
+    const top = ctx.textSide === 'top';
+    const zone = top ? { x: 0, y: 0, w: W, h: H * 0.42 } : { x: 0, y: H * 0.58, w: W, h: H * 0.42 };
     const leg = await legibilityFor(ctx.imageFitted, zone, W, H, { ratio: 4.5, brandDark: darken(pal.primary, 0.55) });
     const stack = await textStack(ctx, { w, maxH: H * 0.38, color: leg.color, accent: ctaColor(pal.accent, leg.scrim ? mix(leg.color === '#ffffff' ? '#000000' : '#ffffff', leg.scrim.color, leg.scrim.opacity) : (await regionTone(ctx.imageFitted, zone, W, H)).mean), headlineMax: Math.round(10.6 * u), sublineMax: Math.round(3.6 * u), gap });
-    const y = H - 7 * u - stack.height;
-    if (leg.scrim) scrim(scene, { x: 0, y: y - 14 * u, w: W, h: H - y + 14 * u, color: leg.scrim.color, opacity: leg.scrim.opacity, direction: 'up', id: 'scrimB' });
+    const y = top ? TOP_TEXT_Y * u : H - 7 * u - stack.height;
+    if (leg.scrim) sideScrim(scene, { top, y, height: stack.height, W, H, u, pad: 14 * u, leg, id: 'scrimB' });
     ctx.legibility = leg;
-    await imageLabels(scene, ctx, { x: 0, y: 0, w: W, h: y - 4 * u });
+    await imageLabels(scene, ctx, top ? { x: 0, y: y + stack.height + 4 * u, w: W, h: H - (y + stack.height + 4 * u) } : { x: 0, y: 0, w: W, h: y - 4 * u });
     await drawStack(scene, stack, { x, y, w, gap, over: ctx, busyStyle: 'scrim' });
     await slideCounter(scene, ctx);
     ctx.mark = await brandMark(scene, ctx, null);
@@ -384,7 +417,8 @@ const LAYOUTS = {
     const { W, H, u, image, pal, fonts, brief } = ctx;
     await scene.photo(image, { x: 0, y: 0, w: W, h: H });
     const x = 7 * u; const w = W - 14 * u; const gap = 1.6 * u;
-    const zone = { x: 0, y: H * 0.5, w: W, h: H * 0.5 };
+    const top = ctx.textSide === 'top';
+    const zone = top ? { x: 0, y: 0, w: W, h: H * 0.5 } : { x: 0, y: H * 0.5, w: W, h: H * 0.5 };
     const leg = await legibilityFor(ctx.imageFitted, zone, W, H, { ratio: 4.5, brandDark: darken(pal.primary, 0.55) });
     ctx.legibility = leg;
     const minHead = Math.round(MIN_HEADLINE_PX_AT_1080 * (W / 1080));
@@ -395,9 +429,9 @@ const LAYOUTS = {
     const num = brief.number != null ? await fitStrict({ text: String(brief.number).padStart(2, '0'), family: fonts.heading, weight: 800, width: w, maxHeight: H * 0.14, maxSize: Math.round(14 * u), minSize: Math.round(9 * u), color: numColor, lineGapRatio: 0 }) : null;
     const parts = [...(num ? [{ label: 'number', r: num }] : []), { label: 'headline', r: head }];
     const stack = { parts, height: parts.reduce((s, p) => s + p.r.height, 0) + gap * (parts.length - 1) };
-    const y = H - 8 * u - stack.height;
-    if (leg.scrim) scrim(scene, { x: 0, y: y - 16 * u, w: W, h: H - y + 16 * u, color: leg.scrim.color, opacity: leg.scrim.opacity, direction: 'up', id: 'scrimP' });
-    await imageLabels(scene, ctx, { x: 0, y: 0, w: W, h: y - 4 * u });
+    const y = top ? TOP_TEXT_Y * u : H - 8 * u - stack.height;
+    if (leg.scrim) sideScrim(scene, { top, y, height: stack.height, W, H, u, pad: 16 * u, leg, id: 'scrimP' });
+    await imageLabels(scene, ctx, top ? { x: 0, y: y + stack.height + 4 * u, w: W, h: H - (y + stack.height + 4 * u) } : { x: 0, y: 0, w: W, h: y - 4 * u });
     await drawStack(scene, stack, { x, y, w, gap, over: ctx, busyStyle: 'scrim' });
     await slideCounter(scene, ctx);
     ctx.mark = await brandMark(scene, ctx, null);
@@ -408,7 +442,8 @@ const LAYOUTS = {
     const { W, H, u, image, pal, fonts, brief } = ctx;
     await scene.photo(image, { x: 0, y: 0, w: W, h: H });
     const x = 7 * u; const w = W - 14 * u; const gap = 2.2 * u;
-    const zone = { x: 0, y: H * 0.5, w: W, h: H * 0.5 };
+    const top = ctx.textSide === 'top';
+    const zone = top ? { x: 0, y: 0, w: W, h: H * 0.5 } : { x: 0, y: H * 0.5, w: W, h: H * 0.5 };
     const leg = await legibilityFor(ctx.imageFitted, zone, W, H, { ratio: 4.5, brandDark: darken(pal.primary, 0.55) });
     ctx.legibility = leg;
     const stack = await textStack({ ...ctx, brief: { ...brief, cta: '' } }, { w, maxH: H * 0.3, color: leg.color, accent: leg.color, headlineMax: Math.round(9.4 * u), sublineMax: Math.round(3.6 * u), gap });
@@ -419,8 +454,9 @@ const LAYOUTS = {
       if (!button) throw fail('cta', { label: 'cta' });
     }
     const btnH = button ? button.height + 3.6 * u : 0;
-    const y = H - 9 * u - btnH - (button ? 3.2 * u : 0) - stack.height;
-    if (leg.scrim) scrim(scene, { x: 0, y: y - 16 * u, w: W, h: H - y + 16 * u, color: leg.scrim.color, opacity: leg.scrim.opacity, direction: 'up', id: 'scrimC' });
+    const block = stack.height + (button ? 3.2 * u + btnH : 0);
+    const y = top ? TOP_TEXT_Y * u : H - 9 * u - block;
+    if (leg.scrim) sideScrim(scene, { top, y, height: block, W, H, u, pad: 16 * u, leg, id: 'scrimC' });
     await drawStack(scene, stack, { x, y, w, gap, over: ctx, busyStyle: 'scrim' });
     if (button) {
       const by = y + stack.height + 3.2 * u;
@@ -464,8 +500,9 @@ const LAYOUTS = {
  * Returns { buffer (PNG at W x H), report: { layout, texts, legibility, mark, fonts, notes } }. Throws TEXT_DOES_NOT_FIT (never draws a
  * cut text). `size` = { width, height } of the delivered design (1080x1350 / 1080x1080).
  */
-export async function composeConcept({ brief, image, size, brand = {}, logo = null, slide = null, footerDomain = null }) {
-  const layout = LAYOUTS[brief.layout];
+export async function composeConcept({ brief, image, size, brand = {}, logo = null, slide = null, footerDomain = null, textSide = 'bottom' }) {
+  const poster = isPosterLayout(brief.layout);
+  const layout = poster ? POSTER_LAYOUTS[brief.layout] : LAYOUTS[brief.layout];
   if (!layout) throw Object.assign(new Error('COMPOSE_INVALID'), { code: 'COMPOSE_INVALID', reason: `unknown_layout_${brief.layout}` });
   const W = size.width; const H = size.height;
   const pal = buildPalette({ primary: brand.primary, secondary: brand.secondary, accent: brand.accent });
@@ -476,19 +513,23 @@ export async function composeConcept({ brief, image, size, brand = {}, logo = nu
     // panels: the brand's dark tone (already made dark enough for white text at AA); accents: its most saturated colour
     W, H, u: Math.min(W, H) / 100, pal: { ...pal, primary: pal.deep, accent: pal.bright },
     fonts: { heading: typography.heading, body: typography.body }, brief, image, imageFitted, brand, logo, slide,
+    textSide: MOVABLE_TEXT_LAYOUTS.includes(brief.layout) && textSide === 'top' ? 'top' : 'bottom',
   };
   const scene = new Scene(W, H, '#ffffff');
-  await layout(scene, ctx);
+  if (poster) await drawPoster(scene, ctx);
+  else await layout(scene, ctx);
   // the bare domain only where it belongs (the caller decides: a single image, or the carousel's CTA slide)
-  const domainDrawn = footerDomain && (!slide || brief.layout === 'carousel_cta') ? await footerDomainText(scene, ctx, footerDomain) : null;
+  const domainDrawn = !poster && footerDomain && (!slide || brief.layout === 'carousel_cta') ? await footerDomainText(scene, ctx, footerDomain) : null;
   const buffer = await scene.render();
   return {
     buffer,
     report: {
-      layout: brief.layout, width: W, height: H, texts: scene.report.texts, legibility: ctx.legibility || null, mark: ctx.mark || null,
+      layout: brief.layout, textSide: ctx.textSide, width: W, height: H, texts: scene.report.texts, legibility: ctx.legibility || null, mark: ctx.mark || null,
       busy: ctx.busy || [], plate: (ctx.busy || []).some((b) => b.busy), rule: !!ctx.rule, rulePlacement: ctx.rule || null, arrow: !!ctx.arrow, footerDomain: domainDrawn || null,
       fonts: { heading: typography.heading, body: typography.body, headingFromBrand: typography.headingFromBrand, bodyFromBrand: typography.bodyFromBrand, headingUploaded: !!typography.headingUploaded, bodyUploaded: !!typography.bodyUploaded },
-      notes: [...(typography.brandFontUnavailable ? ['brand_font_unavailable'] : []), ...(ctx.mark?.kind === 'wordmark' ? ['wordmark_used'] : []), ...((ctx.busy || []).some((b) => b.busy) ? ['busy_area_plate'] : [])],
+      notes: [...(typography.brandFontUnavailable ? ['brand_font_unavailable'] : []), ...(ctx.mark?.kind === 'wordmark' ? ['wordmark_used'] : []), ...((ctx.busy || []).some((b) => b.busy) ? ['busy_area_plate'] : []), ...(ctx.notes || []), ...(ctx.hidden || []).map((h) => `${h}_hidden_no_room`)],
+      // poster layouts: the extra words actually drawn (callouts, CTA, icon labels, website) and the frame of the picture
+      ...(poster ? { poster: { family: brief.layout.split('_')[1].toUpperCase(), words: ctx.posterWords || [], hidden: ctx.hidden || [], frame: ctx.frame || null } } : {}),
     },
   };
 }

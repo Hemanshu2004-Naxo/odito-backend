@@ -1,3 +1,4 @@
+import '../../../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 import { describe, test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'crypto';
@@ -45,6 +46,11 @@ import { setQualityProviderOverride } from './concept/conceptQuality.js';
  */
 
 let mongoAvailable = false;
+// these tests describe the classic single-image layouts; poster layouts (SOCIAL_AI_POSTER_LAYOUTS, on in .env) have their own tests
+// (concept/posterLayouts.test.js, conceptStudio.test.js), so the flag is pinned off here whatever .env says
+const savedPosterFlag = process.env.SOCIAL_AI_POSTER_LAYOUTS;
+process.env.SOCIAL_AI_POSTER_LAYOUTS = 'false';
+after(() => { if (savedPosterFlag === undefined) delete process.env.SOCIAL_AI_POSTER_LAYOUTS; else process.env.SOCIAL_AI_POSTER_LAYOUTS = savedPosterFlag; });
 before(async () => {
   try {
     await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 1500 });

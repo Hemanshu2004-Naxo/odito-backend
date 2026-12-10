@@ -64,6 +64,24 @@ const socialContentCalendarItemSchema = new mongoose.Schema({
   // suggests the caption's own points). Never AI-rewritten once a person edits it (editedFields).
   slideTexts: { type: [String], default: [] },
   creativeDirection: { type: String, default: '', maxlength: 360 },
+  // The structured design idea (service/calendar/designPlan.js, 2026-12-09); creativeDirection stays its short summary for older code.
+  // Absent on posts planned before it. Its printed extras (callouts, badge, subline) print only once they are part of an approved post.
+  designPlan: {
+    type: new mongoose.Schema({
+      version: { type: Number, default: 1 },
+      template: { type: String, enum: ['A', 'B', 'C'], default: 'A' },
+      scene: { object: { type: String, maxlength: 120 }, action: { type: String, maxlength: 140 }, setting: { type: String, maxlength: 120 } },
+      pictureStyle: { type: String, enum: ['3d_render', 'photo', 'photo_object', 'flat_illustration'], default: '3d_render' },
+      accentWords: { type: [String], default: [] },
+      callouts: { type: [String], default: [] },
+      badge: { type: String, default: '', maxlength: 40 },
+      subline: { type: String, default: '', maxlength: 120 },
+      slideScenes: { type: [{ _id: false, object: { type: String, maxlength: 120 }, action: { type: String, maxlength: 140 }, setting: { type: String, maxlength: 120 } }], default: [] },
+      source: { type: String, enum: ['calendar', 'upgrade'], default: 'calendar' },
+      updatedAt: { type: Date, default: null },
+    }, { _id: false }),
+    default: undefined,
+  },
   contentBrief: { type: String, default: '', maxlength: 380 },
   captionDirection: { type: String, default: '', maxlength: 260 },
   primaryCta: { type: String, default: '', maxlength: 80 },
@@ -106,6 +124,32 @@ const socialContentCalendarItemSchema = new mongoose.Schema({
   // `approvedRevision === revision` nothing changed since; after an edit they differ and the post "needs review".
   approvalId: { type: mongoose.Schema.Types.ObjectId, ref: 'SocialPostApproval', default: null },
   approvedRevision: { type: Number, default: null },
+
+  // Calendar v5 post details (stage C), only on items written from a month plan; absent on every v4 item. The printed words also live in
+  // the shared fields the design and approval already read (headline -> onCreativeText, slides -> slideTexts, the CTA -> primaryCta, the
+  // scene -> creativeDirection); what has no shared field yet (subline, kicker, the last slide's save line, ...) is kept here for PART 2.
+  postDetails: {
+    type: new mongoose.Schema({
+      monthPlanId: { type: mongoose.Schema.Types.ObjectId, ref: 'SocialMonthPlan', default: null },
+      funnel: { type: String, default: null },
+      postTime: { type: String, default: null },
+      timeBasis: { type: String, default: null },
+      offerRef: { type: String, default: null, maxlength: 80 },
+      headline: { type: String, default: '', maxlength: 120 },
+      subline: { type: String, default: '', maxlength: 160 },
+      kicker: { type: String, default: null, maxlength: 60 },
+      lastSlide: { cta: { type: String, default: '', maxlength: 80 }, saveShareLine: { type: String, default: '', maxlength: 80 } },
+      seoKeywords: { type: [String], default: [] },
+      engagement: { type: { type: String, default: null }, text: { type: String, default: '', maxlength: 160 } },
+      facebookNotes: { type: String, default: '', maxlength: 240 },
+      scene: { object: { type: String, default: '', maxlength: 120 }, action: { type: String, default: '', maxlength: 140 }, setting: { type: String, default: '', maxlength: 120 } },
+      pictureStyle: { type: String, default: null },
+      warnings: { type: [String], default: [] },
+      promptVersion: { type: String, default: null },
+      writtenAt: { type: Date, default: null },
+    }, { _id: false }),
+    default: undefined,
+  },
 
   // "Remove from calendar" (status 'cancelled'): when, by whom and the status to restore on Undo.
   removedAt: { type: Date, default: null },

@@ -293,7 +293,7 @@ const hex = (value) => {
 
 /** The person's change request: one line, no angle brackets, bounded. */
 export function cleanInstruction(value) {
-  return clean(value, 400);
+  return clean(value, 1000);
 }
 
 /** Text the person put in quotes in their request ("Make the headline say \"Start here\""): theirs to supply, set exactly as typed. */

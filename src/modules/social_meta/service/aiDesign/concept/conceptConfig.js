@@ -61,7 +61,8 @@ export const COMPARISON_PATTERN = /\b(before[- ]and[- ]after|before\s*(\/|vs\.?|
  */
 export const SENSITIVE_METAPHORS = Object.freeze([
   { pattern: /glass[- ]ceiling/i, reading: 'gender or racial discrimination at work (the "glass ceiling")' },
-  { pattern: /\b(chains?|chained|shackles?|shackled|manacles?)\b/i, reading: 'slavery or imprisonment' },
+  // a chain (or chain link) is the everyday picture of "links" (SEO, broken links): only bondage wording reads as slavery
+  { pattern: /\b(shackles?|shackled|manacles?|in chains|chained (to|up|together)|chain gang)\b/i, reading: 'slavery or imprisonment' },
   { pattern: /\b(handcuff\w*|prison|jail|behind bars|cell bars)\b/i, reading: 'crime and punishment' },
   { pattern: /\b(border wall|barbed[- ]wire|border fence|refugee)\b/i, reading: 'immigration politics' },
   { pattern: /\b(national flag|flags?\b|protest\w*|picket\w*|riot\w*|ballot\w*|election)\b/i, reading: 'politics or national identity' },
@@ -85,7 +86,11 @@ export const STYLE_RULES = Object.freeze({
   editorial_illustration: 'One style only: a flat editorial illustration throughout - an illustrated or solid-colour background; no photographic elements, no blurred photo background, no bokeh, no depth-of-field blur.',
   bold_typographic: 'One style only: simple graphic shapes on a solid brand-colour background; no photograph and no illustration of people.',
 });
-export const PHOTOGRAPHIC_WORDS = /\b(blur(red|ry)?|bokeh|depth[- ]of[- ]field|photograph\w*|photo-?real\w*|photoreal\w*|\d{2,3}\s?mm|lens|dslr|out[- ]of[- ]focus)\b/i;
+// a lens is photographic only as a CAMERA lens ("50mm lens", "lens flare") - a magnifying glass lens is an object (2026-12-08: a planned
+// "magnifying glass" scene was refused three times as "mixes photographic elements (lens)" and the post could not be designed)
+export const PHOTOGRAPHIC_WORDS = /\b(blur(red|ry)?|bokeh|depth[- ]of[- ]field|photograph\w*|photo-?real\w*|photoreal\w*|\d{2,3}\s?mm|(camera|telephoto|wide[- ]angle|macro|prime|portrait) lens|lens flare|dslr|out[- ]of[- ]focus)\b/i;
+/** In a 3D RENDER, depth of field, blur and "photoreal" are normal render terms: only a real photograph / camera mixes styles. */
+export const PHOTO_IN_RENDER_WORDS = /\b(photograph(s|ed|y)?|a (real )?photo of|real photo\w*|stock photo\w*|dslr|\d{2,3}\s?mm|(camera|telephoto|wide[- ]angle|macro|prime|portrait) lens|shot on)\b/i;
 
 /** A text zone is BUSY when more than this share of its small tiles (32 px) vary more than BUSY_TILE_STDEV (grey levels). Calibrated on
  *  the step-2 pictures: under the readable text 0-1% of tiles vary, under option 2's overlapping subline/CTA 20-90%. */

@@ -1,5 +1,6 @@
+import { interpretDesignRequest } from './designRequest.js';
 import { generateConceptOptions } from './conceptPipeline.js';
-import { approvalFor, approvedText, approvedDirection } from '../approvedInputs.js';
+import { approvalFor, approvedText, approvedTextFor, approvedDirection } from '../approvedInputs.js';
 import { isBriefProviderOverridden } from './creativeBrief.js';
 import { snapshotFactsText } from '../../aiStrategy/profileSnapshot.js';
 import { BRIEF_VERSION, SINGLE_LAYOUTS } from './conceptConfig.js';
@@ -55,14 +56,25 @@ export const BRIEF_FORMAT = Object.freeze({ single: 'single_image', carousel: 'c
  * The pipeline input for a post. `recent` = the project's latest concept designs, newest first (for style/layout rotation).
  * `format` is the RESOLVED design format; a carousel's slides are written by carousel.js, so its hook concept is briefed as one image.
  */
-export function conceptInput(pub, snapshotData, recent = [], { format = 'single', approved = null } = {}) {
+export function conceptInput(pub, snapshotData, recent = [], { format = 'single', approved = null, request = null } = {}) {
+  const direction = [approved ? approvedDirection(approved) : '', request ? userRequestDirection(request, !!approved) : ''].filter(Boolean).join('\n');
   if (!BRIEF_FORMAT[format]) throw Object.assign(new Error(`unknown design format ${format}`), { code: 'GENERATION_FAILED' });
   return {
     caption: pub.content, pillar: pub.generation?.contentPillar || '', platform: pub.platform, objective: pub.generation?.objective || '',
     audience: snapshotData?.audience?.primary || '', facts: snapshotFactsText(snapshotData).slice(0, 3500), recent, designFormat: format, format: BRIEF_FORMAT.single,
+    // poster layouts: the footer shows the business's real website; the seed keeps one template family per post (every slide, every regenerate)
+    website: snapshotData?.business?.website || '', posterSeed: String(pub._id || pub.content || ''),
     // an approved calendar post: the exact words printed on the image(s) and the creative direction (see approvedInputs.js)
-    ...(approved ? { approved, direction: approvedDirection(approved) } : {}),
+    ...(approved ? { approved } : {}),
+    ...(direction ? { direction } : {}),
+    // the person's own description (Regenerate design): the brief builds it, and the image prompt carries it too (finalImagePrompt)
+    ...(request ? { userRequest: request } : {}),
   };
+}
+
+/** The person's request as art direction: it wins over the planned picture, never over the fixed words or the honesty rules. */
+export function userRequestDirection(request, hasApprovedWords) {
+  return `THE PERSON ASKED FOR THIS DESIGN (their own words - follow it closely; it replaces the planned picture where they differ): "${request}".${hasApprovedWords ? ' The words on the image stay exactly as approved: a request to change them is ignored.' : ''} It never adds facts, prices or offers the business did not give.`;
 }
 
 /** The latest concept designs of a project in the shape the brief's rotation rule reads. */
@@ -75,18 +87,29 @@ export const recentConcepts = (records) => (records || [])
  * ONE concept design for a post. Returns { png, option, run } (the rendered option and the whole run, for the record) or throws
  * (BRIEF_INVALID, CLAUDE_*, an image-provider error, TEXT_DOES_NOT_FIT, CONCEPT_FAILED).
  */
-export async function produceConceptDesign({ pub, snapshotData, liveProfile, recent, provider, logo = null, quality = 'medium', onStage = null, format }) {
+/**
+ * The person's request (Regenerate design with a description), interpreted once into style changes + the picture part (designRequest.js).
+ * Returns the input with `userChanges` set (or unchanged when there is no request or the interpretation failed).
+ */
+export async function withDesignRequest(input, brand) {
+  if (!input?.userRequest || input.userChanges !== undefined) return input;
+  const { changes } = await interpretDesignRequest({ request: input.userRequest, brand });
+  return changes ? { ...input, userChanges: changes } : input;
+}
+
+export async function produceConceptDesign({ pub, snapshotData, liveProfile, recent, provider, logo = null, quality = 'medium', onStage = null, format, request = null }) {
   // ONE image: a carousel is made by conceptStudioService.startConceptCarousel (the format is resolved before this is called)
   if (format !== 'single') throw Object.assign(new Error(`produceConceptDesign makes one image, not ${format}`), { code: 'DESIGN_FORMAT_INVALID' });
   const brand = await withBrandFonts(conceptBrand(snapshotData, liveProfile), liveProfile);
-  const approved = approvedText(await approvalFor(pub));
-  const run = await generateConceptOptions({ input: conceptInput(pub, snapshotData, recent, { format, approved }), count: 1, provider, brand, logo, shape: 'portrait', quality, onStage });
+  const approved = await approvedTextFor(pub);
+  const input = await withDesignRequest(conceptInput(pub, snapshotData, recent, { format, approved, request }), brand);
+  const run = await generateConceptOptions({ input, count: 1, provider, brand, logo, shape: 'portrait', quality, onStage });
   const option = run.options[0];
   if (option?.cause && typeof option.cause === 'object') { option.cause.costUsd = run.costUsd; throw option.cause; }
   if (!option || option.error) {
     throw Object.assign(new Error('concept failed'), { code: option?.error?.code || 'CONCEPT_FAILED', reason: option?.error?.reason || null, costUsd: run.costUsd, photoStep: option?.error?.photoStep || false });
   }
-  return { png: option.png, option, run, brand };
+  return { png: option.png, option, run, brand, requestSummary: input.userChanges?.summary || null };
 }
 
 const round4 = (n) => Math.round((n || 0) * 10_000) / 10_000;

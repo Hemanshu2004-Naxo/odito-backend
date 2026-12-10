@@ -183,7 +183,21 @@ export function validRawCalendarItem(slot, overrides = {}) {
     hookRef: slot.index % 6,
     onCreativeText: '',
     slideTexts: overrides.format === 'carousel' ? ['Brush for two minutes', 'Use a soft brush', 'Replace it every three months'] : [],
-    creativeDirection: 'Clean, bright photo of the clinic',
+    // the picture is planned as a scene + style; Odito writes the creative direction from it (calendar/creativeDirection.js)
+    scene: { object: 'a toothbrush', action: 'tilts at an angle as soft bristles sweep along the gum line', setting: 'beside a bright bathroom sink' },
+    pictureStyle: 'photo',
+    // the design plan (calendar/designPlan.js): no extra printed words by default; a carousel has one scene per point slide + the last slide
+    template: 'A',
+    accentWords: [],
+    callouts: [],
+    badge: '',
+    subline: '',
+    slideScenes: overrides.format === 'carousel' ? [
+      { object: 'a sand timer', action: 'runs beside a toothbrush as foam builds on its bristles', setting: 'on a bathroom shelf' },
+      { object: 'a soft-bristle toothbrush', action: 'bends gently against a large model tooth', setting: 'on a white counter' },
+      { object: 'a worn toothbrush', action: 'lies next to a fresh new one while a calendar page turns over', setting: 'beside a bathroom sink' },
+      { object: 'a phone', action: 'shows a bookmark icon glowing as a thumb taps save', setting: 'held over a bathroom counter' },
+    ] : [],
     contentBrief: 'Explain one simple habit in plain language.',
     captionDirection: 'Warm, plain language, one clear takeaway.',
     primaryCta: 'Save this',

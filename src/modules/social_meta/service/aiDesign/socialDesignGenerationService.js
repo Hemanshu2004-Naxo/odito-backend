@@ -20,6 +20,7 @@ import { buildDesignRequest, DESIGN_PROMPT_VERSION } from './designBrief.js';
 import { produceWithPhotoFallback } from './designProducer.js';
 import { conceptPipelineActive, conceptFallbackAllowed, produceConceptDesign, conceptRecordFields, recentConcepts, PIPELINE } from './concept/conceptDesign.js';
 import { imageCostUsd } from './concept/conceptConfig.js';
+import { produceReferenceDesign } from './concept/referenceDesign.js';
 import { CREATIVE_TYPES } from './designStrategy.js';
 import { DESIGN_STALE_MS, PLATFORM_DESIGN, MAX_REFERENCE_IMAGES } from './designConfig.js';
 import { syncPlannedFormat } from './designFormatSync.js';
@@ -112,6 +113,8 @@ export function designFailureFor(error) {
   else if (code === 'AI_PROVIDER_FAILED' || code === 'AI_PROVIDER_MISCONFIGURED') key = code === 'AI_PROVIDER_MISCONFIGURED' ? 'DESIGN_IMAGE_MODEL_UNAVAILABLE' : 'DESIGN_IMAGE_FAILED';
   else if (PROVIDER_FAILURE_CODE[code]) key = PROVIDER_FAILURE_CODE[code];
   else if (DESIGN_FAILURE_MESSAGES[code]) key = code;
+  // Odito's own checks refused every brief: say so (not a generic "try again")
+  else if (code === 'BRIEF_INVALID' || code === 'IMAGE_PROMPT_CONFLICT') key = 'DESIGN_BRIEF_INVALID';
   else if (error?.provider === 'OPENAI' || error?.photoStep) key = 'DESIGN_IMAGE_FAILED';
   return { code: key, message: DESIGN_FAILURE_MESSAGES[key] };
 }
@@ -138,6 +141,8 @@ export function toApiGeneration(rec, { currentUrl = null } = {}) {
     // progress while generating (concept -> image -> text -> quality), the cost of the version once it is made
     stage: rec.status === 'generating' ? (rec.generation?.stage || null) : null,
     costUsd: rec.cost?.usd ?? null,
+    // the person's own description for this design (Regenerate design) and what Odito changed for it
+    request: rec.userRequest || rec.studio?.instruction || rec.userReference?.url ? { text: rec.userRequest || rec.studio?.instruction || null, summary: rec.userRequestSummary || null, referenceUrl: rec.userReference?.url || null, editedCurrent: !!rec.referenceBase?.storageKey } : null,
     startedAt: iso(rec.generation?.startedAt),
     finishedAt: iso(rec.generation?.finishedAt),
     failure: rec.status === 'failed' ? { code: rec.failure?.code || 'GENERATION_FAILED', message: rec.failure?.message || DESIGN_FAILURE_MESSAGES.GENERATION_FAILED, slide: rec.failure?.slide || null } : null,
@@ -211,6 +216,44 @@ export async function getDesignGenerationStatus(projectId, { publicationId, gene
 
 // ── starting a generation ────────────────────────────────────────────────────
 
+/**
+ * When the post's CURRENT design was built from a reference image (and is still the post's image), a follow-up change edits it:
+ * returns { userReference, referenceBase } - the same reference file and the current design file - or null. A design replaced since
+ * (uploaded, another generation) is not carried.
+ */
+export async function referenceCarryOver(pub) {
+  const prev = await SocialDesignGeneration.findOne({
+    publication_id: pub._id, project_id: pub.project_id, status: 'ready', 'result.designVersion': pub.designVersion, 'userReference.storageKey': { $type: 'string' },
+  }).sort({ createdAt: -1 }).lean();
+  const url = prev?.result?.mediaUrl || null;
+  if (!url || (pub.media || [])[0]?.url !== url) return null;
+  const filename = url.split('/').pop();
+  return {
+    userReference: { url: prev.userReference.url, storageKey: prev.userReference.storageKey },
+    referenceBase: { url, storageKey: `${String(pub.project_id)}/${filename}` },
+  };
+}
+
+/** The largest reference image accepted (decoded bytes), and the data-URL form it must arrive in. */
+export const MAX_REFERENCE_BYTES = 10 * 1024 * 1024;
+const REFERENCE_DATA_URL = /^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=\s]+)$/;
+
+/**
+ * The person's reference image (Regenerate design), sent as a data URL. Decoded, bounded, re-encoded as a fresh JPEG without metadata
+ * (prepareReferenceImage): nothing of the upload is kept as it came. Returns { ok, reference: { buffer, mimeType } | null, message? }.
+ */
+export async function referenceImageOf(value) {
+  if (value === undefined || value === null || value === '') return { ok: true, reference: null };
+  if (typeof value !== 'string' || value.length > Math.ceil(MAX_REFERENCE_BYTES * 1.4)) return { ok: false, message: 'The reference image must be a JPG, PNG or WebP of at most 10 MB.' };
+  const m = REFERENCE_DATA_URL.exec(value);
+  if (!m) return { ok: false, message: 'The reference image must be a JPG, PNG or WebP of at most 10 MB.' };
+  const bytes = Buffer.from(m[2].replace(/\s/g, ''), 'base64');
+  if (!bytes.length || bytes.length > MAX_REFERENCE_BYTES) return { ok: false, message: 'The reference image must be a JPG, PNG or WebP of at most 10 MB.' };
+  const prepared = await prepareReferenceImage(bytes);
+  if (!prepared) return { ok: false, message: 'That file could not be read as an image. Upload a JPG, PNG or WebP.' };
+  return { ok: true, reference: prepared };
+}
+
 export const DESIGNABLE_STATES = ['content_approved', 'design_review', 'design_approved'];
 
 export async function activeAccountFor(projectId, platform) {
@@ -231,6 +274,8 @@ export async function startDesignGeneration(projectId, userId, input = {}, { now
 
   if (typeof publicationId !== 'string' || !mongoose.Types.ObjectId.isValid(publicationId)) return fail('INVALID_PUBLICATION', 'publicationId is required.');
   if (!Number.isInteger(contentVersion) || contentVersion < 1) return fail('INVALID_VERSION', 'contentVersion (the content version you are designing for) is required.');
+  const ref = await referenceImageOf(input?.referenceImage);
+  if (!ref.ok) return fail('INVALID_REFERENCE', ref.message);
 
   // The publication must belong to THIS project; another project's id is simply "not found".
   const pub = await SocialPublication.findOne({ _id: toId(publicationId), project_id: toId(projectId) }).lean();
@@ -252,9 +297,14 @@ export async function startDesignGeneration(projectId, userId, input = {}, { now
   const account = await activeAccountFor(projectId, pub.platform);
   if (pub.social_account_id && (!account || String(account._id) !== String(pub.social_account_id))) return fail('PLATFORM_NOT_CONNECTED', `Reconnect the ${pub.platform === 'facebook' ? 'Facebook Page' : 'Instagram account'} before generating a design for this post.`);
 
+  // A follow-up change (no new upload) to a design that was built from a reference EDITS that design, with the same reference
+  // (2026-12-09: "add oditoai.com below" after a reference design went back to the template design). dropReference starts over.
+  const carried = !ref.reference && input?.dropReference !== true ? await referenceCarryOver(pub) : null;
+
   // The image provider is required only by a design that carries an AI photograph. A design made entirely by Odito's own composition does not call it.
   const provider = getProvider();
-  if (!provider.isAvailable() && (await designNeedsProvider(pub))) {
+  // a design from a reference image is drawn whole by the image model: it always needs the provider
+  if (!provider.isAvailable() && (ref.reference || carried || (await designNeedsProvider(pub)))) {
     LoggerUtil.warn(`${EVENT} design_generation_rejected`, { event: 'design_generation_rejected', projectId: String(projectId), publicationId, reason: 'provider_unavailable' });
     return fail('AI_UNAVAILABLE', DESIGN_FAILURE_MESSAGES.AI_UNAVAILABLE);
   }
@@ -263,12 +313,27 @@ export async function startDesignGeneration(projectId, userId, input = {}, { now
   const running = await SocialDesignGeneration.findOne({ publication_id: pub._id, active: true }).lean();
   if (running) return { success: true, started: false, alreadyRunning: true, generation: toApiGeneration(running) };
 
+  // the reference image is stored in the project's own media storage (the run reads it back; the design panel shows it)
+  let userReference = carried ? carried.userReference : null;
+  const referenceBase = carried ? carried.referenceBase : null;
+  const uploadedNow = !!ref.reference;
+  if (ref.reference) {
+    try {
+      const saved = await mediaStorageService.upload({ buffer: ref.reference.buffer, projectId: String(pub.project_id), extension: '.jpg' });
+      userReference = { url: saved.url, storageKey: `${String(pub.project_id)}/${saved.filename}` };
+    } catch {
+      return fail('STORAGE_FAILED', 'The reference image could not be saved. Please try again.');
+    }
+  }
+
   const lockedBy = `${INSTANCE}:${crypto.randomUUID()}`;
   let rec;
   try {
     rec = await SocialDesignGeneration.create({
       project_id: toId(projectId),
       publication_id: pub._id,
+      ...(userReference ? { userReference } : {}),
+      ...(referenceBase ? { referenceBase } : {}),
       status: 'generating',
       active: true,
       platform: pub.platform,
@@ -281,8 +346,11 @@ export async function startDesignGeneration(projectId, userId, input = {}, { now
       size: PLATFORM_DESIGN[pub.platform].size,
       generation: { startedAt: now, lockedBy, promptVersion: DESIGN_PROMPT_VERSION },
       requestedBy: userId || null,
+      userRequest: typeof input?.instruction === 'string' && input.instruction ? input.instruction.slice(0, 1000) : null,
     });
   } catch (error) {
+    // only a file uploaded by THIS request is removed (a carried-over reference belongs to the earlier version too)
+    if (userReference && uploadedNow) await mediaStorageService.deleteByKey(userReference.storageKey, { projectId: String(pub.project_id) }).catch(() => {});
     if (error?.code !== 11000) throw error;
     const existing = await SocialDesignGeneration.findOne({ publication_id: pub._id, active: true }).lean();
     return { success: true, started: false, alreadyRunning: true, generation: existing ? toApiGeneration(existing) : null };
@@ -441,15 +509,43 @@ export async function runDesignGeneration(generationId, lockedBy, userId = null)
     //     If the concept cannot be made (brief, image or fit), the post gets the rule-based design below, and the log says why.
     let concept = null;
     let conceptFailure = null;
-    if (!assets.references.length && getProvider()?.isAvailable?.() && conceptPipelineActive({ imageProviderOverridden: !!_providerOverride })) {
+    // 3-ref. The person uploaded a reference image: the image model draws the whole poster from it (referenceDesign.js). A failure here
+    //        fails the run (the current design stays) - it never falls back to a template design that ignores the reference.
+    const referenceBytes = rec.userReference?.storageKey ? await mediaStorageService.readByKey(rec.userReference.storageKey, { projectId: String(rec.project_id) }) : null;
+    if (rec.userReference?.storageKey && !referenceBytes) throw Object.assign(new Error('reference missing'), { code: 'GENERATION_FAILED' });
+    // a follow-up change: the current design (built from the reference) is edited, not redrawn from scratch
+    const baseBytes = referenceBytes && rec.referenceBase?.storageKey ? await mediaStorageService.readByKey(rec.referenceBase.storageKey, { projectId: String(rec.project_id) }) : null;
+    // the words of the design being edited (kept exactly: a follow-up never rewrites the headline)
+    const baseRec = baseBytes ? await SocialDesignGeneration.findOne({ publication_id: rec.publication_id, project_id: rec.project_id, 'result.mediaUrl': rec.referenceBase.url }).select('creative.concept').lean() : null;
+    const previous = baseRec?.creative?.concept?.hook_headline ? { headline: baseRec.creative.concept.hook_headline, subline: baseRec.creative.concept.subline || '', bigIdea: baseRec.creative.concept.big_idea || '' } : null;
+    if (referenceBytes) {
+      const made = await produceReferenceDesign({
+        pub, snapshotData: context.snapshotData, liveProfile: context.liveProfile, provider: getProvider(), logo: assets.logo,
+        reference: { buffer: referenceBytes, mimeType: 'image/jpeg' }, request: rec.userRequest || null,
+        current: baseBytes ? await prepareReferenceImage(baseBytes) : null, previous,
+        onStage: (stage) => SocialDesignGeneration.updateOne(lock, { $set: { 'generation.stage': stage } }),
+      });
+      const fields = conceptRecordFields(made);
+      fields.creative.label = baseBytes ? 'Your reference design, changed' : 'Built from your reference image';
+      fields.creative.image.referenceImages = 1;
+      concept = { ...made, fields };
+      await SocialDesignGeneration.updateOne(lock, { $set: { userRequestSummary: made.requestSummary.slice(0, 300) } });
+      const imageCalls = made.option.calls.filter((c) => c.kind === 'image');
+      providerResult = {
+        model: made.option.image?.model || null, attempts: imageCalls.length || 1, durationMs: made.option.durationMs,
+        usage: { inputTokens: imageCalls.reduce((s, c) => s + (c.usage?.inputTokens || 0), 0), outputTokens: imageCalls.reduce((s, c) => s + (c.usage?.outputTokens || 0), 0) },
+      };
+      LoggerUtil.info(`${EVENT} design_reference_ready`, { event: 'design_reference_ready', ...ids, qcScore: made.option.qc.score, qcPassed: made.option.qc.passed, attempts: made.option.attempts.length, imageModel: made.option.image?.model || null, costUsd: fields.cost.usd });
+    } else if (!assets.references.length && getProvider()?.isAvailable?.() && conceptPipelineActive({ imageProviderOverridden: !!_providerOverride })) {
       try {
         const recentRecords = await SocialDesignGeneration.find({ project_id: rec.project_id, status: 'ready', 'creative.pipeline': PIPELINE.CONCEPT }).sort({ createdAt: -1 }).limit(5).select('creative.concept').lean();
         const made = await produceConceptDesign({
           pub, snapshotData: context.snapshotData, liveProfile: context.liveProfile, recent: recentConcepts(recentRecords), provider: getProvider(), logo: assets.logo, // this path makes ONE image: a carousel is started by conceptStudioService.startPostDesign, where the format is resolved
-          format: 'single',
+          format: 'single', request: rec.userRequest || null,
           onStage: (stage) => SocialDesignGeneration.updateOne(lock, { $set: { 'generation.stage': stage } }),
         });
         concept = { ...made, fields: conceptRecordFields(made) };
+        if (made.requestSummary) await SocialDesignGeneration.updateOne(lock, { $set: { userRequestSummary: made.requestSummary.slice(0, 300) } });
         const imageCalls = made.option.calls.filter((c) => c.kind === 'image');
         providerResult = {
           model: made.option.image?.model || null, attempts: imageCalls.length || 1, durationMs: made.option.durationMs,
@@ -574,7 +670,7 @@ export async function runDesignGeneration(generationId, lockedBy, userId = null)
       },
     );
     // technical detail goes to the server log as a CODE only (never a provider message that could echo a key or prompt)
-    LoggerUtil.error(`${EVENT} design_generation_failed`, { event: 'design_generation_failed', ...ids, failureCode: failure.code, providerCode: error?.code || null, reason: error?.reason || null, durationMs: Date.now() - started });
+    LoggerUtil.error(`${EVENT} design_generation_failed`, { event: 'design_generation_failed', ...ids, failureCode: failure.code, providerCode: error?.code || null, reason: error?.reason || null, briefErrors: Array.isArray(error?.errors) ? error.errors.slice(0, 8) : null, durationMs: Date.now() - started });
     return null;
   }
 }

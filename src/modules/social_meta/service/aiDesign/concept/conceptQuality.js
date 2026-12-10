@@ -2,6 +2,7 @@ import sharp from 'sharp';
 import claudeStrategyProvider from '../../aiStrategy/claudeStrategyProvider.js';
 import { MAX_WORDS_PER_IMAGE, QC_PASS_SCORE, CONCEPT_TEXT_MODEL, CONCEPT_TIMEOUT_MS } from './conceptConfig.js';
 import { unsupportedClaims, awkwardHeadline } from './creativeBrief.js';
+import { MAX_POSTER_WORDS } from './posterConfig.js';
 
 /**
  * The QUALITY CHECK of a finished concept design, before anyone sees it. Two halves:
@@ -19,6 +20,8 @@ const words = (s) => String(s || '').trim().split(/\s+/).filter(Boolean);
 
 /** Every word drawn on the image (what the renderer reports, else the brief). */
 export function imageText(brief, report = null) {
+  // a POSTER: the headline plus exactly the extra words the template drew (callouts, CTA, icon labels, website) - its report lists them
+  if (report?.poster) return [brief.hook_headline, ...(report.poster.words || [])].filter(Boolean).join(' \n ');
   const drawn = report ? new Set((report.texts || []).map((t) => t.label)) : null;
   const has = (label) => !drawn || drawn.has(label);
   return [has('kicker') && brief.kicker, has('headline') && brief.hook_headline, has('subline') && brief.subline, has('cta') && brief.cta, ...(has('label') ? [...(brief.labels || []), ...(brief.image_labels || []).map((l) => l.text)] : [])].filter(Boolean).join(' \n ');
@@ -29,7 +32,9 @@ export function deterministicChecks({ brief, report, caption, facts }) {
   const problems = [];
   const text = imageText(brief, report);
   const wordCount = words(text.replace(/→/g, '')).length;
-  if (wordCount > MAX_WORDS_PER_IMAGE) problems.push(`${wordCount} words on the image (max ${MAX_WORDS_PER_IMAGE})`);
+  // a poster carries more words than a photo with a headline (callouts, CTA, website), all from the business's own text
+  const maxWords = report?.poster ? MAX_POSTER_WORDS : MAX_WORDS_PER_IMAGE;
+  if (wordCount > maxWords) problems.push(`${wordCount} words on the image (max ${maxWords})`);
   const claims = unsupportedClaims(text, `${caption}\n${facts || ''}`);
   if (claims.length) problems.push(`not supported by the caption or facts: ${claims.join(', ')}`);
   for (const t of report?.texts || []) {
@@ -79,11 +84,40 @@ let providerOverride = null;
 /** Test seam: substitute the vision provider (same generateStructured contract). */
 export const setQualityProviderOverride = (p) => { providerOverride = p || null; };
 
+const QC_FLAGS = ['cut_off_text', 'text_over_busy_area', 'mixed_styles', 'headline_awkward', 'looks_stock_or_template', 'readable_at_phone_size', 'matches_big_idea', 'supports_message', 'on_brand'];
+const QC_LISTS = ['spelling_errors', 'invented_facts', 'unclear_symbols', 'ai_artifacts', 'issues'];
+const EMPTY_ANSWER = /^\s*(none|no|nothing|n\/?a|false|null|-|\[\s*\])?\s*\.?\s*$/i;
+
+/**
+ * The tool reply read strictly. A flag counts only when it is really `true` (or the string "true"); "false", "no", a sentence or a
+ * missing field is NOT a problem - before, `!!"false"` was true and hard-failed good designs. A flag that is not a clear true/false
+ * becomes null (unknown), so `supports_message === false` checks stay exact. A list that came back as a string: "none"-like = [],
+ * any other text = one entry. The score: an integer 0-10 (a numeric string is accepted), else null.
+ */
+export function normalizeQcVisual(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = { ...raw };
+  for (const k of QC_FLAGS) {
+    const v = raw[k];
+    out[k] = v === true || (typeof v === 'string' && v.trim().toLowerCase() === 'true') ? true : v === false || (typeof v === 'string' && v.trim().toLowerCase() === 'false') ? false : null;
+  }
+  for (const k of QC_LISTS) {
+    const v = raw[k];
+    out[k] = Array.isArray(v) ? v.filter((x) => typeof x === 'string' ? !EMPTY_ANSWER.test(x) : x != null) : typeof v === 'string' && !EMPTY_ANSWER.test(v) ? [v.trim()] : [];
+  }
+  const sr = raw.sensitive_reading;
+  out.sensitive_reading = (Array.isArray(sr) ? sr : typeof sr === 'string' && !EMPTY_ANSWER.test(sr) ? [sr] : [])
+    .filter((s) => (typeof s === 'string' ? !EMPTY_ANSWER.test(s) : s && typeof s.reading === 'string' && !EMPTY_ANSWER.test(s.reading)));
+  const n = typeof raw.score === 'string' && /^\s*\d+\s*$/.test(raw.score) ? Number(raw.score) : raw.score;
+  out.score = Number.isInteger(n) && n >= 0 && n <= 10 ? n : null;
+  return out;
+}
+
 /**
  * The full check. `png` = the rendered design. Returns { score, passed, checks, issues, deterministic, call }.
  * When the visual check is unavailable the deterministic result stands alone (score null, passed decided by it).
  */
-export async function checkDesignQuality({ png, brief, report, caption, facts, brand, context = '', extraExpected = [] }) {
+export async function checkDesignQuality({ png, brief, report, caption, facts, brand, context = '', extraExpected = [], drawnByModel = false }) {
   const det = deterministicChecks({ brief, report, caption, facts });
   let visual = null;
   let call = null;
@@ -95,7 +129,10 @@ export async function checkDesignQuality({ png, brief, report, caption, facts, b
         { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpeg.toString('base64') } },
         { type: 'text', text: [
           `Big idea of this design: ${brief.big_idea}`,
-          `The text that should be on it (and nothing else besides the brand name "${brand?.name || ''}" in the top-left corner${extraExpected.length ? `, and ${extraExpected.map((e) => `"${e}"`).join(', ')}` : ''}): ${imageText(brief, report).replace(/\n/g, ' ')}`,
+          // a poster drawn WHOLE by the image model from the person's reference design (referenceDesign.js)
+          ...(drawnByModel ? ['This is a complete POSTER drawn by an image model to follow a reference design the business chose: its layout, panels, shapes and typography are the design, not a style mix and not a stock / template look. Only the logo in the bottom-right corner was added afterwards. Judge the picture for artifacts, and every word for exact spelling.'] : []),
+          ...(report?.poster && !drawnByModel ? ['This is a designed POSTER: Odito draws the logo, the headline (key words in a highlight box or accent colour), callout pills, number badges, icons, a CTA button and the website around ONE picture. Those graphic elements are the design, not a style mix and not a stock / template look; judge the PICTURE for style and artifacts, and the whole for hierarchy and readability.'] : []),
+          `The text that should be on it (and nothing else besides the brand name "${brand?.name || ''}" ${report?.poster ? 'as the logo or wordmark' : 'in the top-left corner'}${extraExpected.length ? `, and ${extraExpected.map((e) => `"${e}"`).join(', ')}` : ''}): ${imageText(brief, report).replace(/\n/g, ' ')}`,
           ...(context ? [context] : []),
           `Visual style asked for: ${brief.visual_style || 'not stated'} (one style only).`,
           'The renderer measured the contrast of every text (WCAG AA) and adds a plate or scrim where the pixels need one; judge readability as you see it, and do not count those plates or scrims as a style mix. Judge the design itself - do not penalise small departures from scene details of the brief (lighting direction, props) when the idea still reads.',
@@ -107,8 +144,8 @@ export async function checkDesignQuality({ png, brief, report, caption, facts, b
       tool: { name: QC_TOOL, description: 'Report the quality check. Call this exactly once.', schema: qcToolSchema() },
       model: CONCEPT_TEXT_MODEL, maxTokens: 1500, timeoutMs: CONCEPT_TIMEOUT_MS, retries: 1,
     });
-    visual = res.parsed;
-    call = { step: 'quality_check', model: res.model, usage: res.usage, durationMs: res.durationMs };
+    visual = normalizeQcVisual(res.parsed);
+    call ={ step: 'quality_check', model: res.model, usage: res.usage, durationMs: res.durationMs };
   } catch (error) {
     call = { step: 'quality_check', model: CONCEPT_TEXT_MODEL, usage: { inputTokens: 0, outputTokens: 0 }, failed: error?.code || 'error' };
   }

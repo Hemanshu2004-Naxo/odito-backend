@@ -9,6 +9,7 @@ import { attemptRecord, flattenAttempts, describeProviderFailure } from '../aiSt
 import { buildCalendarToolSchema, validateCalendarBatch, applyVariety, varietyCarryFromItems } from './calendarOutputSchema.js';
 import { buildSystemPrompt, buildUserPrompt } from './calendarPromptBuilder.js';
 import { strategyConformance } from './calendarPlanner.js';
+import { v5ItemDocument, runV5Posts } from './v5/postDetailRun.js';
 import {
   getProvider, planSlots, seedForCalendar, buildPlanningContext, finalizeItem, chunk, planSummaryOf, calendarFailureFor, CALENDAR_FAILURE_MESSAGES, MAX_REPAIR_FEEDBACK, toId, fail,
 } from './calendarPlanningContext.js';
@@ -124,6 +125,7 @@ function itemDocument(it, doc, strategyDoc) {
     onCreativeText: it.onCreativeText,
     slideTexts: it.slideTexts || [],
     creativeDirection: it.creativeDirection,
+    designPlan: it.designPlan || undefined,
     contentBrief: it.contentBrief,
     captionDirection: it.captionDirection,
     primaryCta: it.primaryCta,
@@ -148,7 +150,7 @@ function itemDocument(it, doc, strategyDoc) {
 export async function saveBatch(items, doc, strategyDoc) {
   try {
     await SocialContentCalendarItem.bulkWrite(
-      items.map((it) => ({ updateOne: { filter: { calendar_id: doc._id, slot: it.slot }, update: { $setOnInsert: itemDocument(it, doc, strategyDoc) }, upsert: true } })),
+      items.map((it) => ({ updateOne: { filter: { calendar_id: doc._id, slot: it.slot }, update: { $setOnInsert: (doc.engine === 'v5' ? v5ItemDocument : itemDocument)(it, doc, strategyDoc) }, upsert: true } })),
       { ordered: false },
     );
   } catch (error) {
@@ -195,6 +197,17 @@ async function execute(doc, lock, heartbeat) {
   };
 
   try {
+    // Calendar v5: one post per approved month plan row (v5/postDetailRun.js). Same lease, quota, partial/resume and ready step.
+    if (doc.engine === 'v5') {
+      const v5 = await runV5Posts(doc, {
+        lock, checkpoint, rejected,
+        save: (items, strategyDocument) => saveBatch(items, doc, strategyDocument),
+        // a post that was refused or failed is not saved, so its spend is carried by settle(); saved posts add their own usage
+        account: (spent) => { attempts += spent.attempts || 0; usage.inputTokens += spent.inputTokens || 0; usage.outputTokens += spent.outputTokens || 0; model = spent.model || model; },
+      });
+      return await finishReady(doc, lock, { ...v5, strategy: null, started, rejected, checkpoint });
+    }
+
     const strategyDoc = await SocialAIStrategy.findOne({ _id: doc.strategy.id, project_id: doc.project_id }).lean();
     if (!strategyDoc?.strategy || !strategyDoc.profileSnapshot?.data) throw coded('GENERATION_FAILED', 'strategy missing');
     const ctx = await buildPlanningContext(strategyDoc, doc.project_id);
@@ -243,30 +256,48 @@ async function execute(doc, lock, heartbeat) {
     for (let b = 0; b < batches.length; b += 1) {
       await checkpoint();
       const batchSlots = batches[b];
-      let validated = null;
+      // A short answer is not a wrong one: real runs (2026-12-08) returned 1 of 4 posts twice and lost the whole calendar. Posts that pass
+      // every check are KEPT and only the missing slots are asked for again; that progress does not use up a repair attempt (each such call
+      // plans at least one more slot, so the loop still ends). Anything else wrong is a failed attempt, as before.
+      let pending = batchSlots;
+      const accepted = [];
       let feedback = [];
-      for (let i = 0; i <= CALENDAR_MAX_REPAIR_ATTEMPTS && !validated; i += 1) {
+      let failures = 0;
+      let call = 0;
+      while (pending.length && failures <= CALENDAR_MAX_REPAIR_ATTEMPTS) {
+        call += 1;
+        const plannedNow = accepted.length ? { ...planned, topics: [...planned.topics, ...accepted.map((it) => it.topic.toLowerCase())] } : planned;
         const user = buildUserPrompt({
-          snapshotData: ctx.snapshotData, strategy: ctx.strategy, config: doc.config, slots: batchSlots, progress: { batch: completedBefore + b + 1, batches: totalBatches },
-          planned, catalog: { services: ctx.catalogEntries.services, products: ctx.catalogEntries.products }, prohibitedPhrases: ctx.prohibitedPhrases, repairFeedback: feedback,
+          snapshotData: ctx.snapshotData, strategy: ctx.strategy, config: doc.config, slots: pending, progress: { batch: completedBefore + b + 1, batches: totalBatches },
+          planned: plannedNow, catalog: { services: ctx.catalogEntries.services, products: ctx.catalogEntries.products }, prohibitedPhrases: ctx.prohibitedPhrases, repairFeedback: feedback,
         });
         // eslint-disable-next-line no-await-in-loop
-        const result = await provider.generateCalendarPlan({ system, user, schema });
+        const result = await provider.generateCalendarPlan({ system, user, schema: schemaFor(schema, pending.length) });
         attempts += result.attempts || 1;
         usage.inputTokens += result.usage?.inputTokens || 0;
         usage.outputTokens += result.usage?.outputTokens || 0;
         model = result.model || model;
-        const check = validateCalendarBatch(result.parsed, {
-          slots: batchSlots, selectedPlatforms: doc.config.platforms, strategy: ctx.strategy, catalog: ctx.catalog,
-          prohibitedPhrases: ctx.prohibitedPhrases, allowedFactsText: ctx.allowedFactsText, usedTopics: new Set(planned.topics),
+        const checkCtx = (slotsNow) => ({
+          slots: slotsNow, selectedPlatforms: doc.config.platforms, strategy: ctx.strategy, catalog: ctx.catalog,
+          prohibitedPhrases: ctx.prohibitedPhrases, allowedFactsText: ctx.allowedFactsText, usedTopics: new Set(plannedNow.topics), allowFlat: ctx.allowFlat === true,
+          // picture advice (cliché, generic prop, writing...) sends a post back once; any later answer is accepted, so taste never stops a run
+          lenientScenes: call > 1,
         });
-        if (check.ok) validated = check;
-        else {
+        const check = validateCalendarBatch(result.parsed, checkCtx(pending));
+        if (check.ok) { accepted.push(...check.items); pending = []; break; }
+        rejected.push({ ...attemptRecord({ attempt: call, errors: check.errors, outputTokens: result.usage?.outputTokens || 0 }), batch: completedBefore + b + 1 });
+        const partial = keepReturnedPosts(result.parsed, pending, checkCtx);
+        if (partial) {
+          accepted.push(...partial.items);
+          pending = pending.filter((s) => !partial.slots.has(s.index));
+          feedback = [];
+        } else {
+          failures += 1;
           feedback = check.errors.slice(0, MAX_REPAIR_FEEDBACK);
-          rejected.push({ ...attemptRecord({ attempt: i + 1, errors: check.errors, outputTokens: result.usage?.outputTokens || 0 }), batch: completedBefore + b + 1 });
         }
       }
-      if (!validated) throw Object.assign(new Error('CALENDAR_INVALID'), { code: 'CALENDAR_INVALID', validation: rejected });
+      if (pending.length) throw Object.assign(new Error('CALENDAR_INVALID'), { code: 'CALENDAR_INVALID', validation: rejected });
+      const validated = { items: accepted };
 
       // variety continues from the previous batch (same result as one pass over the whole calendar), then the server-owned finishing
       const varied = applyVariety(validated.items.sort((a, c) => a.slot - c.slot), { serviceCount: ctx.catalog.services.size, productCount: ctx.catalog.products.size, total: slots.length, carry });
@@ -290,50 +321,91 @@ async function execute(doc, lock, heartbeat) {
       if (!progressed.matchedCount) throw coded('LOCK_LOST');
     }
 
-    // Every slot saved? Then the calendar is ready: the summary is computed from the items, and "ready" is a conditional update by lock owner.
-    const items = await SocialContentCalendarItem.find({ calendar_id: calendarId, slot: { $type: 'number' } }).select('slot contentDate contentPillar platforms').lean();
-    if (items.length !== slots.length) throw coded('GENERATION_INCOMPLETE', `expected ${slots.length} posts, found ${items.length}`);
-    // The plan is enforced in code, not trusted to the prompt: every saved post must sit on its planned date and platform(s), and the whole
-    // calendar must follow the strategy's posting days and platform split. A calendar that does not is never shown as ready.
-    const bySlot = new Map(slots.map((s) => [s.index, s]));
-    const drifted = items.filter((it) => {
-      const s = bySlot.get(it.slot);
-      return !s || s.date !== it.contentDate || (s.platforms && (s.platforms.length !== it.platforms.length || s.platforms.some((p) => !it.platforms.includes(p))));
-    });
-    if (drifted.length) throw coded('GENERATION_FAILED', `${drifted.length} saved posts do not match the planned dates or platforms`);
-    const conformance = strategyConformance(items.map((it) => ({ date: it.contentDate, platforms: it.platforms })), { config: doc.config, strategy: ctx.strategy });
-    if (!conformance.follows) throw coded('GENERATION_FAILED', `calendar does not follow the strategy: ${conformance.issues.map((i) => i.code).join(', ')}`);
-    const summary = planSummaryOf(items, distribution);
-    await checkpoint();
-    const finishedAt = new Date();
-    const ready = await SocialContentCalendar.findOneAndUpdate(lock, {
-      $set: {
-        status: 'ready',
-        'plan.totalItems': summary.totalItems,
-        'plan.pillarDistribution': summary.pillarDistribution,
-        'plan.platformCounts': summary.platformCounts,
-        'generation.finishedAt': finishedAt,
-        'generation.progress.plannedPosts': items.length,
-        'generation.lease.expiresAt': null,
-        'generation.retry': { code: null, at: null },
-        'generation.durationMs': (doc.generation?.durationMs || 0) + (Date.now() - started),
-        failure: { code: null, message: null, at: null },
-      },
-    }, { new: true }).lean();
-    if (!ready) throw coded('LOCK_LOST');
-
-    await settleQuietly(calendarId); // what this run produced is committed to the usage ledger; the reservation is released
-    // The previous ready version is kept as history (never deleted here); very old history is pruned.
-    await SocialContentCalendar.updateMany({ project_id: doc.project_id, status: 'ready', version: { $lt: ready.version } }, { $set: { status: 'archived' } });
-    await pruneHistory(doc.project_id);
-    recordRunOutcome('ready', Date.now() - started);
-    LoggerUtil.info('[SOCIAL_CALENDAR] Calendar ready', { projectId: String(doc.project_id), calendarId: String(calendarId), runId: lock['generation.lockedBy'], version: ready.version, items: items.length, batches: ready.generation?.batches, runAttempts: ready.generation?.runAttempts, durationMs: Date.now() - started, repairedAfter: rejected.length ? flattenAttempts(rejected) : undefined });
-    return ready;
+    return await finishReady(doc, lock, { slots, distribution, strategy: ctx.strategy, started, rejected, checkpoint });
   } catch (error) {
     heartbeat.stop(); // a late tick must not renew the lease over the retry time (or the final state) that settle() writes
     await settle(doc, lock, error, { started, usage, attempts, model, rejected });
     return null;
   }
+}
+
+/** The tool schema for one call, saying how many posts this call must return (the batch shrinks when part of it is already planned). */
+export function schemaFor(schema, count) {
+  return {
+    ...schema,
+    properties: {
+      ...schema.properties,
+      items: { ...schema.properties.items, description: `Exactly ${count} item${count === 1 ? '' : 's'}: one per requested slot, each echoing its slot number. Do not stop early.` },
+    },
+  };
+}
+
+/**
+ * Part of a short answer: when the model returned posts for SOME of the pending slots (no duplicates, none outside them) and those posts
+ * pass every check on their own, they are kept. Returns { items, slots: Set<slotIndex> } or null.
+ */
+export function keepReturnedPosts(raw, pending, checkCtx) {
+  const list = raw && Array.isArray(raw.items) ? raw.items : null;
+  if (!list || !list.length || list.length >= pending.length) return null;
+  const wanted = new Set(pending.map((s) => s.index));
+  const seen = new Set();
+  for (const it of list) {
+    const slot = it && typeof it === 'object' ? it.slot : undefined;
+    if (!Number.isInteger(slot) || !wanted.has(slot) || seen.has(slot)) return null;
+    seen.add(slot);
+  }
+  const check = validateCalendarBatch({ items: list }, checkCtx(pending.filter((s) => seen.has(s.index))));
+  return check.ok ? { items: check.items, slots: seen } : null;
+}
+
+/**
+ * Every slot saved? Then the calendar is ready: shared by v4 and v5. `slots` are [{ index, date, platforms }]; `strategy` (v4 only) is
+ * what the calendar must conform to. Throws (handled by execute's settle) when the saved posts do not match the plan.
+ */
+async function finishReady(doc, lock, { slots, distribution, strategy, started, rejected, checkpoint }) {
+  const calendarId = doc._id;
+  // Every slot saved? Then the calendar is ready: the summary is computed from the items, and "ready" is a conditional update by lock owner.
+  const items = await SocialContentCalendarItem.find({ calendar_id: calendarId, slot: { $type: 'number' } }).select('slot contentDate contentPillar platforms').lean();
+  if (items.length !== slots.length) throw coded('GENERATION_INCOMPLETE', `expected ${slots.length} posts, found ${items.length}`);
+  // The plan is enforced in code, not trusted to the prompt: every saved post must sit on its planned date and platform(s), and the whole
+  // calendar must follow the strategy's posting days and platform split. A calendar that does not is never shown as ready.
+  const bySlot = new Map(slots.map((s) => [s.index, s]));
+  const drifted = items.filter((it) => {
+    const s = bySlot.get(it.slot);
+    return !s || s.date !== it.contentDate || (s.platforms && (s.platforms.length !== it.platforms.length || s.platforms.some((p) => !it.platforms.includes(p))));
+  });
+  if (drifted.length) throw coded('GENERATION_FAILED', `${drifted.length} saved posts do not match the planned dates or platforms`);
+  // (v5 skips this: its slots were made by the same planner for the approved month plan, and the person approved them; the drift check above still applies)
+  if (strategy) {
+    const conformance = strategyConformance(items.map((it) => ({ date: it.contentDate, platforms: it.platforms })), { config: doc.config, strategy });
+    if (!conformance.follows) throw coded('GENERATION_FAILED', `calendar does not follow the strategy: ${conformance.issues.map((i) => i.code).join(', ')}`);
+  }
+  const summary = planSummaryOf(items, distribution);
+  await checkpoint();
+  const finishedAt = new Date();
+  const ready = await SocialContentCalendar.findOneAndUpdate(lock, {
+    $set: {
+      status: 'ready',
+      'plan.totalItems': summary.totalItems,
+      'plan.pillarDistribution': summary.pillarDistribution,
+      'plan.platformCounts': summary.platformCounts,
+      'generation.finishedAt': finishedAt,
+      'generation.progress.plannedPosts': items.length,
+      'generation.lease.expiresAt': null,
+      'generation.retry': { code: null, at: null },
+      'generation.durationMs': (doc.generation?.durationMs || 0) + (Date.now() - started),
+      failure: { code: null, message: null, at: null },
+    },
+  }, { new: true }).lean();
+  if (!ready) throw coded('LOCK_LOST');
+
+  await settleQuietly(calendarId); // what this run produced is committed to the usage ledger; the reservation is released
+  // The previous ready version is kept as history (never deleted here); very old history is pruned.
+  await SocialContentCalendar.updateMany({ project_id: doc.project_id, status: 'ready', version: { $lt: ready.version } }, { $set: { status: 'archived' } });
+  await pruneHistory(doc.project_id);
+  recordRunOutcome('ready', Date.now() - started);
+  LoggerUtil.info('[SOCIAL_CALENDAR] Calendar ready', { projectId: String(doc.project_id), calendarId: String(calendarId), runId: lock['generation.lockedBy'], version: ready.version, items: items.length, batches: ready.generation?.batches, runAttempts: ready.generation?.runAttempts, durationMs: Date.now() - started, repairedAfter: rejected.length ? flattenAttempts(rejected) : undefined });
+  return ready;
 }
 
 /** What happens when a run stops: it is recoverable, retried later, or finished as partial / failed. Never throws. */

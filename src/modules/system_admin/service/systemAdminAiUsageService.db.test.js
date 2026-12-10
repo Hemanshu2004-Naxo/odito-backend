@@ -1,3 +1,4 @@
+import '../../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 /**
  * AI Usage aggregations on a THROWAWAY database (forced dbName, asserted; never odito_dev). Skipped without MongoDB.
  * Run: node --test src/modules/system_admin/service/systemAdminAiUsageService.db.test.js

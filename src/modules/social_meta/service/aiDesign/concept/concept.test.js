@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import sharp from 'sharp';
 
 import { validateConcepts, unsupportedClaims, setBriefProviderOverride, judgeHeadlines, awkwardHeadline } from './creativeBrief.js';
-import { captionPoints, validateCarousel, generateCarousel, withConcurrency, slideOfError } from './carousel.js';
+import { captionPoints, validateCarousel, generateCarousel, withConcurrency, slideOfError, reviseSlide } from './carousel.js';
 import { setQualityProviderOverride } from './conceptQuality.js';
 import { composeConcept } from './conceptLayouts.js';
 import { deterministicChecks, imageText } from './conceptQuality.js';
@@ -48,6 +48,25 @@ describe('creative brief validation', () => {
     assert.ok(check([concept({ hook_headline: 'This is a very long headline with far too many words' })]).errors.some((e) => /at most 8/.test(e)));
     assert.ok(check([concept({ hook_headline: 'Most agencies hit a growth ceiling.', headline_candidates: ['Most agencies hit a growth ceiling.', ...concept().headline_candidates.slice(1)] })]).errors.some((e) => /copied from the caption/.test(e)));
   });
+  test('2b: an APPROVED post: its words replace the headline, so the headline rules do not refuse them (copied from the caption, long, candidates)', () => {
+    // the real failure: approved cover text that is also in the caption was refused as "copied from the caption" on every attempt
+    const locked = 'Most agencies hit a growth ceiling, here are the signs to watch';
+    const r = check([concept({ hook_headline: locked, headline_candidates: [locked] })], { caption: `${CAPTION}\n${locked}`, lockedHeadline: locked });
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.concepts[0].hook_headline, locked);
+    // whatever headline the brief wrote is replaced by the approved words
+    const other = check([concept()], { lockedHeadline: locked });
+    assert.deepEqual(other.errors, []);
+    assert.equal(other.concepts[0].hook_headline, locked);
+    // the picture gets no labels: labels are dropped, and a comparison picture (which would need them) is refused with that reason
+    const labelled = check([concept({ image_labels: [{ text: 'Before', position: 'left' }, { text: 'After', position: 'right' }] })], { lockedHeadline: locked });
+    assert.deepEqual(labelled.concepts[0].image_labels, []);
+    const split = check([concept({ image_prompt: `${concept().image_prompt} A before and after split screen.` })], { lockedHeadline: locked });
+    assert.ok(split.errors.some((e) => /gets none - choose ONE literal scene/.test(e)), JSON.stringify(split.errors));
+    // the picture rules still apply
+    assert.ok(check([concept({ image_prompt: 'too short' })], { lockedHeadline: locked }).errors.some((e) => /image_prompt is too short/.test(e)));
+  });
+
   test('3: a figure or promise not in the caption/facts is rejected; one that is stated passes', () => {
     assert.ok(check([concept({ hook_headline: 'Grow 3x in 90 days.', headline_candidates: ['Grow 3x in 90 days.', ...concept().headline_candidates.slice(1)] })]).errors.some((e) => /not stated/.test(e)));
     assert.ok(unsupportedClaims('Guaranteed results', CAPTION).length > 0);
@@ -136,7 +155,7 @@ describe('step 3 review fixes', () => {
   test('15: sensitive metaphors are refused (a glass ceiling reads as discrimination); a prompt that rules one OUT is fine', () => {
     const glass = check([concept({ big_idea: 'A woman pressing against a glass ceiling.', image_prompt: `${concept().image_prompt} She presses both palms against a low glass ceiling.` })]);
     assert.ok(glass.errors.some((e) => /glass ceiling/.test(e) && /discrimination/.test(e)));
-    assert.ok(check([concept({ image_prompt: `${concept().image_prompt} Chains around the desk.` })]).errors.some((e) => /slavery/.test(e)));
+    assert.ok(check([concept({ image_prompt: `${concept().image_prompt} Shackles around the desk.` })]).errors.some((e) => /slavery/.test(e)));
     assert.deepEqual(check([concept({ image_prompt: `${concept().image_prompt} No glass ceiling, no flags.` })]).errors, []);
   });
   test('16: one style per image - an illustration with a blurred photo background is refused', () => {
@@ -216,6 +235,35 @@ describe('carousel', () => {
     const long = RAW(); long.points[1] = { ...long.points[1], headline: 'One small team is now stretched across far too many specialist services every week', headline_candidates: ['One small team is now stretched across far too many specialist services every week'] };
     assert.ok(validateCarousel(long, { caption: POST, points }).errors.some((e) => /at most 12/.test(e)));
   });
+  test('23b: an APPROVED carousel is judged on its pictures only (its words are printed as approved); the picture rules still apply', () => {
+    const points = captionPoints(POST);
+    // words that would be refused if the AI had written them: a headline copied from the caption, too long, no CTA
+    const raw = RAW();
+    raw.cta_slide = { ...raw.cta_slide, headline: 'Most agencies hit a growth ceiling.', headline_candidates: ['Most agencies hit a growth ceiling.'], cta: '' };
+    raw.points[1] = { ...raw.points[1], headline: 'One small team is now stretched across far too many specialist services every week', headline_candidates: [] };
+    assert.ok(validateCarousel(raw, { caption: POST, points }).errors.length > 0);
+    assert.deepEqual(validateCarousel(raw, { caption: POST, points, approved: true }).errors, []);
+    // a row of symbolic cards is still refused
+    const crowd = RAW(); crowd.points[0] = { ...crowd.points[0], image_prompt: `${crowd.points[0].image_prompt} Three plain white index cards on the desk.` };
+    assert.ok(validateCarousel(crowd, { caption: POST, points, approved: true }).errors.some((e) => /^point slide 1: .*symbolic objects/.test(e)));
+  });
+
+  test('23c: a slide that keeps breaking a picture rule falls back to a plain scene of the series world instead of failing the carousel', async () => {
+    const points = captionPoints(POST);
+    const c = validateCarousel(RAW(), { caption: POST, points }).carousel;
+    let calls = 0;
+    // the model keeps answering with a row of cards
+    setBriefProviderOverride({ async generateStructured() { calls += 1; return { parsed: { visual_idea: 'Five icons in a row', image_prompt: `${c.points[0].image_prompt} Five small icons lined up in a row.`, image_labels: [], symbols: [], headline_candidates: c.points[0].headline_candidates, headline: c.points[0].headline }, model: 'm', usage: { inputTokens: 1, outputTokens: 1 }, durationMs: 1 }; } });
+    try {
+      const r = await reviseSlide({ carousel: c, id: 'p1', problems: ['x'], mode: 'rules', caption: POST, facts: '', points, brand: BRAND });
+      assert.equal(calls, 2);
+      assert.equal(r.fallback, true);
+      assert.match(r.slide.image_prompt, /^One cramped office at dusk/);
+      assert.doesNotMatch(r.slide.image_prompt, /icons lined up/);
+      assert.equal(r.slide.headline, c.points[0].headline, 'the words are kept');
+    } finally { setBriefProviderOverride(null); }
+  });
+
   test('24: the HOOK picture is made first and is the reference image of every other slide; 7 slides, a QC per slide, costs add up', async () => {
     const judge = (req) => ({ sets: (req.user.match(/<set id="([^"]+)"/g) || []).map((m) => m.match(/"([^"]+)"/)[1]).map((id) => {
       const block = req.user.split(`<set id="${id}"`)[1].split('</set>')[0];

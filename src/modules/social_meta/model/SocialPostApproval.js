@@ -50,6 +50,21 @@ const socialPostApprovalSchema = new mongoose.Schema({
     objective: { type: String, default: '' },
     productId: { type: mongoose.Schema.Types.ObjectId, default: null },
     selectedMediaIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+    // the post's design plan as approved (service/calendar/designPlan.js): its callouts / badge / subline are printed words, approved
+    // like the others. Absent on posts approved without one.
+    design: {
+      type: new mongoose.Schema({
+        template: { type: String, default: 'A' },
+        scene: { object: String, action: String, setting: String },
+        pictureStyle: { type: String, default: '3d_render' },
+        accentWords: { type: [String], default: [] },
+        callouts: { type: [String], default: [] },
+        badge: { type: String, default: '' },
+        subline: { type: String, default: '' },
+        slideScenes: { type: [{ _id: false, object: String, action: String, setting: String }], default: [] },
+      }, { _id: false }),
+      default: undefined,
+    },
   },
   printedKey: { type: String, required: true, maxlength: 128 },
 }, {

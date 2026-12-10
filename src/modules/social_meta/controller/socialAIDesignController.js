@@ -38,6 +38,7 @@ const ERROR_STATUS = {
   AI_UNAVAILABLE: 503,
   INVALID_ACTION: 400,
   INVALID_INSTRUCTION: 400,
+  INVALID_REFERENCE: 400,
   INVALID_PRODUCT_ASSET: 400,
   CANDIDATE_STALE: 409,
   GENERATION_SUPERSEDED: 409,
@@ -57,10 +58,10 @@ const serverError = (res, message) => res.status(500).json(ResponseUtil.error(me
 
 export async function generateAIDesignHandler(req, res) {
   const projectId = req.projectId;
-  const { publicationId, contentVersion, replaceApproved, format } = req.body || {};
+  const { publicationId, contentVersion, replaceApproved, format, instruction, referenceImage, dropReference } = req.body || {};
   try {
     // the format is decided on the server on EVERY call: the person's choice (format), else the calendar plan, else the caption
-    const result = await startPostDesign(projectId, req.userId, { publicationId, contentVersion, replaceApproved, format: format === 'single' || format === 'carousel' ? format : null });
+    const result = await startPostDesign(projectId, req.userId, { publicationId, contentVersion, replaceApproved, format: format === 'single' || format === 'carousel' ? format : null, instruction, referenceImage, dropReference: dropReference === true });
     if (!result.success) {
       const status = ERROR_STATUS[result.error.code] || 400;
       const { code, message, currentContentVersion, format: designFormat } = result.error;
@@ -202,7 +203,7 @@ const slideAction = (fn, keys, accepted = 200) => async (req, res) => {
     return serverError(res, 'The slide could not be changed');
   }
 };
-export const slideRegenerateHandler = slideAction(regenerateCarouselSlide, ['publicationId', 'contentVersion', 'designVersion', 'slideKey'], 202);
+export const slideRegenerateHandler = slideAction(regenerateCarouselSlide, ['publicationId', 'contentVersion', 'designVersion', 'slideKey', 'instruction', 'referenceImage'], 202);
 export const slideReorderHandler = slideAction(reorderCarouselSlides, ['publicationId', 'contentVersion', 'designVersion', 'order']);
 export const slideDeleteHandler = slideAction(deleteCarouselSlide, ['publicationId', 'contentVersion', 'designVersion', 'slideKey']);
 

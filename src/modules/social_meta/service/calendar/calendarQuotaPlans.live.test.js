@@ -1,3 +1,4 @@
+import '../../../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 import { describe, test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import dotenv from 'dotenv';
@@ -260,8 +261,14 @@ describe('Social AI plan allowances (real MongoDB, scripted providers)', () => {
     assert.equal(view.inFlight, 1);
     assert.doesNotMatch(JSON.stringify(view), /estimatedCostUsd|inputTokens|outputTokens|aiCalls|"usage"|"source"|"planId"/);
     g.resolve();
-    for (let i = 0; i < 150; i += 1) { const c = await SocialContentCalendar.findOne({ project_id: project._id }).lean(); if (c?.status === 'ready') break; await sleep(40); }
-    const done = await quota.getUsageSummary({ userId, projectId: pid });
+    // "ready" is written just before the reservation is settled, so wait for the settle itself, not only the status
+    let done = null;
+    for (let i = 0; i < 150; i += 1) {
+      const c = await SocialContentCalendar.findOne({ project_id: project._id }).lean();
+      done = await quota.getUsageSummary({ userId, projectId: pid });
+      if (c?.status === 'ready' && done.user.reserved === 0) break;
+      await sleep(40);
+    }
     assert.equal(done.user.reserved, 0);
     assert.ok(done.user.committed >= 8);
   });

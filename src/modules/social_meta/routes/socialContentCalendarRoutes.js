@@ -3,9 +3,10 @@ import auth from '../../user/middleware/auth.js';
 import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
 import { listCalendarVersionsHandler, getCalendarVersionHandler, restoreCalendarVersionHandler, getContentCalendarHandler, getContentCalendarStatusHandler, generateContentCalendarHandler, previewContentCalendarHandler, resumeContentCalendarHandler, cancelContentCalendarHandler } from '../controller/socialContentCalendarController.js';
 import {
-  getOptionsHandler, getItemHandler, updateItemHandler, createItemHandler, approveItemHandler, revokeApprovalHandler, regenerateItemHandler, generateItemContentHandler,
+  getOptionsHandler, getItemHandler, updateItemHandler, createItemHandler, approveItemHandler, revokeApprovalHandler, regenerateItemHandler, upgradeDirectionHandler, generateItemContentHandler,
   getItemApprovalHandler, removeItemHandler, restoreItemHandler, bulkApprovePreviewHandler, bulkApproveHandler, bulkDesignPreviewHandler, bulkDesignHandler, bulkDesignStatusHandler,
 } from '../controller/socialContentCalendarItemController.js';
+import { getMonthPlanHandler, previewMonthPlanHandler, startMonthPlanHandler, updateMonthPlanRowHandler, approveMonthPlanHandler, updateCalendarSettingsHandler, writePostsHandler, regeneratePostHandler } from '../controller/socialMonthPlanController.js';
 import { socialAICalendarGenerateRateLimiter, socialAICalendarItemAIRateLimiter, socialAIDesignGenerateRateLimiter } from '../middleware/socialAIStrategyRateLimiter.js';
 
 const router = express.Router();
@@ -42,6 +43,7 @@ router.get('/items/:itemId/approval', auth, validateProjectAccess(), getItemAppr
 router.post('/items/:itemId/remove', auth, validateProjectAccess(), removeItemHandler);
 router.post('/items/:itemId/restore', auth, validateProjectAccess(), restoreItemHandler);
 router.post('/items/:itemId/regenerate', auth, validateProjectAccess(), socialAICalendarItemAIRateLimiter, regenerateItemHandler);
+router.post('/items/:itemId/upgrade-direction', auth, validateProjectAccess(), socialAICalendarItemAIRateLimiter, upgradeDirectionHandler);
 // Bulk actions: built from the single-post operations (approval and design stay separate actions)
 router.post('/bulk/approve/preview', auth, validateProjectAccess(), bulkApprovePreviewHandler);
 router.post('/bulk/approve', auth, validateProjectAccess(), bulkApproveHandler);
@@ -49,5 +51,16 @@ router.post('/bulk/design/preview', auth, validateProjectAccess(), bulkDesignPre
 router.post('/bulk/design', auth, validateProjectAccess(), socialAIDesignGenerateRateLimiter, bulkDesignHandler);
 router.get('/bulk/design/status', auth, validateProjectAccess(), bulkDesignStatusHandler);
 router.post('/items/:itemId/generate-content', auth, validateProjectAccess(), socialAICalendarItemAIRateLimiter, generateItemContentHandler);
+
+// Calendar v5 month plan (behind SOCIAL_AI_CALENDAR_V5: GET says { enabled: false } and the rest answer 404 when it is off).
+// The plan id parameter is deliberately NOT called `id` / `projectId` (validateProjectAccess() would read those as the project).
+router.get('/v5/month-plan', auth, validateProjectAccess(), getMonthPlanHandler);
+router.post('/v5/month-plan/preview', auth, validateProjectAccess(), previewMonthPlanHandler);
+router.post('/v5/month-plan', auth, validateProjectAccess(), socialAICalendarGenerateRateLimiter, startMonthPlanHandler);
+router.patch('/v5/month-plan/:planId/rows/:slot', auth, validateProjectAccess(), updateMonthPlanRowHandler);
+router.post('/v5/month-plan/:planId/approve', auth, validateProjectAccess(), approveMonthPlanHandler);
+router.put('/v5/settings', auth, validateProjectAccess(), updateCalendarSettingsHandler);
+router.post('/v5/month-plan/:planId/write-posts', auth, validateProjectAccess(), socialAICalendarGenerateRateLimiter, writePostsHandler);
+router.post('/v5/items/:itemId/regenerate', auth, validateProjectAccess(), socialAICalendarGenerateRateLimiter, regeneratePostHandler);
 
 export default router;

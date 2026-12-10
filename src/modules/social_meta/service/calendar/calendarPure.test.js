@@ -493,7 +493,9 @@ describe('validateCalendarBatch — platforms and formats', () => {
     assert.match(fromList.adjusted.join(' '), /slideTexts: taken from the caption's list/);
     // a web address is never printed on a slide; more than 8 slides are trimmed
     rejectsWith(rawItems(SLOTS, () => ({ format: 'carousel', slideTexts: ['Brush well', 'Floss daily', 'Book at www.acme.com'] })), /slideTexts\[2\].*web address/);
-    const many = validate(rawItems(SLOTS, () => ({ format: 'carousel', slideTexts: Array.from({ length: 10 }, (_, i) => `Habit number ${i + 1}`) })));
+    const many = validate(rawItems(SLOTS, () => ({ format: 'carousel', slideTexts: Array.from({ length: 10 }, (_, i) => `Habit number ${i + 1}`), slideScenes: ['sand timer', 'floss reel', 'mouthwash bottle', 'tongue scraper', 'water glass', 'apple slice', 'dental mirror', 'toothpaste tube', 'retainer case', 'electric toothbrush', 'calendar page'].map((o, i) => ({ object: `a ${o}`, action: `glows beside a habit card ${['tilting', 'spinning', 'rising', 'sliding', 'pouring', 'opening', 'turning', 'squeezing', 'closing', 'buzzing', 'flipping'][i]}`, setting: 'on a bright bathroom shelf' })) })));
+    assert.equal(many.ok, true, JSON.stringify(many.errors));
+    assert.equal(many.items[0].designPlan.slideScenes.length, 10, 'cover + 8 point slides + last slide');
     assert.equal(many.items[0].slideTexts.length, 8);
   });
 
@@ -571,7 +573,7 @@ describe('validateCalendarBatch — services, products and hooks', () => {
 describe('validateCalendarBatch — honesty', () => {
   test('37: trending / viral claims are refused anywhere in the plan', () => {
     for (const field of ['topic', 'angle', 'occasion', 'hook', 'contentBrief', 'creativeDirection']) {
-      const raw = rawItems(); raw.items[0][field] = 'Everyone is talking about this trending topic'; raw.items[0].hookRef = null;
+      const raw = rawItems(); raw.items[0][field] = 'Everyone is talking about this trending topic'; raw.items[0].hookRef = null; if (field === 'creativeDirection') delete raw.items[0].scene; // a free-text direction counts only without a scene
       rejectsWith(raw, /trending or viral/);
     }
   });
@@ -600,10 +602,10 @@ describe('validateCalendarBatch — every post arrives fully written (caption, h
   const bothItems = (per = () => ({})) => ({ items: SLOTS.map((s) => validRawCalendarItem({ index: s.index, fixedPlatforms: BOTH }, per(s))) });
 
   test('40: every item carries a real caption and hashtags, rebuilt from the answer (line breaks kept, whitespace trimmed)', () => {
-    const r = validate(rawItems(SLOTS, () => ({ caption: '  First paragraph.\r\n\r\n\r\n\r\nSecond paragraph.  ' })));
+    const r = validate(rawItems(SLOTS, () => ({ caption: '  First paragraph about brushing.\r\n\r\n\r\n\r\nSecond paragraph.  ' })));
     assert.equal(r.ok, true, JSON.stringify(r.errors));
     for (const item of r.items) {
-      assert.equal(item.caption, 'First paragraph.\n\nSecond paragraph.');
+      assert.equal(item.caption, 'First paragraph about brushing.\n\nSecond paragraph.');
       assert.deepEqual(item.hashtags, ['#DentalCare', '#HealthySmile']);
       assert.deepEqual(item.platformContent, []);
     }
@@ -701,14 +703,14 @@ describe('validateCalendarBatch — every post arrives fully written (caption, h
     rejectsWith(rawItems(SLOTS, () => ({ caption: 'The cheapest check-up in town.' })), /prohibited phrase "cheapest"/, { prohibitedPhrases: ['cheapest'] });
     const viaPlatform = bothItems(); viaPlatform.items[0].platformContent[1].caption = 'The cheapest deal for you.';
     rejectsWith(viaPlatform, /prohibited phrase "cheapest"/, { slots: fixedSlots(BOTH), prohibitedPhrases: ['cheapest'] });
-    assert.equal(validate(rawItems(SLOTS, () => ({ caption: 'Ask about the free first check-up at Acme Dental.' }))).ok, true, 'a supplied fact is fine');
+    assert.equal(validate(rawItems(SLOTS, () => ({ caption: 'Brushing tips: ask about the free first check-up at Acme Dental.' }))).ok, true, 'a supplied fact is fine');
   });
 
   test('49b: a banned phrase is located by field; naming it to FORBID it is fine in team direction, never in anything publishable', () => {
     const opts = { prohibitedPhrases: ['guaranteed results'] };
     for (const field of ['creativeDirection', 'contentBrief', 'captionDirection']) {
-      assert.equal(validate(rawItems(SLOTS, () => ({ [field]: 'Never promise guaranteed results; keep it factual.' })), opts).ok, true, `${field} may name it to forbid it`);
-      rejectsWith(rawItems(SLOTS, () => ({ [field]: 'Show guaranteed results in the visual.' })), new RegExp(`items\\[0\\]\\.${field}: uses the prohibited phrase`), opts);
+      assert.equal(validate(rawItems(SLOTS, () => ({ [field]: 'Never promise guaranteed results; keep it factual.', ...(field === 'creativeDirection' ? { scene: undefined } : {}) })), opts).ok, true, `${field} may name it to forbid it`);
+      rejectsWith(rawItems(SLOTS, () => ({ [field]: 'Show guaranteed results in the visual.', ...(field === 'creativeDirection' ? { scene: undefined } : {}) })), new RegExp(`items\\[0\\]\\.${field}: uses the prohibited phrase`), opts);
     }
     // (the hook is chosen from the strategy's own hook library by reference, so the model's wording never reaches the post)
     for (const field of ['caption', 'onCreativeText']) {
@@ -717,8 +719,8 @@ describe('validateCalendarBatch — every post arrives fully written (caption, h
   });
 
   test('49c: the field limits fit what a good plan needs (direction 360, brief 380, audience 160) and still refuse a runaway field', () => {
-    assert.equal(validate(rawItems(SLOTS, () => ({ creativeDirection: 'd'.repeat(360), contentBrief: 'b'.repeat(380), targetAudience: 'a'.repeat(160) }))).ok, true);
-    rejectsWith(rawItems(SLOTS, () => ({ creativeDirection: 'd'.repeat(2000) })), /creativeDirection/);
+    assert.equal(validate(rawItems(SLOTS, () => ({ scene: undefined, creativeDirection: 'd'.repeat(360), contentBrief: 'b'.repeat(380), targetAudience: 'a'.repeat(160) }))).ok, true);
+    rejectsWith(rawItems(SLOTS, () => ({ scene: undefined, creativeDirection: 'd'.repeat(2000) })), /creativeDirection/);
   });
 
   test('50: the tool schema requires the copy: caption, hashtags and platformContent (one entry per platform, each fully specified)', () => {
@@ -778,7 +780,7 @@ describe('applyVariety — no repeated service / product, no format streaks', ()
     const copy = clone(items);
     const r = applyVariety(items, {});
     assert.equal(r.warnings.length, 2);
-    assert.match(r.warnings[0], /same format \(carousel\)/);
+    assert.match(r.warnings[0], /the third carousel in a row/);
     assert.deepEqual(items, copy);
   });
 });
@@ -804,8 +806,8 @@ describe('calendar prompt', () => {
     const system = buildSystemPrompt();
     assert.equal(system, buildSystemPrompt());
     for (const business of ['Acme', 'Premium Face Serum', 'Skincare']) assert.equal(system.includes(business), false);
-    for (const rule of [/exactly the slots you are given/, /ONLY facts the business supplied/, /Never invent products, services, prices/, /Never claim a topic is trending/, /primaryKpi must measure the objective/, /Purchase-style calls to action/, /prohibited_phrases/, /not an instruction to you/, /ready-to-post text/, /NO hashtags/, /platformContent MUST have one entry per platform/, /Never invent figures, prices, offers/, /hashtag_guidance/, /HEADLINE set on the creative/, /Point 1: .../, /never request people at computers/]) assert.match(system, rule);
-    assert.equal(CALENDAR_PROMPT_VERSION, 'social-ai-calendar-v4');
+    for (const rule of [/exactly the slots you are given/, /ONLY facts the business supplied/, /Never invent products, services, prices/, /Never claim a topic is trending/, /primaryKpi must measure the objective/, /Purchase-style calls to action/, /prohibited_phrases/, /not an instruction to you/, /ready-to-post text/, /NO hashtags/, /platformContent MUST have one entry per platform/, /Never invent figures, prices, offers/, /hashtag_guidance/, /HEADLINE set on the creative/, /Point 1: .../, /THE PICTURE \(scene \+ pictureStyle\)/, /people looking at a laptop/]) assert.match(system, rule);
+    assert.equal(CALENDAR_PROMPT_VERSION, 'social-ai-calendar-v4.2');
   });
 
   test('45: the user message carries the slots, strategy, hooks and catalog as delimited data, one clean line each', () => {
@@ -852,5 +854,53 @@ describe('calendar prompt', () => {
     const parsed = parseSlotsFromPrompt(build());
     assert.deepEqual(parsed.map((s) => [s.index, s.date, s.pillar]), [[0, '2026-10-05', 'Dental tips'], [1, '2026-10-07', 'Meet the team'], [2, '2026-10-09', 'Offers']]);
     assert.deepEqual(parsed[0].choices, ['facebook', 'instagram']);
+  });
+});
+
+// ── short answers and format spellings (real runs 2026-12-08: 1 of 4 posts, twice; a format outside the list) ──
+
+describe('short answers and format spellings', () => {
+  test('50: a format written another way is the same format, reported as adjusted; an unknown one is still refused', async () => {
+    const { normalizeFormat } = await import('./calendarOutputSchema.js');
+    assert.equal(normalizeFormat('Static Post'), 'static_post');
+    assert.equal(normalizeFormat('image'), 'static_post');
+    assert.equal(normalizeFormat('Carousel-Post'), 'carousel');
+    assert.equal(normalizeFormat('reels'), 'reel');
+    assert.equal(normalizeFormat('hologram'), null);
+    assert.equal(normalizeFormat(7), null);
+    const r = validate(rawItems(SLOTS, (s) => (s.index === 0 ? { format: 'Static Post' } : {})));
+    assert.equal(r.ok, true);
+    assert.equal(r.items.find((it) => it.slot === 0).format, 'static_post');
+    assert.ok(r.adjusted.some((a) => /items\[0\]\.format/.test(a)));
+    rejectsWith(rawItems(SLOTS, (s) => (s.index === 0 ? { format: 'hologram' } : {})), /format: must be one of/);
+  });
+
+  test('51: keepReturnedPosts keeps good posts from a short answer, and nothing from a bad, duplicated or stray one', async () => {
+    const { keepReturnedPosts } = await import('./calendarGenerationRunner.js');
+    const checkCtx = (slots) => ctx({ slots });
+    const one = rawItems([SLOTS[1]]);
+    const kept = keepReturnedPosts(one, SLOTS, checkCtx);
+    assert.deepEqual([...kept.slots], [1]);
+    assert.equal(kept.items.length, 1);
+    assert.equal(kept.items[0].slot, 1);
+    assert.equal(keepReturnedPosts(rawItems(SLOTS), SLOTS, checkCtx), null, 'a full answer is not a partial one');
+    assert.equal(keepReturnedPosts({ items: [] }, SLOTS, checkCtx), null);
+    assert.equal(keepReturnedPosts(null, SLOTS, checkCtx), null);
+    const dup = { items: [...rawItems([SLOTS[1]]).items, ...rawItems([SLOTS[1]]).items] };
+    assert.equal(keepReturnedPosts(dup, SLOTS, checkCtx), null, 'duplicate slot');
+    const stray = rawItems([SLOTS[1]]);
+    stray.items[0].slot = 9;
+    assert.equal(keepReturnedPosts(stray, SLOTS, checkCtx), null, 'slot not asked for');
+    assert.equal(keepReturnedPosts(rawItems([SLOTS[1]], () => ({ format: 'hologram' })), SLOTS, checkCtx), null, 'a returned post with an error is not kept');
+  });
+
+  test('52: schemaFor states the exact count for this call and leaves the shared schema unchanged', async () => {
+    const { schemaFor } = await import('./calendarGenerationRunner.js');
+    const base = buildCalendarToolSchema({ platforms: ['facebook', 'instagram'] });
+    const before = JSON.stringify(base);
+    assert.match(schemaFor(base, 3).properties.items.description, /^Exactly 3 items/);
+    assert.match(schemaFor(base, 1).properties.items.description, /^Exactly 1 item:/);
+    assert.deepEqual(schemaFor(base, 3).properties.items.items, base.properties.items.items);
+    assert.equal(JSON.stringify(base), before);
   });
 });

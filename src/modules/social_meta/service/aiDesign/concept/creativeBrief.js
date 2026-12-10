@@ -3,8 +3,9 @@ import {
   BRIEF_VERSION, MAX_WORDS_PER_IMAGE, MAX_HEADLINE_WORDS, MAX_SUBLINE_WORDS, MAX_SLIDE_LINE_WORDS, MAX_CTA_WORDS, MIN_CAROUSEL_SLIDES, MAX_CAROUSEL_SLIDES,
   VISUAL_STYLES, SINGLE_LAYOUTS, LAYOUT_IDS, NEVER_DEFAULT_LAYOUTS, BANNED_CLICHES, CLICHE_PATTERNS, CONCEPT_TEXT_MODEL, CONCEPT_TIMEOUT_MS, CONCEPT_MAX_OUTPUT_TOKENS,
   HEADLINE_CANDIDATES, MIN_HEADLINE_NATURAL, MIN_HEADLINE_CLEAR, AWKWARD_HEADLINE_PATTERNS, MAX_IMAGE_LABELS, MAX_IMAGE_LABEL_WORDS, COMPARISON_PATTERN, MAX_SYMBOLS, SYMBOL_CROWD_PATTERN,
-  SENSITIVE_METAPHORS, SOLID_PANEL_LAYOUTS, SOLID_PANEL_WINDOW, PHOTOGRAPHIC_WORDS,
+  SENSITIVE_METAPHORS, SOLID_PANEL_LAYOUTS, SOLID_PANEL_WINDOW, PHOTOGRAPHIC_WORDS, PHOTO_IN_RENDER_WORDS,
 } from './conceptConfig.js';
+import { posterLayoutsEnabled, isPosterLayout, POSTER_PICTURE_RULES, posterPictureProblems, posterStyleProblem } from './posterConfig.js';
 
 /**
  * The CREATIVE BRIEF: Claude turns a post into one or more design concepts - the visual idea, a short headline written FOR the image,
@@ -100,6 +101,9 @@ ${SHARED_RULES}
 LAYOUTS (choose one; respect its text zone)
 ${Object.entries(SINGLE_LAYOUTS).map(([id, l]) => `- ${id}: ${l.label}. Text zone: ${l.textZone}.${NEVER_DEFAULT_LAYOUTS.includes(id) ? ' Use only with a clear reason (proof_stat needs a real number from the caption or facts).' : ''}`).join('\n')}`;
 
+/** The system prompt of the brief: with SOCIAL_AI_POSTER_LAYOUTS on, the poster picture rules are added (read at call time). */
+export const briefSystem = () => (posterLayoutsEnabled() ? `${SYSTEM}\n${POSTER_PICTURE_RULES}` : SYSTEM);
+
 /** The user message: the post and everything the concept may draw on. */
 /**
  * A layout per concept that satisfies the rules up front (different layouts, at most one solid panel, none if one was used in the last
@@ -167,10 +171,32 @@ export function visualProblems({ text, visualStyle, p }) {
   if (cliche) errors.push(`${p}: uses a banned visual cliché (${String(cliche).slice(1, 40)}...) - choose a specific scene or metaphor instead`);
   const sensitive = sensitiveMetaphor(text);
   if (sensitive) errors.push(`${p}: "${sensitive.match}" has a strong social/political reading (${sensitive.reading}) and will be misread - use a neutral, literal scene instead`);
-  if (['editorial_illustration', '3d_render', 'bold_typographic'].includes(visualStyle) && PHOTOGRAPHIC_WORDS.test(clean)) {
-    errors.push(`${p}: mixes photographic elements (${clean.match(PHOTOGRAPHIC_WORDS)[0]}) into a ${visualStyle} - one style per image: use an illustrated / rendered / solid background`);
+  const photoWords = visualStyle === '3d_render' ? PHOTO_IN_RENDER_WORDS : PHOTOGRAPHIC_WORDS;
+  if (['editorial_illustration', '3d_render', 'bold_typographic'].includes(visualStyle) && photoWords.test(clean)) {
+    errors.push(`${p}: mixes photographic elements (${clean.match(photoWords)[0]}) into a ${visualStyle} - one style per image: use an illustrated / rendered / solid background`);
   }
   return errors;
+}
+
+/**
+ * TASTE rules vs real errors (2026-12-08: an approved post could not be designed at all because one taste rule failed three times).
+ * A taste rule (style mixing, cliché, generic prop, poster style, variety, symbol crowd, sensitive reading, writing in the picture, an
+ * unknown style / layout) sends the brief back for a better answer - but on the LAST answer it is ACCEPTED, fixed in code where it can be
+ * (settleTaste) and noted. Real errors (missing parts, invented claims, headline / word rules, counts) still refuse.
+ */
+const TASTE_ERROR = /mixes photographic elements|banned visual cliché|generic prop that explains nothing|poster designs use visual_style|repeats the visual_style \+ layout|solid-panel layout|are the same idea|same visual idea|same visual_style \+ layout|at least two different layouts|lines up more than|symbolic objects - at most|strong social\/political reading|depends on writing inside the picture|visual_style must be one of|layout must be one of/;
+export const isTasteError = (e) => TASTE_ERROR.test(String(e));
+export const onlyTaste = (errors) => errors.length > 0 && errors.every(isTasteError);
+
+const stripPhoto = (text, style) => (style === 'photo' ? text : String(text || '').replace(new RegExp((style === '3d_render' ? PHOTO_IN_RENDER_WORDS : PHOTOGRAPHIC_WORDS).source, 'gi'), '').replace(/\s{2,}/g, ' ').replace(/\s+([,.;])/g, '$1').trim());
+
+/** A concept accepted on taste: a valid style / layout, the poster style when posters are on, no photographic words in a render. */
+export function settleTaste(concept, { poster = posterLayoutsEnabled() } = {}) {
+  const out = { ...concept };
+  if (!VISUAL_STYLES.includes(out.visual_style) || (poster && !['3d_render', 'photo'].includes(out.visual_style))) out.visual_style = '3d_render';
+  if (out.layout !== undefined && !LAYOUT_IDS.includes(out.layout) && !isPosterLayout(out.layout)) out.layout = 'full_bleed_bottom';
+  if (out.image_prompt) out.image_prompt = stripPhoto(out.image_prompt, out.visual_style);
+  return out;
 }
 
 /** Checks the image labels; returns { labels, errors }. A comparison (before/after, split) needs two labels on different sides. */
@@ -229,7 +255,11 @@ export function checkHeadlineCandidates(raw, { chosen, caption, source, p, maxWo
  * Validates and cleans Claude's concepts. Returns { concepts, errors, adjusted }: errors are reasons to repair (sent back verbatim),
  * adjusted are harmless fixes made here (recorded). A concept is never "fixed" by inventing anything.
  */
-export function validateConcepts(raw, { count, caption, facts = '', recent = [], format = null }) {
+export function validateConcepts(raw, { count, caption, facts = '', recent = [], format = null, lockedHeadline = '', poster = posterLayoutsEnabled() }) {
+  // An APPROVED post: its words are printed exactly as approved (renderConcept lockText) and the brief is told to design for them, so the
+  // brief's own headline is replaced by them. The headline rules (not copied from the caption, five candidates, word count, judge) are
+  // for words the AI writes - applying them to approved words refused every approved post whose cover text is in its caption.
+  const locked = String(lockedHeadline || '').trim();
   const errors = [];
   const adjusted = [];
   const list = Array.isArray(raw?.concepts) ? raw.concepts : [];
@@ -247,23 +277,34 @@ export function validateConcepts(raw, { count, caption, facts = '', recent = [],
     if (format && c.format !== format) adjusted.push(`${p}: format set to the requested ${format}`);
     if (!['single_image', 'carousel'].includes(out.format)) errors.push(`${p}: format must be single_image or carousel`);
     if (!VISUAL_STYLES.includes(out.visual_style)) errors.push(`${p}: visual_style must be one of ${VISUAL_STYLES.join(', ')}`);
-    if (!LAYOUT_IDS.includes(out.layout)) errors.push(`${p}: layout must be one of ${LAYOUT_IDS.join(', ')}`);
+    // a stored poster concept (revised in the studio) keeps its poster template
+    if (!LAYOUT_IDS.includes(out.layout) && !isPosterLayout(out.layout)) errors.push(`${p}: layout must be one of ${LAYOUT_IDS.join(', ')}`);
+    // POSTER designs: a polished 3D render or a realistic photo, and a concrete scene (never a generic notebook / blank page)
+    if (poster) errors.push(...posterStyleProblem(out.visual_style, p), ...posterPictureProblems({ text: [out.big_idea, out.image_prompt].join(' \n '), p }));
     if (!out.big_idea) errors.push(`${p}: big_idea is required`);
+    if (locked) {
+      if (out.hook_headline && normalise(out.hook_headline) !== normalise(locked)) adjusted.push(`${p}: headline set to the approved words`);
+      out.hook_headline = locked;
+      out.headline_candidates = [locked];
+    }
     const hw = words(out.hook_headline).length;
     if (!hw) errors.push(`${p}: hook_headline is required`);
-    if (hw > MAX_HEADLINE_WORDS) errors.push(`${p}: hook_headline has ${hw} words, at most ${MAX_HEADLINE_WORDS}`);
-    if (copiedFromCaption(out.hook_headline, caption)) errors.push(`${p}: hook_headline is copied from the caption - write a new one for the image`);
-    const heads = checkHeadlineCandidates(c.headline_candidates, { chosen: out.hook_headline, caption, source, p });
+    if (!locked && hw > MAX_HEADLINE_WORDS) errors.push(`${p}: hook_headline has ${hw} words, at most ${MAX_HEADLINE_WORDS}`);
+    if (!locked && copiedFromCaption(out.hook_headline, caption)) errors.push(`${p}: hook_headline is copied from the caption - write a new one for the image`);
+    const heads = locked ? { candidates: [locked], errors: [] } : checkHeadlineCandidates(c.headline_candidates, { chosen: out.hook_headline, caption, source, p });
     errors.push(...heads.errors);
     out.headline_candidates = heads.candidates;
-    if (awkwardHeadline(out.hook_headline) && heads.candidates.length) {
+    if (!locked && awkwardHeadline(out.hook_headline) && heads.candidates.length) {
       adjusted.push(`${p}: awkward headline "${out.hook_headline}" replaced by the candidate "${heads.candidates[0]}"`);
       out.hook_headline = heads.candidates[0];
     }
     if (words(out.subline).length > MAX_SUBLINE_WORDS) errors.push(`${p}: subline has more than ${MAX_SUBLINE_WORDS} words`);
     if (words(out.cta).length > MAX_CTA_WORDS) errors.push(`${p}: cta has more than ${MAX_CTA_WORDS} words`);
-    const lab = checkImageLabels(c.image_labels, { bigIdea: out.big_idea, prompt: out.image_prompt, p });
-    errors.push(...lab.errors);
+    // an approved post's picture gets NO labels (renderConcept lockText drops them): a comparison cannot be labelled, so it is refused as such
+    const lab = checkImageLabels(locked ? [] : c.image_labels, { bigIdea: out.big_idea, prompt: out.image_prompt, p });
+    errors.push(...(locked
+      ? lab.errors.map((e) => (/a comparison/.test(e) ? `${p}: a before/after or split picture needs labels, and this approved post's picture gets none - choose ONE literal scene that reads on its own` : e)).filter((e) => !/left and right labels/.test(e))
+      : lab.errors));
     out.image_labels = lab.labels;
     const sym = checkSymbols(c.symbols, { bigIdea: out.big_idea, prompt: out.image_prompt, labels: out.image_labels, p });
     errors.push(...sym.errors);
@@ -274,7 +315,10 @@ export function validateConcepts(raw, { count, caption, facts = '', recent = [],
       out.subline = '';
       adjusted.push(`${p}: subline dropped to keep the image at ${MAX_WORDS_PER_IMAGE} words or fewer`);
     }
-    if (hw + words(out.cta).length + labelWords > MAX_WORDS_PER_IMAGE) errors.push(`${p}: headline + cta + labels exceed ${MAX_WORDS_PER_IMAGE} words`);
+    // approved words: whether they fit is decided when they are set on the picture (TEXT_DOES_NOT_FIT names the slide); only the brief's own extras count here
+    if (locked) {
+      if (labelWords + words(out.cta).length > MAX_WORDS_PER_IMAGE) errors.push(`${p}: cta + labels exceed ${MAX_WORDS_PER_IMAGE} words`);
+    } else if (hw + words(out.cta).length + labelWords > MAX_WORDS_PER_IMAGE) errors.push(`${p}: headline + cta + labels exceed ${MAX_WORDS_PER_IMAGE} words`);
     if (out.format === 'carousel') {
       if (out.slides.length < MIN_CAROUSEL_SLIDES || out.slides.length > MAX_CAROUSEL_SLIDES) errors.push(`${p}: a carousel needs ${MIN_CAROUSEL_SLIDES}-${MAX_CAROUSEL_SLIDES} slides`);
       out.slides.forEach((s, j) => { if (words(s.headline).length > MAX_SLIDE_LINE_WORDS) errors.push(`${p} slide ${j + 1}: headline over ${MAX_SLIDE_LINE_WORDS} words`); });
@@ -284,7 +328,7 @@ export function validateConcepts(raw, { count, caption, facts = '', recent = [],
     }
     if (out.image_prompt.length < 200) errors.push(`${p}: image_prompt is too short - describe subject, setting, composition, lighting, style, palette and the empty text zone`);
     // no invented facts on the image
-    const onImage = [out.hook_headline, out.subline, out.cta, ...out.image_labels.map((l) => l.text), ...out.slides.map((s) => s.headline)].join(' \n ');
+    const onImage = [locked ? '' : out.hook_headline, out.subline, out.cta, ...out.image_labels.map((l) => l.text), ...out.slides.map((s) => s.headline)].join(' \n ');
     const claims = unsupportedClaims(onImage, source);
     if (claims.length) errors.push(`${p}: these are not stated in the caption or the business facts, so they may not appear: ${claims.join(', ')}`);
     errors.push(...visualProblems({ text: [out.big_idea, out.image_prompt, ...out.slides.map((s) => s.visual)].join(' \n '), visualStyle: out.visual_style, p }));
@@ -389,14 +433,29 @@ export async function generateCreativeBrief(input) {
   const calls = [];
   let feedback = [];
   const started = Date.now();
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
+  const lockedHeadline = String(input.approved?.coverText || '').trim();
+  // an approved post cannot fall back to anything else (its words are fixed), so its brief gets one more repair
+  const attempts = lockedHeadline ? 3 : 2;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
     // eslint-disable-next-line no-await-in-loop
     const res = await briefProvider().generateStructured({
-      system: SYSTEM, user: briefUserMessage({ ...input, count, feedback }), tool,
+      system: briefSystem(), user: briefUserMessage({ ...input, count, feedback }), tool,
       model: CONCEPT_TEXT_MODEL, maxTokens: CONCEPT_MAX_OUTPUT_TOKENS, timeoutMs: CONCEPT_TIMEOUT_MS, retries: 1,
     });
     calls.push({ step: attempt === 1 ? 'brief' : 'brief_repair', model: res.model, usage: res.usage, durationMs: res.durationMs });
-    const checked = validateConcepts(res.parsed, { count, caption: input.caption, facts: input.facts, recent: input.recent || [], format: input.format || null });
+    const checked = validateConcepts(res.parsed, { count, caption: input.caption, facts: input.facts, recent: input.recent || [], format: input.format || null, lockedHeadline });
+    const last = attempt === attempts;
+    // the last answer: taste problems are accepted (fixed in code where possible) - a matter of taste never leaves a post with no design
+    if (last && onlyTaste(checked.errors)) {
+      checked.adjusted.push(...checked.errors.map((e) => `${e} (accepted on the last attempt)`));
+      checked.concepts = checked.concepts.map((c) => settleTaste(c));
+      checked.errors = [];
+    }
+    if (!checked.errors.length && lockedHeadline) {
+      // approved words are printed as approved: there is no headline to judge
+      checked.concepts.forEach((c) => { c.headline_ranked = []; c.headline_scores = []; });
+      return { version: BRIEF_VERSION, concepts: checked.concepts, adjusted: checked.adjusted, calls, model: res.model, durationMs: Date.now() - started, repaired: attempt > 1 };
+    }
     if (!checked.errors.length) {
       // the headline: the judge's most natural usable candidate
       // eslint-disable-next-line no-await-in-loop
@@ -407,6 +466,8 @@ export async function generateCreativeBrief(input) {
         const pick = judged.picks[String(i + 1)];
         c.headline_scores = pick.scores;
         c.headline_ranked = pick.ranked;
+        // the last answer: no judged pick -> the first candidate that passed every code rule (never no design)
+        if (!pick.headline && last && c.headline_candidates.length) { checked.adjusted.push(`concept ${i + 1}: no candidate passed the judge; kept "${c.headline_candidates[0]}" (passed every code rule)`); c.hook_headline = c.headline_candidates[0]; return; }
         if (!pick.headline) { unjudged.push(`concept ${i + 1}: every headline candidate was judged awkward or unclear (${pick.rejected.map((r) => `"${r.headline}": ${r.issue}`).join('; ').slice(0, 400)}) - write five plainer, natural headlines`); return; }
         if (normalise(pick.headline) !== normalise(c.hook_headline)) checked.adjusted.push(`concept ${i + 1}: headline "${c.hook_headline}" -> judge's pick "${pick.headline}"`);
         c.hook_headline = pick.headline;
@@ -435,7 +496,7 @@ export async function reviseConcept({ concept, problems, input, brand }) {
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     // eslint-disable-next-line no-await-in-loop
     const res = await briefProvider().generateStructured({
-      system: SYSTEM,
+      system: briefSystem(),
       user: [
         `<post>\n${input.caption}\n</post>`,
         `<brand name="${brand?.name || ''}" primary="${brand?.primary || ''}" secondary="${brand?.secondary || ''}" accent="${brand?.accent || ''}"/>`,
@@ -449,12 +510,15 @@ export async function reviseConcept({ concept, problems, input, brand }) {
     });
     calls.push({ step: 'concept_retry', model: res.model, usage: res.usage, durationMs: res.durationMs });
     const merged = { ...concept, ...res.parsed, headline_candidates: concept.headline_candidates?.length ? concept.headline_candidates : [concept.hook_headline, 'a', 'b', 'c', 'd'] };
-    const checked = validateConcepts({ concepts: [merged] }, { count: 1, caption: input.caption, facts: input.facts, recent: [], format: concept.format || 'single_image' });
-    const errs = checked.errors.filter((e) => !/headline candidates|chosen headline/.test(e));
-    if (!errs.length) return { concept: { ...checked.concepts[0], hook_headline: concept.hook_headline, headline_ranked: concept.headline_ranked || [], headline_candidates: concept.headline_candidates || [] }, calls };
+    const checked = validateConcepts({ concepts: [merged] }, { count: 1, caption: input.caption, facts: input.facts, recent: [], format: concept.format || 'single_image', lockedHeadline: input.approved?.coverText || '' });
+    // a revision keeps the concept's style (it is not in this schema), so a style made before poster layouts is not held against it
+    const errs = checked.errors.filter((e) => !/headline candidates|chosen headline|poster designs use visual_style/.test(e));
+    // the second answer: taste problems are accepted and fixed in code (a revision never dead-ends on taste)
+    const accept = !errs.length || (attempt === 2 && onlyTaste(errs));
+    if (accept) return { concept: { ...(errs.length ? settleTaste(checked.concepts[0]) : checked.concepts[0]), hook_headline: concept.hook_headline, headline_ranked: concept.headline_ranked || [], headline_candidates: concept.headline_candidates || [] }, calls, ...(errs.length ? { acceptedTaste: errs } : {}) };
     feedback = errs;
   }
   throw Object.assign(new Error('BRIEF_INVALID'), { code: 'BRIEF_INVALID', reason: 'concept_retry', errors: feedback, calls });
 }
 
-export default { reviseConcept, generateCreativeBrief, validateConcepts, unsupportedClaims, copiedFromCaption, briefToolSchema, judgeHeadlines, BRIEF_TOOL, JUDGE_TOOL };
+export default { reviseConcept, generateCreativeBrief, validateConcepts, isTasteError, onlyTaste, settleTaste, unsupportedClaims, copiedFromCaption, briefToolSchema, judgeHeadlines, BRIEF_TOOL, JUDGE_TOOL };

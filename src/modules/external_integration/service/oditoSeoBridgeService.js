@@ -171,7 +171,7 @@ async function getBridgeStatus(connection) {
   });
 
   if (result.status === 404) {
-    return { installed: false, provider: 'none', providers: [], bridgeVersion: null, siteSchemaSupported: false, faqSchemaSupported: false, ratingSchemaSupported: false, organizationTypeSupported: false, organizationAddressSupported: false, mediaAltSupported: false, conditionalWritesSupported: false };
+    return { installed: false, provider: 'none', providers: [], bridgeVersion: null, siteSchemaSupported: false, faqSchemaSupported: false, ratingSchemaSupported: false, organizationTypeSupported: false, organizationAddressSupported: false, mediaAltSupported: false, conditionalWritesSupported: false, pageFactsSupported: false };
   }
   if (result.status === 401) {
     throw new WordPressConnectionError('INVALID_CREDENTIALS', 'Invalid WordPress username or Application Password.', 401);
@@ -205,6 +205,8 @@ async function getBridgeStatus(connection) {
     mediaAltSupported: Boolean(data.supports?.media_alt),
     // Bridge 1.5.0+: Organization writes are one conditional UPDATE, not a read followed by a write.
     conditionalWritesSupported: Boolean(data.supports?.conditional_writes),
+    // Bridge 1.8.0+: GET /page-facts/{postId} for the Author & Schema Auto-Fix.
+    pageFactsSupported: Boolean(data.supports?.page_facts),
   };
 }
 
@@ -305,6 +307,15 @@ function toLegacySeoShape(fields) {
     openGraph: { title: null, description: null, image: null },
     schema: null,
   };
+}
+
+/**
+ * Bridge 1.8.0: read-only WordPress facts for one post (environment, dates, featured image,
+ * content headings with block paths, authors with Odito author fields). See class-page-facts.php.
+ * @returns {Promise<object>} the Bridge's page-facts document, unchanged
+ */
+async function readPageFacts(connection, postId) {
+  return bridgeRequest(connection, { method: 'GET', path: `/wp-json/odito/v1/page-facts/${Number(postId)}` });
 }
 
 const faqSchemaPath = (postId) => `/wp-json/odito/v1/faq-schema/${postId}`;
@@ -489,6 +500,7 @@ async function swapMediaAlt(connection, attachmentId, { value, expected, expecte
 
 export default {
   getBridgeStatus,
+  readPageFacts,
   readMediaAlt,
   swapMediaAlt,
   getBridgeCapabilities,

@@ -125,6 +125,40 @@ export function toApiItem(doc, publications = []) {
     status: doc.status,
     publicationIds: (doc.publicationIds || []).map(String),
     strategyVersion: doc.strategyVersion,
+    // calendar v5 only (absent on v4 items): the post's own details from stage C
+    postDetails: doc.postDetails ? toApiPostDetails(doc.postDetails) : null,
+    designPlan: doc.designPlan ? toApiDesignPlan(doc.designPlan) : null,
+  };
+}
+
+const sceneOut = (s) => (s && (s.object || s.action) ? { object: s.object || '', action: s.action || '', setting: s.setting || '' } : null);
+/** The structured design idea of a post (designPlan.js). */
+function toApiDesignPlan(p) {
+  return {
+    template: p.template || 'A', scene: sceneOut(p.scene), pictureStyle: p.pictureStyle || '3d_render',
+    accentWords: [...(p.accentWords || [])], callouts: [...(p.callouts || [])], badge: p.badge || '', subline: p.subline || '',
+    slideScenes: (p.slideScenes || []).map(sceneOut).filter(Boolean), source: p.source || 'calendar', updatedAt: p.updatedAt || null,
+  };
+}
+
+function toApiPostDetails(d) {
+  return {
+    monthPlanId: d.monthPlanId ? String(d.monthPlanId) : null,
+    funnel: d.funnel || null,
+    postTime: d.postTime || null,
+    timeBasis: d.timeBasis || null,
+    offerRef: d.offerRef || null,
+    headline: d.headline || '',
+    subline: d.subline || '',
+    kicker: d.kicker || null,
+    lastSlide: { cta: d.lastSlide?.cta || '', saveShareLine: d.lastSlide?.saveShareLine || '' },
+    seoKeywords: [...(d.seoKeywords || [])],
+    engagement: { type: d.engagement?.type || null, text: d.engagement?.text || '' },
+    facebookNotes: d.facebookNotes || '',
+    scene: { object: d.scene?.object || '', action: d.scene?.action || '', setting: d.scene?.setting || '' },
+    pictureStyle: d.pictureStyle || null,
+    warnings: [...(d.warnings || [])],
+    writtenAt: iso(d.writtenAt),
   };
 }
 
@@ -133,6 +167,8 @@ function toApiCalendar(doc) {
     id: String(doc._id),
     version: doc.version,
     status: doc.status,
+    engine: doc.engine || 'v4',
+    monthPlanId: doc.monthPlanId ? String(doc.monthPlanId) : null,
     generatedAt: iso(doc.generation?.finishedAt),
     config: { ...doc.config, platforms: [...doc.config.platforms] },
     strategy: { id: String(doc.strategy.id), version: doc.strategy.version },
@@ -222,7 +258,8 @@ export async function getCalendarState(projectId, { now = new Date(), userId = n
     };
     // measured against the strategy the calendar was PLANNED from (not a newer one: that is what `stale` says)
     const planStrategy = String(strategyDoc?._id) === String(current.strategy.id) ? strategyDoc : await SocialAIStrategy.findById(current.strategy.id).select('strategy').lean();
-    if (planStrategy?.strategy) conformance = strategyConformance(items, { config: current.config, strategy: planStrategy.strategy });
+    // a v5 calendar follows its approved month plan (the person approved its dates), so it is not measured against the strategy split
+    if (planStrategy?.strategy && current.engine !== 'v5') conformance = strategyConformance(items, { config: current.config, strategy: planStrategy.strategy });
   }
 
   // An unfinished calendar (stopped after saving some posts) is shown as what it is: read-only posts, how far it got, and how to go on.

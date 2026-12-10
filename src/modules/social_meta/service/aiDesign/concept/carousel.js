@@ -4,9 +4,18 @@ import {
 } from './conceptConfig.js';
 import {
   SHARED_RULES, words, normalise, unsupportedClaims, copiedFromCaption, visualProblems, checkImageLabels, checkHeadlineCandidates, awkwardHeadline, checkSymbols,
-  headlineCandidatesSchema, imageLabelsSchema, symbolsSchema, judgeHeadlines, briefProvider,
+  headlineCandidatesSchema, imageLabelsSchema, symbolsSchema, judgeHeadlines, briefProvider, onlyTaste, settleTaste,
 } from './creativeBrief.js';
+
+/** A carousel accepted on TASTE (see creativeBrief isTasteError): a valid series style, and no photographic words in a render. */
+function settleCarousel(c) {
+  const style = settleTaste({ visual_style: c.visual_style }).visual_style;
+  const clean = (text) => settleTaste({ visual_style: style, image_prompt: text }).image_prompt;
+  const fix = (s) => (s && s.image_prompt ? { ...s, image_prompt: clean(s.image_prompt) } : s);
+  return { ...c, visual_style: style, world: c.world ? clean(c.world) : c.world, hook: fix(c.hook), points: (c.points || []).map(fix), cta: fix(c.cta) };
+}
 import { renderConcept, referenceFrom } from './conceptPipeline.js';
+import { posterLayoutsEnabled, POSTER_PICTURE_RULES, posterPictureProblems, posterStyleProblem } from './posterConfig.js';
 import { PROVIDER_ERROR } from '../../aiContent/providers/contentProviderErrors.js';
 
 /**
@@ -21,6 +30,7 @@ export const CAROUSEL_TOOL = 'emit_carousel';
 const str = (description, maxLength) => ({ type: 'string', description, ...(maxLength ? { maxLength } : {}) });
 
 import { detectCaptionList, captionPoints } from './captionList.js';
+import { stripZoneLanguage } from './textZone.js';
 
 export { detectCaptionList, captionPoints };
 
@@ -135,11 +145,37 @@ RULES
 - Hook slide: a strong visual metaphor or real scene for the whole message. headline: at most ${MAX_HEADLINE_WORDS} words, NOT copied from the caption; subline at most ${MAX_SUBLINE_WORDS} words or ""; cta = a short swipe prompt.
 - Point slides: exactly one per numbered point of the caption, in the caption's order. Each shows ONE visual idea for its point; from_caption quotes the caption words it comes from; headline at most ${MAX_POINT_SLIDE_WORDS} words, a plain restatement of that point (no new claims). Odito adds the big number.
 - CTA slide: the caption's own call to action (at most ${MAX_CTA_WORDS} words), headline at most ${MAX_HEADLINE_WORDS} words.
-- Every image prompt: the slide's own scene inside the shared world, in the same visual style, with the bottom 45-50% of the frame plain and empty for the text.
+- Every image prompt: the slide's own scene inside the shared world, in the same visual style. Never say where the text goes or which part of the frame stays empty, in the world or in any prompt: Odito adds that for each slide's layout.
+- Each picture shows ONE thing or one literal situation. Never a row or set of three or more cards, icons, tiles, badges or other objects standing for list items - Odito prints the slide's words and number itself.
 - At most ${MAX_WORDS_PER_IMAGE} words on any slide (labels included).
 ${SHARED_RULES}`;
 
-function userMessage({ caption, pillar, platform, audience, brand, facts, points, direction, feedback = [] }) {
+/** The carousel system prompt: with SOCIAL_AI_POSTER_LAYOUTS on, the poster picture rules are added (read at call time). */
+const system = () => (posterLayoutsEnabled() ? `${SYSTEM}\n${POSTER_PICTURE_RULES}` : SYSTEM);
+
+/**
+ * The scenes planned with the post (calendar design plan, approved with it): [0] the cover, then one per point slide, then the last slide.
+ * Used only when the count matches this carousel. Returns the scene for a slide, or null.
+ */
+export function plannedSceneFor(approved, points, kind, number = null) {
+  const scenes = approved?.design?.slideScenes || [];
+  if (!scenes.length || scenes.length !== points.length + 2) return null;
+  if (kind === 'hook') return scenes[0];
+  if (kind === 'cta') return scenes[scenes.length - 1];
+  return Number.isInteger(number) && number >= 1 && number <= points.length ? scenes[number] : null;
+}
+const sceneText = (sc) => [sc.object, sc.action, sc.setting].filter(Boolean).join(' - ');
+const PLANNED_STYLE = { '3d_render': 'polished glossy 3D render', photo: 'bright realistic photo', photo_object: 'realistic product-style photo of one real object', flat_illustration: 'flat illustration in the brand’s own style' };
+/** The planned-pictures block of a carousel prompt (empty when the post has no planned slide scenes). */
+function plannedBlock(approved, points) {
+  if (!plannedSceneFor(approved, points, 'hook')) return [];
+  const sc = approved.design.slideScenes;
+  const lines = [`cover: ${sceneText(sc[0])}`, ...points.map((p) => `point ${p.number}: ${sceneText(sc[p.number])}`), `last slide: ${sceneText(sc[sc.length - 1])}`];
+  return [`<planned_pictures style="${PLANNED_STYLE[approved.design.pictureStyle] || PLANNED_STYLE['3d_render']}" from="the approved post">\n${lines.join('\n')}\n</planned_pictures>`,
+    'Build each slide’s picture from its planned scene above (you may sharpen details so it reads at a glance), all in that one style. These override any rule about a single simple subject or about screens: simple screens and cards are fine when they show no readable text.'];
+}
+
+function userMessage({ caption, pillar, platform, audience, brand, facts, points, direction, feedback = [], approved = null }) {
   return [
     `<post platform="${platform}" pillar="${pillar || ''}">`, caption, '</post>',
     `<audience>${audience || 'not stated'}</audience>`,
@@ -147,17 +183,28 @@ function userMessage({ caption, pillar, platform, audience, brand, facts, points
     `<business_facts>\n${facts || 'none'}\n</business_facts>`,
     ...(direction ? [`<art_direction from="the reviewer">\n${direction}\n</art_direction>`] : []),
     `The caption has ${points.length} numbered points: make exactly ${points.length} point slides.`,
+    ...plannedBlock(approved, points),
     ...(feedback.length ? [`Your previous answer was refused for these reasons - fix every one:\n${feedback.map((f) => `- ${f}`).join('\n')}`] : []),
   ].join('\n');
 }
 
+/** { plannedScenes: { hook, p1.., cta } } for the carousel object (used by the plain-scene fallback), or {} when nothing is planned. */
+function plannedScenesOf(approved, points) {
+  if (!plannedSceneFor(approved, points, 'hook')) return {};
+  const out = { hook: plannedSceneFor(approved, points, 'hook'), cta: plannedSceneFor(approved, points, 'cta') };
+  for (const p of points) out[`p${p.number}`] = plannedSceneFor(approved, points, 'point', p.number);
+  return { plannedScenes: out };
+}
+
 /** Validates a carousel brief. Returns { carousel, errors, adjusted }. */
-export function validateCarousel(raw, { caption, facts = '', points, approved = false }) {
+export function validateCarousel(raw, { caption, facts = '', points, approved = false, poster = posterLayoutsEnabled() }) {
   const errors = [];
   const adjusted = [];
   const source = `${caption}\n${facts}`;
   const style = raw?.visual_style;
   if (!VISUAL_STYLES.includes(style)) errors.push(`visual_style must be one of ${VISUAL_STYLES.join(', ')}`);
+  // POSTER designs: the series is a polished 3D render or a realistic photo (a whole-carousel problem: the look is repaired)
+  else if (poster) errors.push(...posterStyleProblem(style, 'carousel'));
   if (!String(raw?.big_idea || '').trim()) errors.push('big_idea is required');
 
   const slide = (s, p, { maxWords, kind }) => {
@@ -165,37 +212,46 @@ export function validateCarousel(raw, { caption, facts = '', points, approved = 
       headline: String(s?.headline || '').trim(), subline: String(s?.subline || '').trim(), cta: String(s?.cta || '').trim(),
       image_prompt: String(s?.image_prompt || '').trim(),
     };
+    // An APPROVED post prints its approved words on every slide (lockText: no headline pick, no subline, no labels, no extra cta), so the
+    // rules about the words the AI writes do not apply - only the picture rules do. Applying them made approved carousels fail on words
+    // that are never printed.
+    const textErrors = [];
     const heads = checkHeadlineCandidates(s?.headline_candidates, { chosen: out.headline, caption, source, p, maxWords });
     // point slides restate the caption, so a candidate close to its point is fine - only the hook/CTA must be new words
     if (kind === 'point') {
       const all = (Array.isArray(s?.headline_candidates) ? s.headline_candidates : []).map((h) => String(h || '').trim()).filter((h) => h && words(h).length <= maxWords && !unsupportedClaims(h, source).length && !awkwardHeadline(h));
       out.headline_candidates = [...new Map(all.map((h) => [normalise(h), h])).values()];
-      errors.push(...heads.errors.filter((e) => !/none of the headline candidates/.test(e)));
-      if (!out.headline_candidates.length) errors.push(`${p}: no usable headline candidate (at most ${maxWords} words, no unsupported claims, not awkward)`);
+      textErrors.push(...heads.errors.filter((e) => !/none of the headline candidates/.test(e)));
+      if (!out.headline_candidates.length) textErrors.push(`${p}: no usable headline candidate (at most ${maxWords} words, no unsupported claims, not awkward)`);
     } else {
       out.headline_candidates = heads.candidates;
-      errors.push(...heads.errors);
-      // an approved post's words are printed as approved (they are in its caption on purpose): copying them is not a fault
-      if (!approved && copiedFromCaption(out.headline, caption)) errors.push(`${p}: headline is copied from the caption - write a new one`);
+      textErrors.push(...heads.errors);
+      if (copiedFromCaption(out.headline, caption)) textErrors.push(`${p}: headline is copied from the caption - write a new one`);
     }
     const hw = words(out.headline).length;
-    if (!hw) errors.push(`${p}: headline is required`);
-    if (hw > maxWords) errors.push(`${p}: headline has ${hw} words, at most ${maxWords}`);
-    if (words(out.subline).length > MAX_SUBLINE_WORDS) errors.push(`${p}: subline over ${MAX_SUBLINE_WORDS} words`);
-    if (words(out.cta).length > MAX_CTA_WORDS) errors.push(`${p}: cta over ${MAX_CTA_WORDS} words`);
-    const lab = checkImageLabels(s?.image_labels, { bigIdea: s?.visual_idea || '', prompt: out.image_prompt, p });
-    errors.push(...lab.errors);
+    if (!hw) textErrors.push(`${p}: headline is required`);
+    if (hw > maxWords) textErrors.push(`${p}: headline has ${hw} words, at most ${maxWords}`);
+    if (words(out.subline).length > MAX_SUBLINE_WORDS) textErrors.push(`${p}: subline over ${MAX_SUBLINE_WORDS} words`);
+    if (words(out.cta).length > MAX_CTA_WORDS) textErrors.push(`${p}: cta over ${MAX_CTA_WORDS} words`);
+    if (!approved) errors.push(...textErrors);
+    // labels are dropped on an approved slide, so a comparison picture (which needs them) is refused for that reason
+    const lab = checkImageLabels(approved ? [] : s?.image_labels, { bigIdea: s?.visual_idea || '', prompt: out.image_prompt, p });
+    errors.push(...(approved
+      ? lab.errors.map((e) => (/a comparison/.test(e) ? `${p}: a before/after or split picture needs labels, and this approved post's slides get none - choose ONE literal scene that reads on its own` : e)).filter((e) => !/left and right labels/.test(e))
+      : lab.errors));
     out.image_labels = lab.labels;
     const sym = checkSymbols(s?.symbols, { bigIdea: s?.visual_idea || '', prompt: out.image_prompt, labels: out.image_labels, p });
     errors.push(...sym.errors);
     out.symbols = sym.symbols;
     const total = hw + words(out.subline).length + words(out.cta).length + out.image_labels.reduce((n, l) => n + words(l.text).length, 0);
     if (total > MAX_WORDS_PER_IMAGE && out.subline) { out.subline = ''; adjusted.push(`${p}: subline dropped (word budget)`); }
-    if (hw + words(out.cta).length + out.image_labels.reduce((n, l) => n + words(l.text).length, 0) > MAX_WORDS_PER_IMAGE) errors.push(`${p}: more than ${MAX_WORDS_PER_IMAGE} words on the slide`);
+    if (!approved && hw + words(out.cta).length + out.image_labels.reduce((n, l) => n + words(l.text).length, 0) > MAX_WORDS_PER_IMAGE) errors.push(`${p}: more than ${MAX_WORDS_PER_IMAGE} words on the slide`);
     if (out.image_prompt.length < 120) errors.push(`${p}: image_prompt is too short - describe the scene, composition, light, style and the empty text area`);
-    const claims = unsupportedClaims([out.headline, out.subline, out.cta, ...out.image_labels.map((l) => l.text)].join(' \n '), source);
+    const claims = approved ? [] : unsupportedClaims([out.headline, out.subline, out.cta, ...out.image_labels.map((l) => l.text)].join(' \n '), source);
     if (claims.length) errors.push(`${p}: not stated in the caption or the facts, so it may not appear: ${claims.join(', ')}`);
     errors.push(...visualProblems({ text: [s?.visual_idea || '', out.image_prompt].join(' \n '), visualStyle: style, p }));
+    // poster pictures explain their slide: a generic notebook / blank page is sent back for that slide only
+    if (poster) errors.push(...posterPictureProblems({ text: [s?.visual_idea || '', out.image_prompt].join(' \n '), p }));
     return out;
   };
 
@@ -227,10 +283,11 @@ export function validateCarousel(raw, { caption, facts = '', points, approved = 
     }
   }
   const cta = slide(raw?.cta_slide, 'CTA slide', { maxWords: MAX_HEADLINE_WORDS, kind: 'cta' });
-  if (!cta.cta) errors.push('CTA slide: cta is required (the caption\'s call to action)');
+  if (!approved && !cta.cta) errors.push('CTA slide: cta is required (the caption\'s call to action)');
   errors.push(...visualProblems({ text: `${raw?.big_idea || ''}\n${raw?.world || ''}`, visualStyle: style, p: 'carousel' }));
   return {
-    carousel: { version: CAROUSEL_BRIEF_VERSION, big_idea: String(raw?.big_idea || '').trim(), visual_style: style, world: String(raw?.world || '').trim(), hook, points: pointSlides, cta },
+    // the world is shared by every layout of the series: no text zone and no subject placement in it (each layout adds its own)
+    carousel: { version: CAROUSEL_BRIEF_VERSION, big_idea: String(raw?.big_idea || '').trim(), visual_style: style, world: stripZoneLanguage(String(raw?.world || '').trim(), null).text, hook, points: pointSlides, cta },
     errors, adjusted,
   };
 }
@@ -275,21 +332,51 @@ function reviseSchema() {
  * mode 'meaning' = the picture was made but its idea does not land (QC feedback): ask for a DIFFERENT, more literal idea.
  * Returns { slide (merged, validated in the carousel's context), calls }. Throws BRIEF_INVALID when the slide still breaks a rule.
  */
-export async function reviseSlide({ carousel, id, problems, mode, caption, facts, points, brand }) {
+/**
+ * The last resort for ONE slide whose picture idea still breaks a picture rule after its repairs: a calm, literal scene of the series'
+ * own world (no symbols, no labels, nothing lined up). One stubborn slide must not throw away the whole carousel. The words stay as they
+ * were; the result is validated like any slide, and the caller records that the fallback was used.
+ */
+function plainSlide(carousel, id) {
+  const cur = getSlide(carousel, id);
+  // a planned scene for this slide (the approved post's design plan) is the safe fallback: concrete, and explains the slide
+  const planned = (carousel.plannedScenes || {})[id];
+  if (planned) {
+    return {
+      ...cur,
+      visual_idea: `The planned picture: ${sceneText(planned)}.`,
+      image_prompt: `${stripZoneLanguage(carousel.world, null).text}\n${sceneText(planned)}. Same visual style, light and palette as the rest of the series. Screens and cards show no readable text. No words in the picture.`,
+      image_labels: [], symbols: [],
+    };
+  }
+  const subject = id === 'hook' ? 'the opening of the series' : id === 'cta' ? 'the closing slide of the series' : `this point: ${String(cur.from_caption || cur.headline || '').slice(0, 140)}`;
+  return {
+    ...cur,
+    visual_idea: `One calm, literal scene from the series world for ${subject}.`,
+    image_prompt: `${stripZoneLanguage(carousel.world, null).text}\nOne calm, literal scene from this same world for ${subject}: a single simple subject, uncluttered, nothing arranged in rows, no cards, icons, symbols or screens with writing. Same visual style, light and palette as the rest of the series. No text, letters, numbers, signs, logos or watermarks anywhere.`,
+    image_labels: [], symbols: [],
+  };
+}
+
+export async function reviseSlide({ carousel, id, problems, mode, caption, facts, points, brand, approved = false }) {
   const current = getSlide(carousel, id);
   const kind = id === 'hook' ? 'the hook slide' : id === 'cta' ? 'the closing call-to-action slide' : `point slide ${current.number} ("${current.from_caption}")`;
   const calls = [];
   let feedback = problems;
+  let lastChecked = null;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     // eslint-disable-next-line no-await-in-loop
     const res = await briefProvider().generateStructured({
-      system: SYSTEM,
+      system: system(),
       user: [
         `<post>\n${caption}\n</post>`,
         `<brand name="${brand?.name || ''}" primary="${brand?.primary || ''}" secondary="${brand?.secondary || ''}" accent="${brand?.accent || ''}"/>`,
         `<series style="${carousel.visual_style}">\n${carousel.world}\n</series>`,
         `<slide>${kind}\ncurrent idea: ${current.visual_idea || carousel.big_idea}\ncurrent headline: ${current.headline}\ncurrent image_prompt: ${current.image_prompt}\n</slide>`,
-        mode === 'meaning'
+        mode === 'request'
+          // the person's own description (Regenerate this slide): a NEW picture idea that follows it; the headline stays
+          ? `The person asked for a NEW picture for this slide, in their own words: "${problems[0]}".\nWrite a new visual_idea and image_prompt that follow their request closely, in the series style. Keep this slide's headline exactly as it is.${feedback !== problems ? `\nYour previous answer was refused - fix these too:\n${feedback.map((f) => `- ${f}`).join('\n')}` : ''}`
+          : mode === 'meaning'
           ? `The picture for this slide was made, but its meaning does not land. Quality-check feedback:\n${feedback.map((f) => `- ${f}`).join('\n')}\nWrite a DIFFERENT, more LITERAL visual idea: a real, specific situation a viewer recognises at a glance, with no symbolic props (or at most ${2} labelled ones). Keep the current headline unless it is the problem.`
           : `This slide breaks these rules - fix every one:\n${feedback.map((f) => `- ${f}`).join('\n')}`,
         'Return only this slide.',
@@ -297,18 +384,29 @@ export async function reviseSlide({ carousel, id, problems, mode, caption, facts
       tool: { name: REVISE_TOOL, description: 'Emit the revised slide. Call this exactly once.', schema: reviseSchema() },
       model: CONCEPT_TEXT_MODEL, maxTokens: 2500, timeoutMs: CONCEPT_TIMEOUT_MS, retries: 1,
     });
-    calls.push({ step: mode === 'meaning' ? `concept_retry_${id}` : `slide_repair_${id}`, model: res.model, usage: res.usage, durationMs: res.durationMs });
+    calls.push({ step: mode === 'request' ? `slide_request_${id}` : mode === 'meaning' ? `concept_retry_${id}` : `slide_repair_${id}`, model: res.model, usage: res.usage, durationMs: res.durationMs });
     const r = res.parsed || {};
-    const keepHeadline = mode === 'meaning' && !feedback.some((f) => /headline/i.test(f));
+    const keepHeadline = mode === 'request' || (mode === 'meaning' && !feedback.some((f) => /headline/i.test(f)));
     const merged = {
       ...current, visual_idea: String(r.visual_idea || '').trim(), image_prompt: String(r.image_prompt || '').trim(), image_labels: r.image_labels || [], symbols: r.symbols || [],
       ...(keepHeadline ? {} : { headline_candidates: r.headline_candidates || current.headline_candidates, headline: String(r.headline || current.headline).trim() }),
     };
-    const checked = validateCarousel(toRaw(withSlide(carousel, id, merged)), { caption, facts, points });
+    // the same rules as the first check: an approved post's slides are judged on their picture only (its words are printed as approved)
+    const checked = validateCarousel(toRaw(withSlide(carousel, id, merged)), { caption, facts, points, approved });
     const mine = checked.errors.filter((e) => slideOfError(e) === id);
     if (!mine.length) return { slide: getSlide(checked.carousel, id), calls, headlineChanged: !keepHeadline };
     feedback = mine;
+    lastChecked = { checked, keepHeadline };
   }
+  // still broken: a plain literal scene of the series' world, if it passes the same rules
+  const fallback = validateCarousel(toRaw(withSlide(carousel, id, plainSlide(carousel, id))), { caption, facts, points, approved });
+  const fallbackErrors = fallback.errors.filter((e) => slideOfError(e) === id);
+  if (!fallbackErrors.length) return { slide: getSlide(fallback.carousel, id), calls, headlineChanged: false, fallback: true, problems: feedback };
+  // only TASTE problems left: the AI's own last answer is kept (fixed in code where possible) - one slide's taste never sinks a carousel
+  if (lastChecked && onlyTaste(feedback)) {
+    return { slide: getSlide(settleCarousel(lastChecked.checked.carousel), id), calls, headlineChanged: !lastChecked.keepHeadline, acceptedTaste: true, problems: feedback };
+  }
+  if (onlyTaste(fallbackErrors)) return { slide: getSlide(settleCarousel(fallback.carousel), id), calls, headlineChanged: false, fallback: true, acceptedTaste: true, problems: feedback };
   throw Object.assign(new Error('BRIEF_INVALID'), { code: 'BRIEF_INVALID', reason: `slide_${id}`, errors: feedback, calls });
 }
 
@@ -326,7 +424,7 @@ export async function withConcurrency(tasks, limit) {
  * cost); a problem of the whole carousel repairs the whole brief once. The headline judge is NOT awaited here: `judge` is a promise
  * that runs while the hook picture is being made. Throws BRIEF_INVALID / CLAUDE_*.
  */
-export { slideIds, getSlide };
+export { slideIds, getSlide, withSlide };
 
 export async function generateCarouselBrief(input) {
   // input.points: the carousel's stored points (an outlined caption); else the caption's own list
@@ -342,12 +440,18 @@ export async function generateCarouselBrief(input) {
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     // eslint-disable-next-line no-await-in-loop
     const res = await briefProvider().generateStructured({
-      system: SYSTEM, user: userMessage({ ...input, points, feedback }), tool, model: CONCEPT_TEXT_MODEL, maxTokens: Math.max(CONCEPT_MAX_OUTPUT_TOKENS, 9000), timeoutMs: CONCEPT_TIMEOUT_MS, retries: 1,
+      system: system(), user: userMessage({ ...input, points, feedback }), tool, model: CONCEPT_TEXT_MODEL, maxTokens: Math.max(CONCEPT_MAX_OUTPUT_TOKENS, 9000), timeoutMs: CONCEPT_TIMEOUT_MS, retries: 1,
     });
     calls.push({ step: attempt === 1 ? 'carousel_brief' : 'carousel_brief_repair', model: res.model, usage: res.usage, durationMs: res.durationMs });
     checked = validateCarousel(res.parsed, { caption: input.caption, facts: input.facts, points, approved: !!input.approved });
     const global = checked.errors.filter((e) => !slideOfError(e));
     if (!global.length) break;
+    // the last answer: whole-carousel TASTE problems are accepted and fixed in code (never no design)
+    if (attempt === 2 && onlyTaste(global)) {
+      adjusted.push(...global.map((e) => `${e} (accepted on the last attempt)`));
+      checked = { ...checked, carousel: settleCarousel(checked.carousel), errors: checked.errors.filter((e) => slideOfError(e)) };
+      break;
+    }
     feedback = global.slice(0, 14);
     if (attempt === 2) throw Object.assign(new Error('BRIEF_INVALID'), { code: 'BRIEF_INVALID', errors: feedback, calls });
   }
@@ -356,8 +460,8 @@ export async function generateCarouselBrief(input) {
   // slide-level rule breaks: only those slides go back to the brief step, all at once
   const bySlide = {};
   for (const e of checked.errors) { const id = slideOfError(e); if (id) (bySlide[id] ||= []).push(e); }
-  const fixes = await Promise.all(Object.entries(bySlide).map(async ([id, problems]) => ({ id, problems, ...(await reviseSlide({ carousel: c, id, problems, mode: 'rules', caption: input.caption, facts: input.facts, points, brand: input.brand })) })));
-  for (const f of fixes) { c = withSlide(c, f.id, f.slide); calls.push(...f.calls); repairs.push({ slide: f.id, problems: f.problems }); }
+  const fixes = await Promise.all(Object.entries(bySlide).map(async ([id, problems]) => ({ id, problems, ...(await reviseSlide({ carousel: c, id, problems, mode: 'rules', caption: input.caption, facts: input.facts, points, brand: input.brand, approved: !!input.approved })) })));
+  for (const f of fixes) { c = withSlide(c, f.id, f.slide); calls.push(...f.calls); repairs.push({ slide: f.id, problems: f.problems, ...(f.fallback ? { fallback: 'plain_scene' } : {}) }); }
 
   // the headline judge, in parallel with the hook picture
   const sets = slideIds(c).map((id) => ({ id, context: id === 'hook' ? `hook slide: ${c.big_idea}` : id === 'cta' ? 'closing call-to-action slide' : `point ${getSlide(c, id).number}: ${getSlide(c, id).from_caption}`, candidates: getSlide(c, id).headline_candidates }));
@@ -379,18 +483,20 @@ function slideOnlySchema(points, kind) {
   return { type: 'object', additionalProperties: false, required: ['slide'], properties: { slide: kind === 'cta' ? full.properties.cta_slide : full.properties.points.items } };
 }
 
-const seriesBlock = (look) => `<series style="${look.visual_style}" big_idea="${String(look.big_idea).replace(/"/g, "'")}">\n${look.world}\n</series>\n<hook headline="${String(look.hook.headline).replace(/"/g, "'")}">\n${look.hook.image_prompt}\n</hook>`;
+const seriesBlock = (look) => `<series style="${look.visual_style}" big_idea="${String(look.big_idea).replace(/"/g, "'")}">\n${stripZoneLanguage(look.world, null).text}\n</series>\n<hook headline="${String(look.hook.headline).replace(/"/g, "'")}">\n${look.hook.image_prompt}\n</hook>`;
 
 /** One slide of the series (a point or the CTA), written on its own from the look. */
 async function writeSlide({ input, points, look, kind, point = null }) {
   const others = points.filter((p) => !point || p.number !== point.number).map((p) => `${p.number}. ${p.text}`).join('\n');
   const res = await briefProvider().generateStructured({
-    system: SYSTEM,
+    system: system(),
     user: [
       `<post platform="${input.platform}">`, input.caption, '</post>',
       `<brand name="${input.brand?.name || ''}" primary="${input.brand?.primary || ''}" secondary="${input.brand?.secondary || ''}" accent="${input.brand?.accent || ''}"/>`,
       `<business_facts>\n${input.facts || 'none'}\n</business_facts>`,
       seriesBlock(look),
+      ...(input.userRequest ? [`THE PERSON ASKED FOR THIS DESIGN (their own words - this slide follows it too, in the series style): "${input.userRequest}".`] : []),
+      ...((() => { const sc = plannedSceneFor(input.approved, points, kind, point?.number ?? null); return sc ? [`PLANNED PICTURE for this slide (approved with the post - build it, in the series style): ${sceneText(sc)}. Simple screens and cards are fine when they show no readable text.`] : []; })()),
       kind === 'cta'
         ? 'Write ONLY the closing call-to-action slide of this series (the caption\'s own call to action).'
         : `Write ONLY point slide ${point.number} of this series, for the caption point: "${point.text}". number = ${point.number}. The other point slides (written separately) cover:\n${others}\nGive this slide its own, different visual idea.`,
@@ -418,7 +524,7 @@ export async function planCarousel(input) {
   for (let attempt = 1; attempt <= 2 && !look; attempt += 1) {
     // eslint-disable-next-line no-await-in-loop
     const res = await briefProvider().generateStructured({
-      system: `${SYSTEM}\n\nWrite ONLY the look of the series (big_idea, visual_style, world) and the HOOK slide now. The other slides are written next, in parallel, from your world description - make it specific enough to keep them one series.`,
+      system: `${system()}\n\nWrite ONLY the look of the series (big_idea, visual_style, world) and the HOOK slide now. The other slides are written next, in parallel, from your world description - make it specific enough to keep them one series.`,
       user: userMessage({ ...input, points, feedback }),
       tool: { name: LOOK_TOOL, description: 'Emit the look and the hook slide. Call this exactly once.', schema: lookSchema(points.length) },
       model: CONCEPT_TEXT_MODEL, maxTokens: 3500, timeoutMs: CONCEPT_TIMEOUT_MS, retries: 1,
@@ -426,8 +532,12 @@ export async function planCarousel(input) {
     calls.push({ step: attempt === 1 ? 'carousel_look' : 'carousel_look_repair', model: res.model, usage: res.usage, durationMs: res.durationMs });
     const checked = validateCarousel({ ...(res.parsed || {}), points: [], cta_slide: {} }, { caption: input.caption, facts: input.facts, points: [], approved: !!input.approved });
     const errs = checked.errors.filter((e) => { const id = slideOfError(e); return id === 'hook' || id === null; });
-    if (!errs.length) look = { version: CAROUSEL_BRIEF_VERSION, big_idea: checked.carousel.big_idea, visual_style: checked.carousel.visual_style, world: checked.carousel.world, hook: checked.carousel.hook };
-    else feedback = errs.slice(0, 10);
+    // the last answer: TASTE problems of the look / hook are accepted and fixed in code (never no design)
+    const settled = errs.length && attempt === 2 && onlyTaste(errs) ? settleCarousel(checked.carousel) : null;
+    if (!errs.length || settled) {
+      const c0 = settled || checked.carousel;
+      look = { version: CAROUSEL_BRIEF_VERSION, big_idea: c0.big_idea, visual_style: c0.visual_style, world: c0.world, hook: c0.hook };
+    } else feedback = errs.slice(0, 10);
   }
   if (!look) throw Object.assign(new Error('BRIEF_INVALID'), { code: 'BRIEF_INVALID', errors: feedback, calls });
   const lookMs = Date.now() - started;
@@ -441,12 +551,12 @@ export async function planCarousel(input) {
     const restCalls = written.map((w) => w.call);
     const raw = { big_idea: look.big_idea, visual_style: look.visual_style, world: look.world, hook: look.hook, points: written.slice(0, points.length).map((w, i) => ({ ...(w.slide || {}), number: i + 1 })), cta_slide: written[points.length].slide || {} };
     const checked = validateCarousel(raw, { caption: input.caption, facts: input.facts, points, approved: !!input.approved });
-    let c = { ...checked.carousel, hook: look.hook };
+    let c = { ...checked.carousel, hook: look.hook, ...plannedScenesOf(input.approved, points) };
     const bySlide = {};
     for (const e of checked.errors) { const id = slideOfError(e); if (id && id !== 'hook') (bySlide[id] ||= []).push(e); }
-    const fixes = await Promise.all(Object.entries(bySlide).map(async ([id, problems]) => ({ id, problems, ...(await reviseSlide({ carousel: c, id, problems, mode: 'rules', caption: input.caption, facts: input.facts, points, brand: input.brand })) })));
+    const fixes = await Promise.all(Object.entries(bySlide).map(async ([id, problems]) => ({ id, problems, ...(await reviseSlide({ carousel: c, id, problems, mode: 'rules', caption: input.caption, facts: input.facts, points, brand: input.brand, approved: !!input.approved })) })));
     const repairs = [];
-    for (const f of fixes) { c = withSlide(c, f.id, f.slide); restCalls.push(...f.calls); repairs.push({ slide: f.id, problems: f.problems }); }
+    for (const f of fixes) { c = withSlide(c, f.id, f.slide); restCalls.push(...f.calls); repairs.push({ slide: f.id, problems: f.problems, ...(f.fallback ? { fallback: 'plain_scene' } : {}) }); }
     const sets = slideIds(c).filter((id) => id !== 'hook').map((id) => ({ id, context: id === 'cta' ? 'closing call-to-action slide' : `point ${getSlide(c, id).number}: ${getSlide(c, id).from_caption}`, candidates: getSlide(c, id).headline_candidates }));
     const judge = judgeHeadlines({ caption: input.caption, sets }).catch(judgeCatch);
     return { carousel: c, judge, repairs, calls: restCalls, adjusted: checked.adjusted, durationMs: Date.now() - t0 };
@@ -482,14 +592,14 @@ function slideJob({ c, id, index, total, common, reference, judgeFor, ctx, lockF
   const concept = conceptOf(s, { layout, style: c.visual_style, bigIdea, number: s.number ?? null });
   let revisedSlide = null;
   return renderConcept({
-    ...common, concept, referenceImages: reference ? [reference] : [], slide: { index, total }, step: `slide_${index}`, lockText,
+    ...common, concept, referenceImages: Array.isArray(reference) ? reference : reference ? [reference] : [], slide: { index, total }, step: `slide_${index}`, lockText,
     extraExpected: [...(concept.number != null ? [String(concept.number).padStart(2, '0')] : []), `${index}/${total}`],
-    qcContext: `This is slide ${index} of ${total} of a carousel (${kind === 'point' ? `point ${s.number}: "${s.from_caption}"` : kind === 'hook' ? 'the hook' : 'the closing call to action'}). It must look like one series: ${c.world}`,
+    qcContext: `This is slide ${index} of ${total} of a carousel (${kind === 'point' ? `point ${s.number}: "${s.from_caption}"` : kind === 'hook' ? 'the hook' : 'the closing call to action'}). It must look like one series: ${stripZoneLanguage(c.world, null).text}`,
     beforeCompose: judgeFor ? async (cur) => { const pick = await judgeFor(id); const ap = applyPick({ headline: cur.hook_headline, headline_ranked: cur.headline_ranked }, pick); return { ...cur, hook_headline: ap.headline, headline_ranked: ap.headline_ranked || [] }; } : null,
     reviseConcept: async ({ concept: cur, qc }) => {
       const problems = (qc.issues || []).filter((i) => !/^possible \(mild\)/.test(i)).slice(0, 6);
       const base = withSlide(c, id, { ...s, headline: cur.hook_headline });
-      const r = await reviseSlide({ carousel: base, id, problems, mode: 'meaning', caption: ctx.caption, facts: ctx.facts, points: ctx.points, brand: common.brand });
+      const r = await reviseSlide({ carousel: base, id, problems, mode: 'meaning', caption: ctx.caption, facts: ctx.facts, points: ctx.points, brand: common.brand, approved: !!ctx.approved });
       revisedSlide = r.slide;
       return { concept: { image_prompt: r.slide.image_prompt, image_labels: r.slide.image_labels, symbols: r.slide.symbols, big_idea: kind === 'point' ? r.slide.visual_idea : bigIdea, ...(r.headlineChanged ? { hook_headline: r.slide.headline, headline_ranked: [] } : {}) }, calls: r.calls };
     },
@@ -497,15 +607,15 @@ function slideJob({ c, id, index, total, common, reference, judgeFor, ctx, lockF
 }
 
 /**
- * Renders the given slides of a carousel from a reference picture (the hook's): all at once up to `concurrency`; a slide the image API
+ * Renders the given slides of a carousel from a reference picture (the hook's; or a list: [the person's upload, the hook's]): all at once up to `concurrency`; a slide the image API
  * rate-limited is tried again afterwards at CAROUSEL_RATE_LIMITED_CONCURRENCY. Used by generateCarousel and to regenerate single slides.
  */
 export async function regenerateSlides({ carousel, ids, reference, provider, brand, logo = null, input, points, shape = 'portrait', quality = 'medium', qcRetries = QC_MAX_RETRIES, concurrency = CAROUSEL_CONCURRENCY, judgeFor = null, onSlideStart = null, onSlideDone = null, total: totalOverride = null, lockFor = null }) {
   const c = carousel;
   const all = slideIds(c);
   const total = totalOverride || all.length;
-  const common = { provider, brand, logo, caption: input.caption, facts: input.facts, shape, quality, qcRetries };
-  const ctx = { caption: input.caption, facts: input.facts, points: points || captionPoints(input.caption) };
+  const common = { provider, brand, logo, caption: input.caption, facts: input.facts, shape, quality, qcRetries, posterInput: input };
+  const ctx = { caption: input.caption, facts: input.facts, points: points || captionPoints(input.caption), approved: !!input.approved };
   const safe = async (fn, arg) => { if (fn) { try { await fn(arg); } catch { /* progress is best effort */ } } };
   const run = (id) => async () => {
     await safe(onSlideStart, id);
@@ -534,8 +644,8 @@ export async function generateCarousel({ input, provider, brand, logo = null, sh
   if (onStage) { try { await onStage('concept'); } catch { /* best effort */ } }
   // the SPLIT brief: the look + hook first; the hook picture starts at once while the other slides are written in parallel
   const plan = await planCarousel({ ...input, brand });
-  const common = { provider, brand, logo, caption: input.caption, facts: input.facts, shape, quality, qcRetries };
-  const ctx = { caption: input.caption, facts: input.facts, points: plan.points };
+  const common = { provider, brand, logo, caption: input.caption, facts: input.facts, shape, quality, qcRetries, posterInput: input };
+  const ctx = { caption: input.caption, facts: input.facts, points: plan.points, approved: !!input.approved };
   const hookJudgeFor = async (id) => (await plan.hookJudge).picks?.[id] || null;
   const [hook, rest] = await Promise.all([
     slideJob({ c: plan.partial, id: 'hook', index: 1, total: plan.total, common, reference: null, judgeFor: hookJudgeFor, ctx }),

@@ -1,3 +1,4 @@
+import '../../../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 import { describe, test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import dotenv from 'dotenv';
@@ -292,6 +293,54 @@ describe('Content Calendar generation (real MongoDB, scripted providers)', () =>
     assert.ok((await current()).items.every((i) => i.objective === 'engagement'));
   });
 
+  test('12b: a SHORT answer keeps its good posts and asks again only for the missing slots, with no repair feedback (real run 2026-12-08)', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    await seedStrategy();
+    const provider = mockCalendarProvider({ behavior: ({ slots, callNumber }) => ({ items: (callNumber === 1 ? slots.slice(0, 1) : slots).map((s) => validRawCalendarItem(s)) }) });
+    const r = await generate(provider, { postsPerWeek: 2 });
+    assert.equal(r.generation.status, 'ready');
+    assert.equal(provider.calls.length, 2);
+    const first = provider.calls[0].slots.map((s) => s.index);
+    assert.deepEqual(provider.calls[1].slots.map((s) => s.index), first.slice(1), 'only the missing slots are asked for');
+    assert.doesNotMatch(provider.calls[1].user, /<previous_attempt_feedback>/);
+    assert.match(provider.calls[1].schema.properties.items.description, new RegExp(`^Exactly ${first.length - 1} item`));
+    const items = (await current()).items;
+    assert.equal(items.length, r.generation.progress.totalPosts);
+    const slots = (await SocialContentCalendarItem.find({ project_id: project._id }).select('slot').lean()).map((i) => i.slot);
+    assert.equal(new Set(slots).size, slots.length, 'one post per slot');
+  });
+
+  test('12c: a model that only ever returns ONE post still finishes (each call plans one more slot); a short answer with a bad post is a failed attempt', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    await seedStrategy();
+    const provider = mockCalendarProvider({ behavior: ({ slots }) => ({ items: slots.slice(0, 1).map((s) => validRawCalendarItem(s)) }) });
+    const r = await generate(provider, { postsPerWeek: 2 });
+    assert.equal(r.generation.status, 'ready');
+    assert.equal(provider.calls.length, r.generation.progress.totalPosts);
+
+    await SocialContentCalendarItem.deleteMany({ project_id: project._id });
+    await SocialContentCalendar.deleteMany({ project_id: project._id });
+    const bad = mockCalendarProvider({ behavior: ({ slots }) => ({ items: slots.slice(0, 1).map((s) => validRawCalendarItem(s, { primaryKpi: 'happiness' })) }) });
+    const r2 = await generate(bad, { postsPerWeek: 2 });
+    assert.equal(r2.generation.status, 'failed');
+    assert.equal(bad.calls.length, 2, 'initial + one repair, as before');
+    assert.equal(await SocialContentCalendarItem.countDocuments({ project_id: project._id }), 0);
+  });
+
+  test('12d: picture advice never stops a calendar (2026-12-08: a real run stopped at 8 of 13): weak scenes are sent back once, then accepted', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    await seedStrategy();
+    // every answer, first and rewrite, has a weak picture idea and a made-up service link
+    const weak = { scene: { object: 'a notebook', action: 'lies open with a sign saying SEO tips', setting: 'on a desk' }, pictureStyle: '3d_render', serviceId: String(new mongoose.Types.ObjectId()) };
+    const provider = mockCalendarProvider({ behavior: ({ slots }) => ({ items: slots.map((s) => validRawCalendarItem(s, weak)) }) });
+    const r = await generate(provider, { postsPerWeek: 2 });
+    assert.equal(r.generation.status, 'ready', JSON.stringify(r.generation.failure));
+    assert.match(provider.calls[1].user, /<previous_attempt_feedback>[\s\S]*(explains nothing|writing inside the picture)/, 'the first answer gets the advice');
+    const items = await SocialContentCalendarItem.find({ project_id: project._id }).lean();
+    assert.equal(items.length, r.generation.progress.totalPosts);
+    assert.ok(items.every((it) => /^Scene: a notebook/.test(it.creativeDirection) && !it.serviceId));
+  });
+
   test('13: output that stays invalid fails the attempt with a safe message, saves NO items, and stops after the one repair', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     await seedStrategy();
@@ -398,7 +447,10 @@ describe('Content Calendar generation (real MongoDB, scripted providers)', () =>
     await SocialContentCalendar.deleteMany({ project_id: project._id });
     const stale = mockCalendarProvider({ behavior: ({ slots }) => ({ items: slots.map((s) => validRawCalendarItem(s, { productId: b.id })) }) });
     const r = await generate(stale, { postsPerWeek: 1 });
-    assert.equal(r.generation.status, 'failed', 'the deleted product is not in the planner\'s catalog, so the reference is invalid');
+    // the deleted product is not in the planner's catalog: refused on the first answer, CLEARED on the rewrite (never a stopped calendar)
+    assert.equal(r.generation.status, 'ready', JSON.stringify(r.generation.failure));
+    assert.match(stale.calls[1].user, /not one of the supplied products/);
+    assert.ok((await current()).items.every((i) => i.productId === null));
     assert.doesNotMatch(stale.calls[0].user, new RegExp(b.id));
   });
 
@@ -416,7 +468,10 @@ describe('Content Calendar generation (real MongoDB, scripted providers)', () =>
 
     await SocialContentCalendar.deleteMany({ project_id: project._id });
     const wrong = mockCalendarProvider({ behavior: ({ slots }) => ({ items: slots.map((s) => validRawCalendarItem(s, { productId: String(new mongoose.Types.ObjectId()) })) }) });
-    assert.equal((await generate(wrong, { postsPerWeek: 1 })).generation.status, 'failed');
+    // a product reference in a service business is refused, then cleared on the rewrite
+    assert.equal((await generate(wrong, { postsPerWeek: 1 })).generation.status, 'ready');
+    assert.match(wrong.calls[1].user, /not one of the supplied products|service business/);
+    assert.ok((await current()).items.every((i) => i.productId === null));
   });
 
   test('20: the same service on consecutive posts is cleared (brand-level content instead) and the calendar says so', async (t) => {

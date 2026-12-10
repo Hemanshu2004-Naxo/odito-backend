@@ -91,3 +91,15 @@ export const CALENDAR_RATE_LIMIT = Object.freeze({
   windowMs: num(process.env.SOCIAL_AI_CALENDAR_RATE_WINDOW_MS, 15 * 60 * 1000),
   max: num(process.env.SOCIAL_AI_CALENDAR_RATE_MAX, 6),
 });
+
+/**
+ * Calendar v5 (month plan -> post details). OFF by default: with it off nothing changes and every calendar uses v4.
+ * Read at call time (not at import), so the kill switch and the tests can flip it without a restart of the module graph.
+ */
+export const isCalendarV5Enabled = () => process.env.SOCIAL_AI_CALENDAR_V5 === 'true';
+/** Months a v5 month plan covers (v5.0: one month, about 12 posts at 3 a week). */
+export const CALENDAR_V5_MONTHS = 1;
+/** Stage C: how many posts of ONE calendar are written at the same time (each is one AI call). */
+export const CALENDAR_V5_POST_CONCURRENCY = Math.max(1, Math.min(3, num(process.env.SOCIAL_AI_CALENDAR_V5_POST_CONCURRENCY, 2)));
+/** A month plan still "generating" after this long was interrupted (the process died); it is shown as failed and can be started again. */
+export const CALENDAR_V5_STALE_MS = num(process.env.SOCIAL_AI_CALENDAR_V5_STALE_MS, 10 * 60 * 1000);

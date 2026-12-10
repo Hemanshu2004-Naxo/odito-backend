@@ -26,6 +26,7 @@ export async function renderText({ runs, family, weight = 400, size, width = nul
   const markup = runs.map((r) => {
     const attrs = [`foreground="${r.color || color}"`];
     if (tracking) attrs.push(`letter_spacing="${Math.round(tracking * 1024)}"`);
+    if (r.background) attrs.push(`background="${r.background}"`); // a highlight box behind these words (poster headlines)
     return `<span ${attrs.join(' ')}>${escapeMarkup(r.text)}</span>`;
   }).join('');
   const { data, info } = await sharp({

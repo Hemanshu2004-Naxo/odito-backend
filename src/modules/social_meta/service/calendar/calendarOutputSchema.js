@@ -6,6 +6,8 @@ import { unsupportedFigures } from '../aiContent/contentOutputSchema.js';
 import { PLATFORM_TEXT_LIMITS, MAX_HASHTAGS } from '../aiContent/contentConfig.js';
 import { CALENDAR_FORMATS, ASSET_TYPES } from '../../model/SocialContentCalendarItem.js';
 import { captionPoints } from '../aiDesign/concept/captionList.js';
+import { sceneSchema, applySceneCheck, weakDirection, directionFromScene, pictureStyleFor, DIRECTION_STYLES, SCENE_LIMITS } from './creativeDirection.js';
+import { designPlanProperties, validateDesignPlan } from './designPlan.js';
 
 /**
  * Calendar planning output contract — ONE definition, used twice from the same constants:
@@ -60,7 +62,7 @@ export function buildCalendarToolSchema({ platforms = PLATFORMS, hasServices = f
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['slot', 'platforms', 'format', 'deliverable', 'contentType', 'objective', 'primaryKpi', 'targetAudience', 'occasion', 'topic', 'angle', 'hook', 'hookRef', 'onCreativeText', 'slideTexts', 'creativeDirection', 'contentBrief', 'captionDirection', 'primaryCta', 'engagementPrompt', 'caption', 'hashtags', 'platformContent', 'requiredAssets', 'serviceId', 'productId', 'requiresReview', 'approvalNotes', 'footerDisclaimer'],
+          required: ['slot', 'platforms', 'format', 'deliverable', 'contentType', 'objective', 'primaryKpi', 'targetAudience', 'occasion', 'topic', 'angle', 'hook', 'hookRef', 'onCreativeText', 'slideTexts', 'scene', 'pictureStyle', 'template', 'accentWords', 'callouts', 'badge', 'subline', 'slideScenes', 'contentBrief', 'captionDirection', 'primaryCta', 'engagementPrompt', 'caption', 'hashtags', 'platformContent', 'requiredAssets', 'serviceId', 'productId', 'requiresReview', 'approvalNotes', 'footerDisclaimer'],
           properties: {
             slot: { type: 'integer', minimum: 0 },
             platforms: { type: 'array', minItems: 1, maxItems: platforms.length, items: { type: 'string', enum: [...platforms] } },
@@ -80,7 +82,10 @@ export function buildCalendarToolSchema({ platforms = PLATFORMS, hasServices = f
               type: 'array', maxItems: L.slidesMax, items: str(L.slideText),
               description: `Carousel only: the text of each point slide between the cover and the last (call-to-action) slide, in order, ${L.slidesMin} to ${L.slidesMax} entries of at most 12 words each, restating the caption's own points (no new facts, no web addresses). An empty list for every other format.`,
             },
-            creativeDirection: str(L.creativeDirection),
+            // the creative direction is WRITTEN BY ODITO from the scene (creativeDirection.js): the AI gives the picture, never type or layout
+            scene: sceneSchema(),
+            pictureStyle: { type: 'string', enum: [...DIRECTION_STYLES], description: '"3d_render" (glossy, colourful 3D; the default), "photo" (a bright real photo), "photo_object" (one real object shot like a product photo) or "flat_illustration" (only for an illustrated brand).' },
+            ...designPlanProperties(),
             contentBrief: str(L.brief, 'What the post covers, in two sentences at most. NOT the caption.'),
             captionDirection: str(L.captionDirection, 'Guidance for the later caption writer. NOT the caption.'),
             primaryCta: str(L.cta),
@@ -123,6 +128,27 @@ const BAD_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 const OBJECT_ID_RE = /^[a-f0-9]{24}$/i;
 const HASHTAG_RE = /^#[\p{L}\p{N}_]{1,50}$/u;
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * A format written in another spelling of a real format ("Static Post", "image", "reels") is the same format, not a wrong one: real
+ * runs (2026-12-08) were refused for this. Returns the canonical name, or null when it is not clearly one of CALENDAR_FORMATS.
+ */
+const FORMAT_ALIASES = Object.freeze({
+  static: 'static_post', static_image: 'static_post', image: 'static_post', image_post: 'static_post', single_image: 'static_post', photo: 'static_post', photo_post: 'static_post', graphic: 'static_post', post: 'static_post',
+  carousel_post: 'carousel', slides: 'carousel', slideshow: 'carousel',
+  reels: 'reel', short: 'reel', shorts: 'reel', short_video: 'reel',
+  video_post: 'video', long_video: 'video',
+  text: 'text_post', text_only: 'text_post', status: 'text_post',
+});
+/** How a format reads in a sentence shown to the person ("the third static post in a row"). */
+const FORMAT_WORDS = Object.freeze({ static_post: 'static post', carousel: 'carousel', reel: 'Reel', video: 'video', text_post: 'text post' });
+
+export function normalizeFormat(value) {
+  if (typeof value !== 'string') return null;
+  const key = value.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (CALENDAR_FORMATS.includes(key)) return key;
+  return FORMAT_ALIASES[key] || null;
+}
 
 /**
  * @param {unknown} raw  the model's tool input
@@ -225,7 +251,9 @@ export function validateCalendarBatch(raw, ctx) {
     }
     platforms = PLATFORMS.filter((x) => platforms.includes(x));
 
-    const format = oneOf(entry.format, `${p}.format`, CALENDAR_FORMATS);
+    const formatFixed = normalizeFormat(entry.format);
+    if (formatFixed && formatFixed !== entry.format) adjusted.push(`${p}.format: written as a known format name`);
+    const format = oneOf(formatFixed || entry.format, `${p}.format`, CALENDAR_FORMATS);
     if (format === 'text_post' && platforms.includes('instagram')) fail(`${p}.format`, 'an Instagram post needs an image or video, so text_post cannot target Instagram');
 
     const contentType = oneOf(entry.contentType, `${p}.contentType`, CONTENT_MIX_TYPES);
@@ -245,14 +273,16 @@ export function validateCalendarBatch(raw, ctx) {
     // references: only the business's own active catalog, and only the kind its business model uses
     let serviceId = null;
     let productId = null;
+    // a wrong service / product link is corrected on the first answer; on a rewrite it is cleared (the post stays general) - never a stop
+    const linkProblem = (path, why) => (ctx.lenientScenes === true ? adjusted.push(`${path}: ${why}; cleared`) : fail(path, why));
     if (entry.serviceId !== null && entry.serviceId !== undefined) {
-      if (typeof entry.serviceId !== 'string' || !OBJECT_ID_RE.test(entry.serviceId) || !catalog.services.has(entry.serviceId.toLowerCase())) fail(`${p}.serviceId`, 'is not one of the supplied services');
-      else if (catalog.businessModel === 'product') fail(`${p}.serviceId`, 'this is a product business: reference a product, not a service');
+      if (typeof entry.serviceId !== 'string' || !OBJECT_ID_RE.test(entry.serviceId) || !catalog.services.has(entry.serviceId.toLowerCase())) linkProblem(`${p}.serviceId`, 'is not one of the supplied services');
+      else if (catalog.businessModel === 'product') linkProblem(`${p}.serviceId`, 'this is a product business: reference a product, not a service');
       else serviceId = entry.serviceId.toLowerCase();
     }
     if (entry.productId !== null && entry.productId !== undefined) {
-      if (typeof entry.productId !== 'string' || !OBJECT_ID_RE.test(entry.productId) || !catalog.products.has(entry.productId.toLowerCase())) fail(`${p}.productId`, 'is not one of the supplied products');
-      else if (catalog.businessModel === 'service') fail(`${p}.productId`, 'this is a service business: reference a service, not a product');
+      if (typeof entry.productId !== 'string' || !OBJECT_ID_RE.test(entry.productId) || !catalog.products.has(entry.productId.toLowerCase())) linkProblem(`${p}.productId`, 'is not one of the supplied products');
+      else if (catalog.businessModel === 'service') linkProblem(`${p}.productId`, 'this is a service business: reference a service, not a product');
       else productId = entry.productId.toLowerCase();
     }
 
@@ -319,6 +349,38 @@ export function validateCalendarBatch(raw, ctx) {
       slideTexts.forEach((t, j) => { if (WEB_ADDRESS_RE.test(t)) fail(`${p}.slideTexts[${j}]`, 'must not contain a web address (it goes in the caption)'); });
     }
 
+    // the creative direction: written by code from the AI's picture idea (scene + style). A weak idea is refused with its reason, so
+    // that post's scene is written again; a free-text direction (an older answer shape) is kept unless it only describes type / a plain background
+    let creativeDirection = '';
+    let designPlan = null;
+    const headlineNow = typeof entry.onCreativeText === 'string' && entry.onCreativeText.trim() ? entry.onCreativeText : hook;
+    if (isObj(entry.scene)) {
+      let scene = {
+        object: text(entry.scene.object, `${p}.scene.object`, SCENE_LIMITS.object),
+        action: text(entry.scene.action, `${p}.scene.action`, SCENE_LIMITS.action),
+        setting: text(entry.scene.setting, `${p}.scene.setting`, SCENE_LIMITS.setting),
+      };
+      // any weak or empty idea is asked again once; on the rewrite it is accepted, and a still-unusable one becomes a safe default
+      scene = applySceneCheck(scene, `${p}.scene`, {
+        lenient: ctx.lenientScenes === true, fail, adjusted,
+        about: [topic, headlineNow, ...slideTexts, entry.contentBrief, caption].filter((x) => typeof x === 'string').join(' | '),
+        fallback: { headline: headlineNow, topic },
+      });
+      const picked = pictureStyleFor(entry.pictureStyle, { allowFlat: ctx.allowFlat === true });
+      if (picked.changed) adjusted.push(`${p}.pictureStyle: set to ${picked.style}`);
+      creativeDirection = directionFromScene(scene, picked.style);
+      designPlan = validateDesignPlan(entry, {
+        format, headline: headlineNow, slideTexts, topic, caption, brief: typeof entry.contentBrief === 'string' ? entry.contentBrief : '', cta: primaryCta, scene, pictureStyle: picked.style,
+      }, { path: p, lenient: ctx.lenientScenes === true, fail, adjusted, allowedFactsText: ctx.allowedFactsText, prohibitedPhrases: ctx.prohibitedPhrases || [] });
+    } else if (typeof entry.creativeDirection === 'string' && entry.creativeDirection.trim()) {
+      creativeDirection = text(entry.creativeDirection, `${p}.creativeDirection`, CALENDAR_LIMITS.creativeDirection);
+      const weak = weakDirection(creativeDirection);
+      if (weak && ctx.lenientScenes === true) adjusted.push(`${p}.creativeDirection: ${weak} (accepted after a rewrite)`);
+      else if (weak) fail(`${p}.scene`, `${weak}: give the picture as scene { object, action, setting } - one concrete object, what visibly happens to it, and where`);
+    } else {
+      fail(`${p}.scene`, 'must be an object { object, action, setting }: one concrete picture that shows the post\'s point');
+    }
+
     items.push({
       slot: slot.index,
       contentDate: slot.date,
@@ -338,7 +400,8 @@ export function validateCalendarBatch(raw, ctx) {
       hookRef,
       onCreativeText: text(entry.onCreativeText, `${p}.onCreativeText`, CALENDAR_LIMITS.onCreativeText),
       slideTexts,
-      creativeDirection: text(entry.creativeDirection, `${p}.creativeDirection`, CALENDAR_LIMITS.creativeDirection),
+      creativeDirection,
+      designPlan,
       contentBrief: text(entry.contentBrief, `${p}.contentBrief`, CALENDAR_LIMITS.brief),
       captionDirection: text(entry.captionDirection, `${p}.captionDirection`, CALENDAR_LIMITS.captionDirection),
       primaryCta,
@@ -433,7 +496,7 @@ export function applyVariety(items, { serviceCount = 0, productCount = 0, total 
   const formats = [...(prior.formats || []), ...out.map((it) => it.format)];
   const offset = (prior.formats || []).length;
   for (let j = Math.max(offset, 2); j < formats.length; j += 1) {
-    if (formats[j] === formats[j - 1] && formats[j] === formats[j - 2]) warnings.push(`${out[j - offset].contentDate}: the same format (${formats[j]}) is used three posts in a row.`);
+    if (formats[j] === formats[j - 1] && formats[j] === formats[j - 2]) warnings.push(`${out[j - offset].contentDate}: this is the third ${FORMAT_WORDS[formats[j]] || 'post of the same format'} in a row.`);
   }
   const last = out[out.length - 1];
   return {

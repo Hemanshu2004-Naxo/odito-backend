@@ -58,6 +58,8 @@ export const BRIDGE_CAPABILITY_MIN_VERSIONS = Object.freeze({
   seo_conditional_write: '1.7.0',
   // DELETE /faq-schema/{postId} — undo of an agent-added FAQ that did not exist before.
   faq_schema_delete: '1.7.0',
+  // GET /page-facts/{postId} — read-only facts for the Author & Schema Auto-Fix.
+  page_facts: '1.8.0',
 });
 
 // odito_backend/src/modules/external_integration/service/ -> repo root is 5 levels up.

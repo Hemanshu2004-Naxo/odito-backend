@@ -4,6 +4,7 @@ import {
   AI_CONFIDENCE_FALLBACK,
   resolveIssueDifficulty,
 } from '../config/issueMetadata.js';
+import { buildRulesNotice, REQUIRED_SIGNALS_VERSION } from '../config/seoRulesVersions.js';
 
 const { ObjectId } = mongoose.Types;
 
@@ -156,6 +157,13 @@ export async function getOnPageIssues(projectId) {
     return enrichedIssue;
   });
 
+  // "Audit rules updated" note: pages crawled before the current rules lack (or carry an older
+  // version of) the signals the new checks read, so they keep the old checks until the next full audit.
+  const [pagesTotal, pagesNeedingRecrawl] = await Promise.all([
+    db.collection('seo_page_data').countDocuments({ projectId: projectIdObj }),
+    db.collection('seo_page_data').countDocuments({ projectId: projectIdObj, 'page_structure_signals.version': { $not: { $gte: REQUIRED_SIGNALS_VERSION } } }),
+  ]);
+
   return {
     issues,
     summary: {
@@ -163,6 +171,7 @@ export async function getOnPageIssues(projectId) {
       total_issues_found: totalIssuesFound,
       total_pages_analyzed: totalPages,
     },
+    rulesNotice: buildRulesNotice({ pagesTotal, pagesNeedingRecrawl }),
   };
 }
 

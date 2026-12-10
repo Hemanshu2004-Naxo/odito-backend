@@ -1,3 +1,4 @@
+import '../../../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 import { describe, test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
@@ -25,6 +26,7 @@ import SocialContentCalendarItem from '../../model/SocialContentCalendarItem.js'
 import { getStudioState } from './socialDesignStudioService.js';
 import { setBriefProviderOverride } from './concept/creativeBrief.js';
 import { setQualityProviderOverride } from './concept/conceptQuality.js';
+import { posterLayoutsEnabled, isPosterLayout } from './concept/posterConfig.js';
 import { validRawStrategy } from '../../testSupport/aiStrategyFixtures.js';
 import { asWaitingForDesign } from '../../testSupport/approvalFixtures.js';
 import { removeProjectMedia, listProjectMedia, makeImage } from '../../testSupport/designFixtures.js';
@@ -203,7 +205,15 @@ describe('Concept Studio (real MongoDB + sharp + storage; Claude and the image m
     assert.equal(r.generation.status, 'ready', JSON.stringify({ f: r.generation.failure, c: r.generation.candidates.map((c) => c.failure) }));
     assert.equal(r.generation.candidates.length, 3);
     assert.ok(r.generation.candidates.every((c) => c.status === 'ready' && c.preview?.url && c.preview.quality === 'low'));
-    assert.equal(new Set(r.generation.candidates.map((c) => c.concept.layout)).size, 3);
+    // with SOCIAL_AI_POSTER_LAYOUTS on, a carousel's hook options all use the post's one poster family (its slides follow it); otherwise 3 layouts
+    if (posterLayoutsEnabled()) {
+      assert.equal(new Set(r.generation.candidates.map((c) => c.concept.layout)).size, 1);
+      assert.ok(isPosterLayout(r.generation.candidates[0].concept.layout));
+      // the stored concept (not the public summary) carries the poster words the pick renders with
+      const stored = await SocialDesignGeneration.findById(r.generation.id).lean();
+      assert.ok(stored.candidates.every((c) => isPosterLayout(c.concept.layout) && c.concept.poster?.kind === 'cover'));
+    }
+    else assert.equal(new Set(r.generation.candidates.map((c) => c.concept.layout)).size, 3);
     assert.ok(provider.calls.every((c) => c.quality === 'low' && c.size === '1088x1360'));
     assert.equal(qc.log.length, 0, 'previews are not quality-checked');
     assert.ok(r.generation.costUsd > 0);
@@ -298,6 +308,37 @@ describe('Concept Studio (real MongoDB + sharp + storage; Claude and the image m
     assert.equal(slides.generation.slides.length, 5, 'Approvals reads the carousel slides');
   });
 
+  test('A1b: Regenerate with the person\'s description: it is stored, reaches the brief AND the image prompt, single and carousel', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    const { brief, provider } = scripted();
+    const users = []; const prompts = [];
+    const ask = brief.generateStructured.bind(brief);
+    brief.generateStructured = async (req) => { users.push(String(req.user || '')); return ask(req); };
+    const draw = provider.generateImage.bind(provider);
+    provider.generateImage = async (req) => { prompts.push(String(req.prompt || '')); return draw(req); };
+    const REQUEST = 'A laptop showing a green highlighted link, warm office light';
+
+    const pub = await seedPost();
+    const single = await startPostDesign(pid, userId, { publicationId: pub.id, contentVersion: 1, format: 'single', instruction: `  ${REQUEST}  ` }, { background: false });
+    assert.equal(single.success, true, JSON.stringify(single));
+    const rec = await SocialDesignGeneration.findOne({ publication_id: pub.id }).sort({ createdAt: -1 }).lean();
+    assert.equal(rec.userRequest, REQUEST);
+    assert.ok(users.some((u) => u.includes(`THE PERSON ASKED FOR THIS DESIGN`) && u.includes(REQUEST)), 'the brief was told');
+    assert.ok(prompts.length && prompts.every((p) => p.includes(`The person asked for this picture: "${REQUEST}"`)), 'every image prompt carries it');
+
+    users.length = 0; prompts.length = 0;
+    const pub2 = await seedPost();
+    const carousel = await startPostDesign(pid, userId, { publicationId: pub2.id, contentVersion: 1, format: 'carousel', instruction: REQUEST }, { background: false });
+    assert.equal(carousel.success, true, JSON.stringify(carousel));
+    assert.equal(carousel.format, 'carousel');
+    assert.ok(users.filter((u) => u.includes(REQUEST)).length >= 2, 'the hook brief and the slides were told');
+    assert.ok(prompts.length >= 5 && prompts.every((p) => p.includes(REQUEST)), 'every slide picture carries it');
+
+    // too long / not text: refused before anything is made
+    assert.equal((await startPostDesign(pid, userId, { publicationId: pub.id, contentVersion: 1, instruction: 'x'.repeat(1001) }, { background: false })).error.code, 'INVALID_INSTRUCTION');
+    assert.equal((await startPostDesign(pid, userId, { publicationId: pub.id, contentVersion: 1, instruction: { a: 1 } }, { background: false })).error.code, 'INVALID_INSTRUCTION');
+  });
+
   test('A2: Regenerate re-checks the format every time: an explicit Single overrides the plan (calendar follows), then no choice -> the caption list', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     scripted();
@@ -381,6 +422,66 @@ describe('Concept Studio (real MongoDB + sharp + storage; Claude and the image m
     assert.equal(after.media.length, 5);
     assert.notEqual(after.media[2].url, before.media[2].url);
     assert.deepEqual([0, 1, 3, 4].map((i) => after.media[i].url), [0, 1, 3, 4].map((i) => before.media[i].url));
+  });
+
+  test('3b: Regenerate this slide with the person\'s description: one text call rewrites that slide\'s picture idea, the image prompt carries the request, the words stay', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    const { pub, brief, provider } = await carouselPost();
+    const before = await row(pub.id);
+    const recBefore = await SocialDesignGeneration.findOne({ publication_id: pub.id, 'studio.format': 'carousel' }).sort({ createdAt: -1 }).lean();
+    const users = []; const prompts = [];
+    const ask = brief.generateStructured.bind(brief);
+    brief.generateStructured = async (req) => { users.push({ tool: req.tool.name, user: String(req.user || '') }); return ask(req); };
+    const draw = provider.generateImage.bind(provider);
+    provider.generateImage = async (req) => { prompts.push(String(req.prompt || '')); return draw(req); };
+    const REQUEST = 'A laptop on a bright desk with a browser showing a website';
+
+    // refused before anything is made
+    assert.equal((await regenerateCarouselSlide(pid, userId, { publicationId: pub.id, contentVersion: 1, designVersion: before.designVersion, slideKey: 'p1', instruction: 'x'.repeat(1001) }, { background: false })).error.code, 'INVALID_INSTRUCTION');
+    assert.equal(users.length + prompts.length, 0);
+
+    const r = await regenerateCarouselSlide(pid, userId, { publicationId: pub.id, contentVersion: 1, designVersion: before.designVersion, slideKey: 'p1', instruction: REQUEST }, { background: false });
+    assert.equal(r.success, true, JSON.stringify(r));
+    const revise = users.filter((u) => u.tool === 'emit_revised_slide');
+    assert.equal(revise.length, 1, 'one text call for the request');
+    assert.match(revise[0].user, /The person asked for a NEW picture for this slide/);
+    assert.ok(revise[0].user.includes(REQUEST));
+    assert.ok(prompts.length >= 1 && prompts.every((p) => p.includes(`The person asked for this picture: "${REQUEST}"`)));
+    const rec = await SocialDesignGeneration.findById(recBefore._id).lean();
+    assert.equal(rec.studio.instruction, REQUEST);
+    const p1 = rec.carousel.brief.points.find((p) => p.number === 1);
+    const p1Before = recBefore.carousel.brief.points.find((p) => p.number === 1);
+    assert.equal(p1.headline, p1Before.headline, 'the slide words stay');
+    const after = await row(pub.id);
+    assert.equal(after.designVersion, before.designVersion + 1);
+    assert.notEqual(after.media[1].url, before.media[1].url);
+  });
+
+  test('3c: Regenerate this slide with a reference image: a bad upload is refused first; the picture follows the upload (first reference) and keeps the hook for continuity', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    const { pub, provider } = await carouselPost();
+    const before = await row(pub.id);
+    const calls = [];
+    const draw = provider.generateImage.bind(provider);
+    provider.generateImage = async (req) => { calls.push({ prompt: String(req.prompt || ''), refs: req.referenceImages || [] }); return draw(req); };
+
+    // refused before anything is claimed or drawn
+    const bad = await regenerateCarouselSlide(pid, userId, { publicationId: pub.id, contentVersion: 1, designVersion: before.designVersion, slideKey: 'p1', referenceImage: 'data:text/plain;base64,aGVsbG8=' }, { background: false });
+    assert.equal(bad.error.code, 'INVALID_REFERENCE');
+    assert.equal(calls.length, 0);
+
+    const upload = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 80, channels: 3, background: '#ff5500' } }).png().toBuffer()).toString('base64')}`;
+    const r = await regenerateCarouselSlide(pid, userId, { publicationId: pub.id, contentVersion: 1, designVersion: before.designVersion, slideKey: 'p1', referenceImage: upload }, { background: false });
+    assert.equal(r.success, true, JSON.stringify(r));
+    assert.ok(calls.length >= 1);
+    for (const c of calls) {
+      assert.equal(c.refs.length, 2, 'the upload and the hook picture');
+      assert.match(c.prompt, /The FIRST reference image is the person's own reference: follow it/);
+      assert.doesNotMatch(c.prompt, /do not copy the reference composition/);
+    }
+    const after = await row(pub.id);
+    assert.equal(after.designVersion, before.designVersion + 1);
+    assert.notEqual(after.media[1].url, before.media[1].url);
   });
 
   test('4: reorder (every slide once) and delete (at least 2 stay) are new design versions; a stale design version is refused', async (t) => {

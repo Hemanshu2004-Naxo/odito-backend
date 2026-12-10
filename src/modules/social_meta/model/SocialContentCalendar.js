@@ -56,6 +56,11 @@ const socialContentCalendarSchema = new mongoose.Schema({
     profileSnapshotHash: { type: String, default: null },
   },
 
+  // Calendar v5 (behind SOCIAL_AI_CALENDAR_V5): a calendar written post by post from an APPROVED month plan (SocialMonthPlan). Absent on
+  // every older calendar, which therefore stays v4 and runs exactly as before. No default, so nothing is written to old documents.
+  engine: { type: String, enum: ['v4', 'v5'], default: undefined },
+  monthPlanId: { type: mongoose.Schema.Types.ObjectId, ref: 'SocialMonthPlan', default: undefined },
+
   // What was planned (written when the run finishes)
   plan: {
     totalItems: { type: Number, default: 0 },
@@ -113,6 +118,7 @@ socialContentCalendarSchema.index(
   { unique: true, partialFilterExpression: { status: 'generating' }, name: 'unique_calendar_generating_in_flight' },
 );
 socialContentCalendarSchema.index({ project_id: 1, status: 1, version: -1 }, { name: 'calendar_project_status_version' });
+socialContentCalendarSchema.index({ project_id: 1, monthPlanId: 1 }, { name: 'calendar_by_month_plan', partialFilterExpression: { monthPlanId: { $exists: true } } });
 
 const SocialContentCalendar = mongoose.model('SocialContentCalendar', socialContentCalendarSchema);
 export default SocialContentCalendar;

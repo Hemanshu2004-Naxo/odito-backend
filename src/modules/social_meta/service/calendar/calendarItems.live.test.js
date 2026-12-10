@@ -1,3 +1,4 @@
+import '../../../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 import { describe, test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import 'dotenv/config';
@@ -19,7 +20,7 @@ import { startGeneration as startStrategy, setProviderOverride as setStrategyPro
 import { startCalendarGeneration, getCalendarState, setCalendarProviderOverride, resetCalendarProviderOverride } from './socialContentCalendarService.js';
 import { setContentProviderOverride, resetContentProviderOverride } from '../aiContent/socialContentGenerationService.js';
 import {
-  getItemOptions, getItem, updateItem, createItem, approvePost, revokeItemApproval, regenerateItem, generateItemContent,
+  getItemOptions, getItem, updateItem, createItem, approvePost, revokeItemApproval, regenerateItem, generateItemContent, upgradeDesignPlan,
 } from './socialContentCalendarItemService.js';
 import {
   validRawStrategy, mockProvider, mockCalendarProvider, validRawCalendarItem, mockContentProvider, validRawPost,
@@ -523,6 +524,49 @@ describe('Content Calendar item workspace (real MongoDB, scripted providers)', (
     assert.equal(provider.calls[0].slots.length, 1);
     assert.match(provider.calls[0].user, /<regenerate_this_post>/);
     assert.match(provider.calls[0].user, /fields_to_rewrite: topic \| hook \| angle/);
+  });
+
+  test('25b: "Upgrade creative direction" is ONE AI call that fills the design plan; on an approved post it never touches the approval or its words', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    await seedStrategy(); await seedCalendar();
+    const answer = { scene: { object: 'a toothbrush', action: 'sweeps along a model tooth as foam lifts the plaque away', setting: 'beside a bright bathroom sink' }, pictureStyle: '3d_render', template: 'B', accentWords: [], callouts: ['Brushing well protects your smile'], badge: '', subline: '', slideScenes: [] };
+    const provider = mockCalendarProvider({ behavior: () => answer });
+    setCalendarProviderOverride(provider);
+
+    // a post that is NOT approved: the plan + its short "Scene:" summary are written as an edit
+    const doc = await first();
+    const r = ok(await upgradeDesignPlan(pid, userId, String(doc._id), { expectedRevision: 0 }));
+    assert.equal(r.upgraded, true);
+    assert.equal(provider.calls.length, 1, 'one AI call');
+    let saved = await reload(doc);
+    assert.equal(saved.designPlan.source, 'upgrade');
+    assert.equal(saved.designPlan.scene.object, 'a toothbrush');
+    assert.deepEqual(saved.designPlan.callouts, ['Brushing well protects your smile']);
+    assert.match(saved.creativeDirection, /^Scene: a toothbrush/);
+    assert.equal(saved.revision, 1);
+    assert.equal(saved.caption, doc.caption, 'words untouched');
+
+    // an APPROVED post: only the plan is added; approval, printed key and revision stay; the new callout waits for re-approval
+    const other = (await SocialContentCalendarItem.find({ project_id: project._id, _id: { $ne: doc._id } }).sort({ contentDate: 1 }).lean())[0];
+    ok(await approvePost(pid, userId, String(other._id), { expectedRevision: other.revision }));
+    const approved = await reload(other);
+    const approvalBefore = await SocialPostApproval.findById(approved.approvalId).lean();
+    const r2 = ok(await upgradeDesignPlan(pid, userId, String(other._id), { expectedRevision: approved.revision }));
+    assert.equal(r2.printedWordsPending, true);
+    saved = await reload(other);
+    assert.equal(String(saved.approvalId), String(approved.approvalId));
+    assert.equal(saved.approvedRevision, approved.approvedRevision);
+    assert.equal(saved.revision, approved.revision, 'no edit, so the approval is still current');
+    assert.equal(saved.creativeDirection, approved.creativeDirection, 'the approved direction stays');
+    assert.equal(saved.designPlan.scene.object, 'a toothbrush');
+    const approvalAfter = await SocialPostApproval.findById(approved.approvalId).lean();
+    assert.equal(approvalAfter.printedKey, approvalBefore.printedKey);
+    assert.deepEqual(approvalAfter.inputs.design ?? null, approvalBefore.inputs.design ?? null);
+
+    // stale revision -> conflict, no AI call
+    const calls = provider.calls.length;
+    assert.equal((await upgradeDesignPlan(pid, userId, String(doc._id), { expectedRevision: 0 })).error.code, 'ITEM_CONFLICT');
+    assert.equal(provider.calls.length, calls);
   });
 
   test('26: a person\'s edits are PROTECTED: regenerating them needs explicit confirmation, and nothing is called without it', async (t) => {

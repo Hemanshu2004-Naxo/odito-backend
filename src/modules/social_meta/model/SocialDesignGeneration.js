@@ -47,7 +47,7 @@ const candidateSchema = new mongoose.Schema({
   notes: { type: [String], default: [] },
   // the photograph could not be made, so this design uses a layout without one: the user-safe code and the sentence shown with it
   fallback: { code: { type: String, default: null }, message: { type: String, default: null } },
-  instruction: { type: String, default: null, maxlength: 400 }, // the person's change request that produced this revision (their own words)
+  instruction: { type: String, default: null, maxlength: 1000 }, // the person's change request that produced this revision (their own words)
   failure: { code: { type: String, default: null }, message: { type: String, default: null } },
   attached: { type: Boolean, default: false }, // this candidate's media was attached as the post's design
   attachedDesignVersion: { type: Number, default: null },
@@ -109,6 +109,14 @@ const socialDesignGenerationSchema = new mongoose.Schema({
   queuedAt: { type: Date, default: null },
   bulkId: { type: String, default: null, maxlength: 60 },
   replaceApproved: { type: Boolean, default: false },
+  // (additive, 2026-12-09) what the person wrote when they clicked Regenerate design: their own description of the picture they want
+  userRequest: { type: String, default: null, maxlength: 1000 },
+  // what Odito changed for it, in one sentence (designRequest.js), shown next to the design
+  userRequestSummary: { type: String, default: null, maxlength: 300 },
+  // (additive, 2026-12-09) the reference image the person uploaded with Regenerate design: the new design follows its layout and style
+  userReference: { url: { type: String, default: null, maxlength: 600 }, storageKey: { type: String, default: null, maxlength: 200 } },
+  // (additive) a follow-up change to a design built from a reference: the CURRENT design it edits (the reference is carried over above)
+  referenceBase: { url: { type: String, default: null, maxlength: 600 }, storageKey: { type: String, default: null, maxlength: 200 } },
 
   // 'single' = the original one-image flow (attached and submitted for review by the run itself); 'studio' = Creative Studio candidates.
   mode: { type: String, enum: ['single', 'studio'], default: 'single' },
@@ -122,7 +130,7 @@ const socialDesignGenerationSchema = new mongoose.Schema({
     // 'auto_carousel' (additive): a carousel from Content Approvals - one hook concept written and picked by Odito, no Compare step
     action: { type: String, enum: ['generate_all', 'regenerate', 'render', 'regenerate_slide', 'auto_carousel', null], default: null },
     candidateId: { type: mongoose.Schema.Types.ObjectId, default: null },
-    instruction: { type: String, default: null, maxlength: 400 },
+    instruction: { type: String, default: null, maxlength: 1000 },
     productMediaIds: { type: [mongoose.Schema.Types.ObjectId], default: [] }, // the product photos the person chose for the design
   },
   candidates: { type: [candidateSchema], default: [] },

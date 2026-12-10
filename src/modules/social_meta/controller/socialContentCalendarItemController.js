@@ -1,5 +1,5 @@
 import {
-  getItemOptions, getItem, updateItem, createItem, approvePost, revokeItemApproval, regenerateItem, generateItemContent, getItemApproval, removeItem, restoreItem,
+  getItemOptions, getItem, updateItem, createItem, approvePost, revokeItemApproval, regenerateItem, generateItemContent, getItemApproval, removeItem, restoreItem, upgradeDesignPlan,
 } from '../service/calendar/socialContentCalendarItemService.js';
 import { previewBulkApprove, bulkApprove, previewBulkDesign, startBulkDesign, bulkDesignStatus } from '../service/calendar/bulkActions.js';
 import { ResponseUtil } from '../../../utils/ResponseUtil.js';
@@ -75,6 +75,8 @@ export const removeItemHandler = run('remove the post from the calendar', (req) 
 export const restoreItemHandler = run('bring the post back', (req) => restoreItem(req.projectId, req.userId, req.params.itemId, bodyWithoutRouting(req)));
 export const revokeApprovalHandler = run('withdraw the approval', (req) => revokeItemApproval(req.projectId, req.userId, req.params.itemId, bodyWithoutRouting(req)));
 export const regenerateItemHandler = run('regenerate the plan', (req) => regenerateItem(req.projectId, req.userId, req.params.itemId, bodyWithoutRouting(req)));
+/** POST /items/:itemId/upgrade-direction { expectedRevision } - one AI call fills the post's design plan; its words and approval stay. */
+export const upgradeDirectionHandler = run('upgrade the creative direction', (req) => upgradeDesignPlan(req.projectId, req.userId, req.params.itemId, bodyWithoutRouting(req)));
 /**
  * POST /items/:itemId/generate-content
  *   mode 'plan'  201 { mode: 'plan', item, publication }   the draft's text is the caption of the plan, verbatim (no AI call)

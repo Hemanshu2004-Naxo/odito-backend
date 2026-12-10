@@ -1,3 +1,4 @@
+import '../../../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 import { describe, test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import 'dotenv/config';
@@ -361,6 +362,17 @@ describe('Approve post (real MongoDB, scripted AI, Meta never called)', () => {
     assert.equal(r.error.field, 'slideTexts');
     assert.equal(await SocialPostApproval.countDocuments({ item_id: item.id }), 0);
     assert.equal((await pubsOf(item.id)).length, 0);
-    assert.equal((await updateItem(pid, userId, item.id, { expectedRevision: cur.revision, onCreativeText: 'Visit www.eyes.example.com' })).error.field, 'onCreativeText');
+    // a web address in the image text is allowed (2026-12-09): the save goes through; the design leaves the address out
+    const withLink = ok(await updateItem(pid, userId, item.id, { expectedRevision: cur.revision, onCreativeText: 'Visit www.eyes.example.com' })).item;
+    assert.equal(withLink.onCreativeText, 'Visit www.eyes.example.com');
+  });
+
+  test('12b: a web address on the image never blocks approval; the answer carries a note instead', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    const item = await carouselPost();
+    const cur = ok(await updateItem(pid, userId, item.id, { expectedRevision: item.revision, onCreativeText: 'Your eye check at eyes.example.com' })).item;
+    const r = ok(await approvePost(pid, userId, item.id, { expectedRevision: cur.revision }));
+    assert.ok(r.item.approvalId);
+    assert.match(r.notes.join(' '), /left off the image/);
   });
 });
