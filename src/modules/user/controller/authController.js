@@ -2,6 +2,8 @@ import { validationResult } from 'express-validator';
 import { register, login, updateProfile as updateProfileService, uploadAvatar as uploadAvatarService, removeAvatar as removeAvatarService, changePassword as changePasswordService, verifyEmailOTP, generateEmailOTP, resendVerificationEmail, forgotPassword, verifyResetOtp, validateResetToken, resetPasswordWithToken, formatSubscriptionForResponse } from '../service/authService.js';
 import { requestAccountDeletion, verifyAccountDeletion, verifyDeletionToken } from '../service/accountDeletionService.js';
 import { deleteUserCascade } from '../service/userCascadeDeleteService.js';
+import { setAuthCookie, clearAuthCookie, isCookieRequestFromAllowedOrigin } from '../service/authCookie.js';
+import jwt from 'jsonwebtoken';
 import { rotateRefreshToken, revokeRefreshTokenForUser, revokeUserRefreshTokens } from '../service/refreshTokenService.js';
 import User from '../model/User.js';
 import { AuthUtil } from '../../../utils/AuthUtil.js';
@@ -32,6 +34,8 @@ const getRoleName = (roleId) => {
 const registerUser = async (req, res) => {
   try {
     const result = await register(req.body);
+    // Cookie only for our own website (login CSRF guard); other clients use the token in the body.
+    if (result?.token && isCookieRequestFromAllowedOrigin(req)) setAuthCookie(res, result.token);
     res.status(201).json({
       success: true,
       message: 'User registered successfully',
@@ -49,6 +53,8 @@ const loginUser = async (req, res) => {
   try {
     const { email, password, rememberMe = false } = req.body;
     const result = await login(email, password, rememberMe, deviceContextFromRequest(req));
+    // Web session lives in an HttpOnly cookie (security step 6); the body keeps the token for older clients.
+    if (isCookieRequestFromAllowedOrigin(req)) setAuthCookie(res, result?.token);
     // `data.token` (legacy, web) + `data.tokens` (Phase 2 mobile bundle:
     // short access token + rotating refresh token). Both present; web
     // ignores `data.tokens`, mobile ignores `data.token`.
@@ -569,6 +575,7 @@ const deleteAccountController = async (req, res) => {
       failureCount: summary.failures.length,
     });
 
+    clearAuthCookie(res);
     res.status(200).json({
       success: true,
       message: 'Your account has been permanently deleted.',
@@ -599,6 +606,7 @@ const logoutUser = async (req, res) => {
     if (refreshToken) {
       await revokeRefreshTokenForUser({ presentedToken: refreshToken, userId: req.user._id });
     }
+    clearAuthCookie(res);
     res.status(200).json({
       success: true,
       message: 'Logout successful',
@@ -623,6 +631,7 @@ const logoutUser = async (req, res) => {
 const logoutAllController = async (req, res) => {
   try {
     const revokedCount = await revokeUserRefreshTokens(req.user._id, 'logout_all');
+    clearAuthCookie(res);
     res.status(200).json({
       success: true,
       message: 'Signed out of all sessions.',
@@ -639,6 +648,30 @@ const logoutAllController = async (req, res) => {
  * opaque refresh token in the body is the credential. Atomically rotates it
  * and returns a fresh { accessToken, refreshToken } pair.
  */
+/**
+ * POST /api/auth/session — turns a web token sent as a Bearer header into the HttpOnly session cookie.
+ * Used once by browsers that still hold a token in localStorage from before step 6, and by the
+ * Google sign-in bootstrap (NextAuth receives the backend token server-side). Only legacy web tokens
+ * (no `type` claim) are accepted; mobile access tokens stay out of cookies.
+ */
+const createSessionController = async (req, res) => {
+  if (req.authSource !== 'header' || !req.authToken) {
+    return res.status(200).json({ success: true, message: 'Session already active.' });
+  }
+  const decoded = jwt.decode(req.authToken);
+  if (!decoded || decoded.type != null) {
+    return res.status(400).json({ success: false, code: 'NOT_A_WEB_TOKEN', message: 'This token cannot start a web session.' });
+  }
+  setAuthCookie(res, req.authToken);
+  return res.status(200).json({ success: true, message: 'Session started.' });
+};
+
+/** POST /api/auth/session/clear — removes the session cookie even when it is already expired (no login needed). */
+const clearSessionController = (req, res) => {
+  clearAuthCookie(res);
+  res.status(200).json({ success: true, message: 'Session cleared.' });
+};
+
 const refreshTokenController = async (req, res) => {
   try {
     const refreshToken = req.body?.refreshToken;
@@ -679,4 +712,4 @@ const refreshTokenController = async (req, res) => {
   }
 };
 
-export { registerUser, loginUser, getProfile, updateProfile, uploadAvatarController, removeAvatarController, changePasswordController, requestAccountDeletionController, verifyAccountDeletionController, deleteAccountController, logoutUser, logoutAllController, refreshTokenController, verifyEmailOTPController, generateEmailOTPController, resendVerificationEmailController, forgotPasswordController, verifyResetOtpController, validateResetTokenController, resetPasswordController };
+export { createSessionController, clearSessionController, registerUser, loginUser, getProfile, updateProfile, uploadAvatarController, removeAvatarController, changePasswordController, requestAccountDeletionController, verifyAccountDeletionController, deleteAccountController, logoutUser, logoutAllController, refreshTokenController, verifyEmailOTPController, generateEmailOTPController, resendVerificationEmailController, forgotPasswordController, verifyResetOtpController, validateResetTokenController, resetPasswordController };

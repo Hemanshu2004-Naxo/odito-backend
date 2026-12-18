@@ -276,7 +276,7 @@ describe('durable calendar generation (real MongoDB, scripted providers)', () =>
     const v1 = await calendarDoc();
     assert.equal(v1.status, 'ready');
 
-    const failing = scriptedProvider(async ({ n }) => (n >= 2 ? { items: [] } : null)); // batch 1 fine, batch 2 refused twice (validation: the answer and its one repair)
+    const failing = scriptedProvider(async ({ n }) => (n >= 2 ? (() => { throw Object.assign(new Error('auth'), { code: 'CLAUDE_AUTH' }); })() : null)); // batch 1 fine, batch 2 stops on a permanent provider failure (an invalid answer would be salvaged)
     const r = await start(failing, { postsPerWeek: 2 }, { background: false });
     assert.equal(r.generation.status, 'partial');
     assert.equal(r.generation.version, 2);
@@ -308,7 +308,7 @@ describe('durable calendar generation (real MongoDB, scripted providers)', () =>
     assert.equal((await resumeCalendar(pid)).error.code, 'NOTHING_TO_RESUME');
     assert.equal((await cancelCalendar(pid)).error.code, 'NOTHING_TO_CANCEL');
 
-    await start(scriptedProvider(async ({ n }) => (n >= 2 ? { items: [] } : null)), {}, { background: false });
+    await start(scriptedProvider(async ({ n }) => (n >= 2 ? (() => { throw Object.assign(new Error('auth'), { code: 'CLAUDE_AUTH' }); })() : null)), {}, { background: false });
     const partial = await calendarDoc();
     assert.equal(partial.status, 'partial');
     // a brand new request replaces the unfinished calendar (and only that)

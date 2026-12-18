@@ -112,6 +112,9 @@ class TaskVerificationService {
     let verified = 0;
     let reopened = 0;
     let skipped = 0;
+    // The site entity reads every page's structured data for the project and does not depend on the task:
+    // loaded once per run on first use (was once per Organization task). A failed load is retried by the next task, as before.
+    let siteEntity;
 
     for (const task of tasksToVerify) {
       try {
@@ -224,7 +227,8 @@ class TaskVerificationService {
           let intendedOrganization = null; let site = null;
           if (task.issueKey === 'organization_schema' || task.issueKey === 'primary_organization_schema') {
             try { intendedOrganization = await loadIntendedOrganization(pid, task.issueKey, task.pageUrl); } catch { intendedOrganization = null; }
-            try { site = await collectSiteEntity(pid); } catch { site = null; }
+            if (siteEntity === undefined) { try { siteEntity = await collectSiteEntity(pid); } catch { siteEntity = undefined; } }
+            site = siteEntity ?? null;
           }
           const inspection = await verifySchemaFix({
             issueKey: task.issueKey,

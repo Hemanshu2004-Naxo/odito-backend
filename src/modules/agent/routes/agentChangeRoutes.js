@@ -2,7 +2,7 @@ import express from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import auth from '../../user/middleware/auth.js';
 import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
-import { listChanges, getChange, approveChange, rejectChange, undoChange, reapplyChange } from '../controller/agentChangeController.js';
+import { listChanges, countChanges, getChange, approveChange, rejectChange, undoChange, reapplyChange } from '../controller/agentChangeController.js';
 import { listRunSuggestions, dislikeSuggestion, chooseSuggestion } from '../controller/agentSuggestionController.js';
 
 /**
@@ -27,6 +27,8 @@ const writeLimiter = rateLimit({
 const router = express.Router();
 
 router.get('/:projectId/agent/changes', auth, validateProjectAccess(), listChanges);
+// Before /changes/:changeId, which would otherwise take 'counts' as a change id.
+router.get('/:projectId/agent/changes/counts', auth, validateProjectAccess(), countChanges);
 router.get('/:projectId/agent/changes/:changeId', auth, validateProjectAccess(), getChange);
 router.post('/:projectId/agent/changes/:changeId/approve', auth, writeLimiter, validateProjectAccess(), approveChange);
 router.post('/:projectId/agent/changes/:changeId/reject', auth, writeLimiter, validateProjectAccess(), rejectChange);

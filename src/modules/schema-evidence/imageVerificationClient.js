@@ -15,6 +15,7 @@
  */
 
 import axios from 'axios';
+import { workerAuthHeaders } from '../../middleware/workerAuth.js';
 import { checkPublicWebsiteUrl } from '../../utils/publicWebsiteUrl.js';
 
 const MAX_PER_CALL = 6;
@@ -57,7 +58,7 @@ export async function verifyImageUrls(urls, { post = axios.post, workerUrl = pro
       toFetch.forEach((u) => out.set(u, unverified(u, 'worker_unavailable', 'Image verification is not configured (PYTHON_WORKER_URL)')));
     } else {
       try {
-        const res = await post(`${workerUrl}/api/verify-logo-candidates`, { urls: toFetch }, { timeout: REQUEST_TIMEOUT_MS, headers: { 'Content-Type': 'application/json' } });
+        const res = await post(`${workerUrl}/api/verify-logo-candidates`, { urls: toFetch }, { timeout: REQUEST_TIMEOUT_MS, headers: { 'Content-Type': 'application/json', ...workerAuthHeaders() } });
         const results = res?.data?.success ? res.data.data?.results : null;
         if (!Array.isArray(results)) throw new Error(res?.data?.error || 'empty response');
         for (const probe of results) {

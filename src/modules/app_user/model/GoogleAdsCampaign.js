@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { literalSearchCondition } from '../../../utils/regexSearch.js';
 
 /**
  * Google Ads Campaign Model
@@ -176,7 +177,8 @@ googleAdsCampaignSchema.statics.getProjectCampaigns = async function (projectId,
   const query = { project_id: new mongoose.Types.ObjectId(projectId), google_ads_customer_id: customerId };
   if (!includeRemoved) query.is_removed = false;
   if (status) query.status = status;
-  if (search) query.name = { $regex: search, $options: 'i' };
+  const searchCondition = literalSearchCondition(search);
+  if (searchCondition) query.name = searchCondition;
 
   const safeLimit = Math.min(Math.max(Number(limit) || 25, 1), 100);
   const safePage = Math.max(Number(page) || 1, 1);

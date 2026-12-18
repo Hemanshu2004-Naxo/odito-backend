@@ -172,7 +172,7 @@ export async function startProjectVerification(projectId, options = {}) {
   const claimedProject = await SeoProject.findOneAndUpdate(
     { _id: projectId, crawl_status: { $nin: ['running', 'awaiting_url_selection'] } },
     { crawl_status: 'running', audit_started_at: new Date(), current_run_id: runId, current_run_source: source },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!claimedProject) {

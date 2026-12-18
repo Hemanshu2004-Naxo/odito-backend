@@ -378,7 +378,7 @@ export async function runGeneration(strategyId, lockedBy) {
     const saved = await SocialAIStrategy.findOneAndUpdate(
       { _id: strategyId, status: 'generating', 'generation.lockedBy': lockedBy },
       { $set: { status: 'ready', strategy, strategyGaps: gaps, 'generation.finishedAt': finishedAt, 'generation.model': model, 'generation.attempts': attempts, 'generation.durationMs': Date.now() - started, 'generation.usage': usage, failure: { code: null, message: null, at: null } } },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean();
     if (!saved) {
       LoggerUtil.warn('[SOCIAL_AI_STRATEGY] Result discarded: the attempt was no longer the active generation', { strategyId: String(strategyId) });

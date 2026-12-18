@@ -44,7 +44,7 @@ export async function deductCredits(userId, amount = 1) {
       }
     },
     { $inc: { 'subscription.credits.used': amount } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!user) {
@@ -69,7 +69,7 @@ export async function refundCredits(userId, amount = 1) {
   return User.findByIdAndUpdate(
     userId,
     { $inc: { 'subscription.credits.used': -amount } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 }
 
@@ -84,7 +84,7 @@ export async function addCredits(userId, amount) {
   return User.findByIdAndUpdate(
     userId,
     { $inc: { 'subscription.credits.limit': amount } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 }
 
@@ -125,7 +125,7 @@ export async function deductPages(userId, amount) {
       }
     },
     { $inc: { 'subscription.pages.used': amount } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!user) {
@@ -149,7 +149,7 @@ export async function refundPages(userId, amount) {
   return User.findByIdAndUpdate(
     userId,
     { $inc: { 'subscription.pages.used': -amount } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 }
 
@@ -165,7 +165,7 @@ export async function addPages(userId, amount) {
   return User.findByIdAndUpdate(
     userId,
     { $inc: { 'subscription.pages.limit': amount } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 }
 
@@ -195,7 +195,7 @@ export async function allocateQuotaFromPlan(userId, planLimits) {
         'subscription.recrawls.used': 0,
       },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 }
 
@@ -228,7 +228,7 @@ export async function reallocateQuotaForPlanChange(userId, newPlanLimits) {
         'subscription.recrawls.limit': newPlanLimits.recrawls ?? 0,
       },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 }
 
@@ -274,7 +274,7 @@ export async function deductRecrawls(userId, amount = 1) {
       },
     },
     { $inc: { 'subscription.recrawls.used': amount } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!user) {
@@ -298,7 +298,7 @@ export async function refundRecrawls(userId, amount = 1) {
   return User.findOneAndUpdate(
     { _id: userId, 'subscription.recrawls.used': { $gte: amount } },
     { $inc: { 'subscription.recrawls.used': -amount } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 }
 

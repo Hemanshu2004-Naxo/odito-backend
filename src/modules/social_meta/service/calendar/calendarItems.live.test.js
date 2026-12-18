@@ -91,7 +91,7 @@ describe('Content Calendar item workspace (real MongoDB, scripted providers)', (
     if (cur.status === 'plan_approved') return { success: true, alreadyApproved: true, item: cur };
     if (cur.revision !== expectedRevision) return { success: false, error: { code: 'ITEM_CONFLICT' } };
     const item = await SocialContentCalendarItem.findOneAndUpdate({ _id: itemId, revision: expectedRevision },
-      { $set: { status: 'plan_approved', planApprovedAt: new Date(), planApprovedBy: uid }, $inc: { revision: 1 } }, { new: true }).lean();
+      { $set: { status: 'plan_approved', planApprovedAt: new Date(), planApprovedBy: uid }, $inc: { revision: 1 } }, { returnDocument: 'after' }).lean();
     return { success: true, item };
   }
 

@@ -3,6 +3,7 @@ import User from '../../user/model/User.js';
 import Transaction from '../../subscription/model/Transaction.js';
 import PagePurchase from '../../page_purchase/model/PagePurchase.js';
 import CreditPurchase from '../../credit_purchase/model/CreditPurchase.js';
+import { literalSearchPattern } from '../../../utils/regexSearch.js';
 
 /**
  * Payments & Billing (Phase 2E) — the ONE shared normalizer for merging
@@ -154,10 +155,11 @@ function buildMatchStage({ search, paymentType, status, invoice, currency }) {
 
   if (search && String(search).trim()) {
     const term = String(search).trim();
+    const termRx = literalSearchPattern(term);
     match.$or = [
-      { userFirstName: { $regex: term, $options: 'i' } },
-      { userLastName: { $regex: term, $options: 'i' } },
-      { userEmail: { $regex: term, $options: 'i' } },
+      { userFirstName: { $regex: termRx, $options: 'i' } },
+      { userLastName: { $regex: termRx, $options: 'i' } },
+      { userEmail: { $regex: termRx, $options: 'i' } },
     ];
   }
 

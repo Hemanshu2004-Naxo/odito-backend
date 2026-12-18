@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { literalSearchCondition } from '../../../utils/regexSearch.js';
 
 /**
  * Google Ads Search Term Model
@@ -142,7 +143,8 @@ googleAdsSearchTermSchema.statics.getProjectSearchTerms = async function (projec
   const query = { project_id: new mongoose.Types.ObjectId(projectId), google_ads_customer_id: customerId };
   if (campaignId) query.campaign_id = campaignId;
   if (suggestedAction) query.suggested_action = suggestedAction;
-  if (search) query.search_term = { $regex: search, $options: 'i' };
+  const searchCondition = literalSearchCondition(search);
+  if (searchCondition) query.search_term = searchCondition;
   // Phase 2 (Enterprise Historical Sync): optional interval-overlap filter.
   // Each row is a current-state snapshot tagged with the [date_range_start,
   // date_range_end] window its metrics were captured over (NOT a per-day

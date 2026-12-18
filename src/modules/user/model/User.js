@@ -243,6 +243,13 @@ const userSchema = new mongoose.Schema({
       }
     }
   },
+  // Notices this user closed, by notice key -> the notice version they closed (e.g. seo_rules -> '2026-12-12.1').
+  // A newer version of the same notice shows again.
+  dismissedNotices: {
+    type: Map,
+    of: { type: String, maxlength: 64 },
+    default: undefined,
+  },
 }, {
   timestamps: true,
 });
@@ -252,11 +259,10 @@ const userSchema = new mongoose.Schema({
 // path and prefix-anchored matches. email already has its own unique index.
 userSchema.index({ firstName: 1, lastName: 1 });
 
-userSchema.pre('save', async function(next) {
+userSchema.pre('save', async function() {
   // Hash password if modified
-  if (!this.isModified('password')) return next();
+  if (!this.isModified('password')) return;
   this.password = await bcrypt.hash(this.password, 12);
-  next();
 });
 
 userSchema.methods.comparePassword = async function(candidatePassword) {

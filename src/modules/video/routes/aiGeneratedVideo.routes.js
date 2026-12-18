@@ -3,6 +3,7 @@ import { body, validationResult } from 'express-validator';
 import auth from '../../user/middleware/auth.js';
 import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
 import { AIGeneratedVideoService } from '../services/aiGeneratedVideo.service.js';
+import { videoLinks } from '../../../utils/signedAccess.js';
 import path from 'path';
 import fs from 'fs';
 
@@ -35,7 +36,7 @@ router.get('/:projectId', auth, validateProjectAccess(), async (req, res) => {
       success: true,
       video: {
         id: video._id,
-        videoUrl: video.videoUrl,
+        ...videoLinks(video.videoUrl),
         videoFileName: video.videoFileName,
         status: video.status,
         createdAt: video.createdAt,
@@ -81,7 +82,7 @@ router.get('/', auth, async (req, res) => {
       projectId: video.projectId,
       projectName: 'Unknown Project', // Not populated in test
       projectUrl: 'N/A', // Not populated in test
-      videoUrl: video.videoUrl,
+      ...videoLinks(video.videoUrl),
       videoFileName: video.videoFileName,
       status: video.status,
       createdAt: video.createdAt,

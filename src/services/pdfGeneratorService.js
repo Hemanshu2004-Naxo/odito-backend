@@ -14,7 +14,6 @@ import { fileURLToPath } from 'url';
 import { generateProjectPDF } from './puppeteerPdfService.js';
 import User from '../modules/user/model/User.js';
 import mongoose from 'mongoose';
-import { getServiceUrls } from '../config/env.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,7 +24,7 @@ const __dirname = path.dirname(__filename);
  * 
  * @param {string} projectId - Project ID
  * @param {string|Object} jobIdOrJob - Job ID or job document
- * @returns {Promise<string>} Public URL of the generated PDF
+ * @returns {Promise<string>} File name of the generated PDF. It has no URL: users get it from the login-checked /api/export route.
  */
 export async function generateRealPDF(projectId, jobIdOrJob) {
   const jobId = typeof jobIdOrJob === 'object' ? jobIdOrJob._id?.toString() : jobIdOrJob?.toString();
@@ -54,12 +53,11 @@ export async function generateRealPDF(projectId, jobIdOrJob) {
       const result = await generateProjectPDF(projectId, userId);
 
       console.log(`🖨️  [PDF_GENERATOR] ✅ PDF generated successfully on attempt ${attempt}`);
-      console.log(`🖨️  [PDF_GENERATOR]   url : ${result.publicUrl}`);
       console.log(`🖨️  [PDF_GENERATOR]   file: ${result.filePath}`);
       console.log(`🖨️  [PDF_GENERATOR]   size: ${(result.fileSize / 1024).toFixed(1)} KB`);
       console.log(`🖨️  [PDF_GENERATOR]   time: ${(result.generationTimeMs / 1000).toFixed(1)}s`);
 
-      return result.publicUrl;
+      return result.fileName;
 
     } catch (error) {
       lastError = error;
@@ -72,16 +70,9 @@ export async function generateRealPDF(projectId, jobIdOrJob) {
     }
   }
 
-  // All attempts failed — return a fallback URL
+  // All attempts failed. The caller logs it and still sends the email, which links to the dashboard, not to the PDF.
   console.error(`🖨️  [PDF_GENERATOR] ❌ All PDF generation attempts failed for project: ${projectId}`);
-  console.error(`🖨️  [PDF_GENERATOR] Last error: ${lastError?.message}`);
-
-  // Return a fallback URL so the email still sends (with a link to generate manually)
-  const serviceUrls = getServiceUrls();
-  const fallbackUrl = `${serviceUrls.backend}/api/export/projects/${projectId}/export/seo`;
-  console.log(`🖨️  [PDF_GENERATOR] ⚠️  Using fallback URL: ${fallbackUrl}`);
-
-  return fallbackUrl;
+  throw lastError;
 }
 
 /**
@@ -141,7 +132,6 @@ export async function testPDFGeneration(projectId, userId) {
     const result = await generateProjectPDF(projectId, userId);
     console.log(`✅ Test successful!`);
     console.log(`   File: ${result.filePath}`);
-    console.log(`   URL : ${result.publicUrl}`);
     console.log(`   Size: ${(result.fileSize / 1024).toFixed(1)} KB`);
     return result;
   } catch (error) {

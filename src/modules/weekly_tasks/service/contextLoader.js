@@ -27,6 +27,7 @@ import { ageDays } from './week.js';
 const OPEN_CHANGE_STATUSES = ['proposed', 'approved', 'executing', 'apply_uncertain', 'rolling_back'];
 const MAX_ISSUES = 500;
 const BROKEN_CODES = ['broken_links', '4xx_error_pages'];
+const AUTHOR_CODES = ['author_name_bio', 'author_photo'];
 
 /** Python writes naive UTC ISO strings ("2026-10-16T13:10:57.800293"); a string without a zone is UTC. */
 export function parsePythonTime(value) {
@@ -82,18 +83,20 @@ export async function loadContext(projectId, { db = mongoose.connection.db, now 
   let metaIssues = [];
   let altIssues = [];
   let brokenLinkIssues = [];
+  const authorIssues = [];
   const pages = new Map();
   const recommendedTitles = new Map();
   const recommendedMetas = new Map();
   if (crawl.used) {
     const issues = await col('seo_page_issues').find(
-      { projectId: pid, status: 'open', issue_code: { $in: [...TITLE_ISSUE_CODES, ...META_ISSUE_CODES, 'images_missing_alt_text', ...BROKEN_CODES] } },
+      { projectId: pid, status: 'open', issue_code: { $in: [...TITLE_ISSUE_CODES, ...META_ISSUE_CODES, 'images_missing_alt_text', ...BROKEN_CODES, ...AUTHOR_CODES] } },
       { projection: { issue_code: 1, page_url: 1, severity: 1, before_snapshot: 1, 'context.broken_links': 1 } },
     ).limit(MAX_ISSUES * 2).toArray();
     for (const i of issues) {
       if (TITLE_ISSUE_CODES.includes(i.issue_code)) titleIssues.push({ issueCode: i.issue_code, pageUrl: i.page_url, severity: i.severity || null, detectedTitle: i.before_snapshot?.title ?? null });
       else if (META_ISSUE_CODES.includes(i.issue_code)) metaIssues.push({ issueCode: i.issue_code, pageUrl: i.page_url, severity: i.severity || null, detectedMeta: i.before_snapshot?.metaDescription ?? null });
       else if (i.issue_code === 'images_missing_alt_text') altIssues.push({ pageUrl: i.page_url, snapshot: i.before_snapshot || null });
+      else if (AUTHOR_CODES.includes(i.issue_code)) authorIssues.push({ issueCode: i.issue_code, pageUrl: i.page_url });
       else brokenLinkIssues.push({ issueCode: i.issue_code, pageUrl: i.page_url, links: (i.context?.broken_links || []).map((l) => ({ url: l?.url ?? null, statusCode: l?.status_code ?? null })) });
     }
     titleIssues = titleIssues.slice(0, MAX_ISSUES); metaIssues = metaIssues.slice(0, MAX_ISSUES); altIssues = altIssues.slice(0, MAX_ISSUES);
@@ -117,6 +120,27 @@ export async function loadContext(projectId, { db = mongoose.connection.db, now 
         if (key && typeof text === 'string' && !map.has(key)) map.set(key, text);
       }
     }
+  }
+
+  // Author & Schema Auto-Fix plans that stopped at "needs your input" for author fields. Only the NEWEST plan of each
+  // page counts: a later plan without that request means the owner completed the profile.
+  const authorFixNeeds = [];
+  const planSince = new Date(now.getTime() - config.freshness.crawlDays * 24 * 60 * 60 * 1000);
+  const recentPlans = await col('author_schema_fix_plans').find(
+    { projectId: pid, createdAt: { $gte: planSince }, status: { $nin: ['planning', 'preview_failed', 'superseded'] } },
+    { projection: { pageUrl: 1, createdAt: 1, 'issues.status': 1, 'issues.ops.op': 1, 'issues.ops.fields': 1 } },
+  ).sort({ createdAt: -1 }).limit(200).toArray();
+  const seenPlanPages = new Set();
+  for (const p of recentPlans) {
+    const key = normalizeUrlKey(p.pageUrl);
+    if (!key || seenPlanPages.has(key)) continue;
+    seenPlanPages.add(key);
+    const fields = new Set();
+    for (const issue of p.issues || []) {
+      if (issue.status !== 'needs_input') continue;
+      for (const op of issue.ops || []) if (op.op === 'author_meta.request') for (const f of op.fields || []) fields.add(f);
+    }
+    if (fields.size) authorFixNeeds.push({ pageUrl: p.pageUrl, fields: [...fields], at: p.createdAt });
   }
 
   // Pages / images that already have an open change of that field (agent or weekly) are not proposed again.
@@ -227,7 +251,7 @@ export async function loadContext(projectId, { db = mongoose.connection.db, now 
     owner: { timezone: owner?.timezone ?? null, plan: owner?.subscription?.plan ?? null, subscriptionStatus: owner?.subscription?.status ?? null },
     homeKey,
     crawl,
-    titleIssues, metaIssues, altIssues, brokenLinkIssues,
+    titleIssues, metaIssues, altIssues, brokenLinkIssues, authorIssues, authorFixNeeds,
     pages,
     recommendedTitles, recommendedMetas,
     openTitleChangeUrls, openMetaChangeUrls, openAltChangeSrcs,

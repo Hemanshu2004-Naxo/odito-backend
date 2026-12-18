@@ -1,4 +1,5 @@
 import express from 'express';
+import { getAuthorFixEligibilityHandler } from '../../author_schema_fix/controller/authorFixEntryController.js';
 import rateLimit from 'express-rate-limit';
 import auth from '../../user/middleware/auth.js';
 import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
@@ -58,6 +59,8 @@ router.delete('/disconnect', projectIdQueryValidator, validateProjectAccess(), d
 
 // Phase 4, Step 1-2 (locked architecture) — read + capability detection only.
 router.get('/capabilities', capabilitiesLimiter, projectIdQueryValidator, validateProjectAccess(), getCapabilities);
+// Who fixes the seven author & schema issues (On-Page list): one live Bridge status read (cached), pages from the stored crawl.
+router.get('/author-fix-eligibility', capabilitiesLimiter, projectIdQueryValidator, validateProjectAccess(), getAuthorFixEligibilityHandler);
 router.get('/seo-data', seoDataLimiter, pageSeoDataValidator, validateProjectAccess(), getPageSeoData);
 // Site-scoped schema (Organization sameAs, breadcrumbs) — same live-read
 // cost profile as seo-data (one outbound call to the customer's site), so

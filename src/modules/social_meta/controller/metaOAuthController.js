@@ -278,7 +278,7 @@ export async function handleMetaCallback(req, res) {
           expiresAt: new Date(Date.now() + PENDING_TTL_MS),
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true },
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true },
     );
 
     LoggerUtil.service('MetaOAuth', 'callback', 'completed', { projectId });

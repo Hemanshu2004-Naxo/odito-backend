@@ -6,6 +6,7 @@
  * whole of that UTC day. Invalid input throws an AiUsageInputError (the controller answers 400).
  */
 import mongoose from 'mongoose';
+import { escapeRegex as escapeRx } from '../../../utils/regexSearch.js';
 
 export const MAX_RANGE_DAYS = 90;
 export const DEFAULT_RANGE_DAYS = 7;
@@ -59,7 +60,6 @@ const isDfsExpr = { $eq: [{ $substrCP: [{ $ifNull: ['$purpose', ''] }, 0, 11] },
 const dfsCostExpr = { $cond: [isDfsExpr, costExpr, 0] };
 const aiCostExpr = { $cond: [isDfsExpr, 0, costExpr] };
 const pagination = (page, limit, total) => ({ page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) });
-const escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /* ─────────────────────────── filters ─────────────────────────── */
 

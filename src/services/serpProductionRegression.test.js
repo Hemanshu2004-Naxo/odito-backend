@@ -6,6 +6,8 @@ import mongoose from 'mongoose';
 import axios from 'axios';
 
 dotenv.config();
+// These tests expect the default organic depth (100); a local .env value must not leak in.
+process.env.DATAFORSEO_SERP_DEPTH = '100';
 // Retry delays are real code paths; keep them tiny. No SERP mode is set: this is what a process that never loaded DATAFORSEO_SERP_MODE does.
 process.env.DATAFORSEO_RETRY_BASE_DELAY_MS = '1';
 process.env.DATAFORSEO_RETRY_MAX_DELAY_MS = '2';

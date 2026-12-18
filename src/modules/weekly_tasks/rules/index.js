@@ -10,6 +10,7 @@ import { diyGbpPostRule } from './diyGbpPost.js';
 import { diyReviewReplyRule } from './diyReviewReply.js';
 import { diyRankDropRule } from './diyRankDrop.js';
 import { devBrokenLinksRule } from './devBrokenLinks.js';
+import { diyAuthorProfileRule } from './diyAuthorProfile.js';
 
 export const RULES = Object.freeze([
   Object.freeze({ id: 'AUTO-TITLE', run: autoTitleRule }),
@@ -20,6 +21,7 @@ export const RULES = Object.freeze([
   Object.freeze({ id: 'DIY-REVIEW-REPLY', run: diyReviewReplyRule }),
   Object.freeze({ id: 'DIY-RANK-DROP', run: diyRankDropRule }),
   Object.freeze({ id: 'DEV-BROKEN-LINKS', run: devBrokenLinksRule }),
+  Object.freeze({ id: 'DIY-AUTHOR-PROFILE', run: diyAuthorProfileRule }),
 ]);
 
 /** Runs every rule; a rule that throws is reported as a note and never stops the others. */

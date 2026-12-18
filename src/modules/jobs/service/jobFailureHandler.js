@@ -40,6 +40,17 @@ const BATCH_SCOPED_PROJECT_JOB_TYPES = [
   JOB_TYPES.PROJECT_TASK_VERIFICATION,
 ];
 
+// Full Audit side jobs whose failure must NOT stop the audit. DOMAIN_PERFORMANCE
+// (homepage PageSpeed scan) is a standalone seed job: nothing is chained after
+// it and audit completion never waits on it. Letting it fall into the generic
+// "reset whole project to draft" branch below raced the rest of the pipeline:
+// e.g. an expired PSI_API_KEY failed it seconds after URL_QUALIFICATION had
+// parked the project at 'awaiting_url_selection', wiping that status so the
+// user's URL approval was refused with "No URL selection is pending".
+const NON_BLOCKING_AUDIT_JOB_TYPES = [
+  JOB_TYPES.DOMAIN_PERFORMANCE,
+];
+
 /**
  * @param {Object} updatedJob - the Job document AFTER jobService.failJob has
  *   already run (status is 'retrying' or 'failed').
@@ -132,6 +143,10 @@ export async function advanceAfterJobFailure(updatedJob, errorObj, options = {})
     } catch (chainingError) {
       console.error(`[RECOVERY] Failed to advance project aggregation chain after failure | source=${source} | jobId=${jobId} | reason="${chainingError.message}"`);
     }
+  } else if (updatedJob.status === 'failed' && NON_BLOCKING_AUDIT_JOB_TYPES.includes(updatedJob.jobType)) {
+    // Leave crawl_status/status and the audit:error signal alone — the rest of
+    // the audit carries on and completes without this job's data.
+    console.log(`[RECOVERY] non_blocking_job_failed | source=${source} | jobType=${updatedJob.jobType} | projectId=${updatedJob.project_id} | jobId=${jobId} — project status left unchanged`);
   } else if (updatedJob.status === 'failed' && updatedJob.input_data?.mode !== 'url_verification') {
     try {
       await SeoProject.findByIdAndUpdate(updatedJob.project_id, {

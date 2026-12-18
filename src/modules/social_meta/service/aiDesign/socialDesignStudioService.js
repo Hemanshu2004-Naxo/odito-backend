@@ -318,7 +318,7 @@ export async function startStudioGeneration(projectId, userId, input = {}, { now
             failure: { code: null, message: null, at: null }, requestedBy: userId || null,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       ).lean();
       if (!rec) {
         const running2 = await SocialDesignGeneration.findOne({ publication_id: pub._id, active: true }).lean();
@@ -493,7 +493,7 @@ export async function runStudioGeneration(generationId, lockedBy, userId = null)
       await SocialDesignGeneration.updateOne(finalLock, { $set: { ...closing, status: 'failed', failure: { ...failure, at: finishedAt } }, $inc: { 'generation.usage.inputTokens': usageIn, 'generation.usage.outputTokens': usageOut } });
       return null;
     }
-    const saved = await SocialDesignGeneration.findOneAndUpdate(finalLock, { $set: { ...closing, status: 'ready', failure: { code: null, message: null, at: null } }, $inc: { 'generation.usage.inputTokens': usageIn, 'generation.usage.outputTokens': usageOut } }, { new: true }).lean();
+    const saved = await SocialDesignGeneration.findOneAndUpdate(finalLock, { $set: { ...closing, status: 'ready', failure: { code: null, message: null, at: null } }, $inc: { 'generation.usage.inputTokens': usageIn, 'generation.usage.outputTokens': usageOut } }, { returnDocument: 'after' }).lean();
     LoggerUtil.info(`${EVENT} design_studio_completed`, { event: 'design_studio_completed', ...ids, ready: ok.length, failed: results.length - ok.length, attachNote, durationMs: Date.now() - started, inputUnits: usageIn, outputUnits: usageOut });
     return saved;
   } catch (error) {

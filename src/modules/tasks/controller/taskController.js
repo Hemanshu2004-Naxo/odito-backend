@@ -8,6 +8,7 @@ import { claimInvestigationApproval, ApprovalError } from '../../ai-investigatio
 import wordPressSeoFixService from '../../external_integration/service/wordPressSeoFixService.js';
 import { WordPressConnectionError } from '../../external_integration/service/wordPressService.js';
 import { applySchemaFixResponse, isTypedSchemaFixApply } from './taskWordPressSchemaFix.js';
+import { literalSearchCondition } from '../../../utils/regexSearch.js';
 
 function toObjectId(id) {
   try { return new mongoose.Types.ObjectId(id); } catch { return null; }
@@ -236,11 +237,12 @@ export async function getTasks(req, res) {
     const query = { projectId: pid, isDeleted: { $ne: true } };
     if (status)   query.status   = status;
     if (issueKey) query.issueKey = issueKey;
-    if (search) {
+    const searchCondition = literalSearchCondition(search);
+    if (searchCondition) {
       query.$or = [
-        { pageUrl:    { $regex: search, $options: 'i' } },
-        { issueName:  { $regex: search, $options: 'i' } },
-        { issueKey:   { $regex: search, $options: 'i' } },
+        { pageUrl:    searchCondition },
+        { issueName:  searchCondition },
+        { issueKey:   searchCondition },
       ];
     }
 

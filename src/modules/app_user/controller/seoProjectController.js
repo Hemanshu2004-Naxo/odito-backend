@@ -16,6 +16,7 @@ import { canConsumeQuota } from '../../subscription/service/subscriptionLifecycl
 import { isIndustryValue, LOCATION_SOURCES } from '../../../config/industries.js';
 import { RankingParserService } from '../../ranking/services/RankingParserService.js';
 import { isGoogleHost } from '../../ranking/services/serpUrlResolver.js';
+import { literalSearchCondition } from '../../../utils/regexSearch.js';
 
 /**
  * Validate the business-profile fields of a create/update body. Only fields PRESENT in the body are returned, so an update never
@@ -323,8 +324,9 @@ const getAllSeoProjects = async (req, res) => {
     }
 
     // Filter by industry if provided
-    if (industry) {
-      query.industry = { $regex: industry, $options: 'i' };
+    const industryCondition = literalSearchCondition(industry);
+    if (industryCondition) {
+      query.industry = industryCondition;
     }
 
     // Filter by scrape frequency if provided
@@ -333,11 +335,12 @@ const getAllSeoProjects = async (req, res) => {
     }
 
     // Search by project name or business name if provided
-    if (search) {
+    const searchCondition = literalSearchCondition(search);
+    if (searchCondition) {
       query.$or = [
-        { project_name: { $regex: search, $options: 'i' } },
-        { business_type: { $regex: search, $options: 'i' } },
-        { main_url: { $regex: search, $options: 'i' } }
+        { project_name: searchCondition },
+        { business_type: searchCondition },
+        { main_url: searchCondition }
       ];
     }
 
@@ -704,7 +707,7 @@ const updateSeoProjectStatus = async (req, res) => {
         user_id: req.user._id
       },
       { status },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!project) {
@@ -1000,6 +1003,15 @@ const permanentlyDeleteProject = async (req, res) => {
     }
 
     const result = await deleteProjectCascade(id);
+
+    if (!result.projectDeleted) {
+      // Kept in the trash on purpose (some data could not be removed); the daily purge retries it.
+      return res.status(503).json({
+        success: false,
+        code: 'PURGE_INCOMPLETE',
+        message: 'Odito could not remove all of this project\'s data yet. It stays in the trash and will be removed automatically; try again later.',
+      });
+    }
 
     res.status(200).json({
       success: true,

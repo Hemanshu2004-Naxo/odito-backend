@@ -58,7 +58,7 @@ export const mongoRunStore = {
         // A dataset the dead worker had started goes back to pending; completed ones stay completed.
         datasets: { $map: { input: '$datasets', as: 'd', in: { $cond: [{ $eq: ['$$d.status', 'running'] }, { $mergeObjects: ['$$d', { status: 'pending' }] }, '$$d'] } } },
       } }],
-      { sort: { createdAt: 1 }, new: true },
+      { sort: { createdAt: 1 }, returnDocument: 'after', updatePipeline: true },
     ).lean();
   },
 
@@ -90,7 +90,7 @@ export const mongoRunStore = {
     return SeoScanRun.findOneAndUpdate(
       { _id: runId },
       { $set: { status, error, finishedAt: now, leaseUntil: null }, $unset: { lockKey: 1, workerId: 1 } },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean();
   },
 

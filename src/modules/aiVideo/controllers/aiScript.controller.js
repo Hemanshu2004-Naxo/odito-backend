@@ -43,7 +43,7 @@ export const generateScript = async (req, res) => {
     console.log(`[SCRIPT_CTRL] Generate script request | projectId=${projectId} | userId=${userId}`);
 
     // Extract auth token from request header
-    const authToken = req.headers.authorization?.split(' ')[1];
+    const authToken = (req.authToken || req.headers.authorization?.split(' ')[1]);
 
     // Generate script using service
     const result = await AiScriptService.generateScript(projectId, {
@@ -209,7 +209,7 @@ export const getVideoData = async (req, res) => {
     
     // Redirect to new service
     const result = await VideoDataService.getVideoData(projectId, {
-      authToken: req.headers.authorization?.split(' ')[1]
+      authToken: (req.authToken || req.headers.authorization?.split(' ')[1])
     });
 
     if (!result.success) {
@@ -286,7 +286,7 @@ export const generateVideo = async (req, res) => {
     console.log(`[VIDEO_CTRL] Checking for available video data...`);
     try {
       const videoDataCheck = await VideoDataService.getVideoData(projectId, {
-        authToken: req.headers.authorization?.split(' ')[1]
+        authToken: (req.authToken || req.headers.authorization?.split(' ')[1])
       });
       
       if (!videoDataCheck.success) {
@@ -320,7 +320,7 @@ export const generateVideo = async (req, res) => {
         // Generate script using the same service as the script generation endpoint
         const scriptResult = await AiScriptService.generateScript(projectId, {
           forceRegenerate: true, // Force generation for video
-          authToken: req.headers.authorization?.split(' ')[1]
+          authToken: (req.authToken || req.headers.authorization?.split(' ')[1])
         });
         
         if (scriptResult.success && scriptResult.script) {

@@ -1,4 +1,5 @@
 import express from 'express';
+import { requireWorkerAuth } from '../../../middleware/workerAuth.js';
 import { claimJob, validateClaimJob } from '../controller/workerController.js';
 
 const router = express.Router();
@@ -9,6 +10,6 @@ const router = express.Router();
  */
 
 // POST /workers/claim - Claim a job of a specific type
-router.post('/claim', validateClaimJob, claimJob);
+router.post('/claim', requireWorkerAuth, validateClaimJob, claimJob);
 
 export default router;

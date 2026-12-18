@@ -288,7 +288,7 @@ export async function runContentGeneration(generationId, lockedBy, userId = null
     if (!validated) throw Object.assign(new Error('CONTENT_INVALID'), { code: 'CONTENT_INVALID' });
 
     // 5. Still the active run? (a recovered/superseded run must not create a draft)
-    const stillOurs = await SocialContentGeneration.findOneAndUpdate(lock, { $set: { 'generation.attempts': attempts } }, { new: true }).lean();
+    const stillOurs = await SocialContentGeneration.findOneAndUpdate(lock, { $set: { 'generation.attempts': attempts } }, { returnDocument: 'after' }).lean();
     if (!stillOurs) {
       LoggerUtil.warn('[SOCIAL_AI_CONTENT] Result discarded: the generation was no longer active', { generationId: String(generationId) });
       return null;
@@ -328,7 +328,7 @@ export async function runContentGeneration(generationId, lockedBy, userId = null
         'generation.finishedAt': new Date(), 'generation.model': model, 'generation.attempts': attempts, 'generation.durationMs': Date.now() - started, 'generation.usage': usage,
         failure: { code: null, message: null, at: null },
       },
-    }, { new: true }).lean();
+    }, { returnDocument: 'after' }).lean();
     LoggerUtil.info('[SOCIAL_AI_CONTENT] Draft created', { projectId: String(rec.project_id), generationId: String(generationId), publicationId: String(created.publication.id), inTokens: usage.inputTokens, outTokens: usage.outputTokens, durationMs: Date.now() - started });
     return saved;
   } catch (error) {

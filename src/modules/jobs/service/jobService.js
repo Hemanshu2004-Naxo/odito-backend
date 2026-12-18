@@ -293,7 +293,7 @@ export class JobService {
 
         },
 
-        { new: true }
+        { returnDocument: 'after' }
 
       );
 
@@ -395,7 +395,7 @@ export class JobService {
 
       { $set: updateData },
 
-      { new: true }
+      { returnDocument: 'after' }
 
     );
 
@@ -495,7 +495,7 @@ export class JobService {
 
       { $set: updateData },
 
-      { new: true }
+      { returnDocument: 'after' }
 
     );
 
@@ -737,7 +737,7 @@ export class JobService {
 
       },
 
-      { new: true }
+      { returnDocument: 'after' }
 
     );
 
@@ -1537,7 +1537,7 @@ export class JobService {
 
       },
 
-      { new: true }                  // Return updated document
+      { returnDocument: 'after' }                  // Return updated document
 
     );
 
@@ -1645,7 +1645,7 @@ export class JobService {
 
         { $set: updateData },
 
-        { new: true }
+        { returnDocument: 'after' }
 
       );
 
@@ -2227,7 +2227,7 @@ export class JobService {
             claimed_by: process.env.WORKER_ID || 'unknown',
           },
         },
-        { new: true, sort: { priority: -1, created_at: 1 } }
+        { returnDocument: 'after', sort: { priority: -1, created_at: 1 } }
       );
 
       if (job) {

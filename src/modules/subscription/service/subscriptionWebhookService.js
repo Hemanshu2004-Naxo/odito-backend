@@ -118,7 +118,7 @@ export async function processStripeEvent(event) {
           metadata: { livemode: event.livemode },
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
   } catch (claimError) {
     if (claimError.code === 11000) {
@@ -213,7 +213,7 @@ async function handleCheckoutCompleted(session, eventId) {
   if (session.customer) planFieldsUpdate['subscription.stripeCustomerId'] = session.customer;
   if (session.subscription) planFieldsUpdate['subscription.stripeSubscriptionId'] = session.subscription;
 
-  const updated = await User.findByIdAndUpdate(userId, { $set: planFieldsUpdate }, { new: false });
+  const updated = await User.findByIdAndUpdate(userId, { $set: planFieldsUpdate }, { returnDocument: 'before' });
   if (!updated) {
     throw new Error(`checkout.session.completed: user "${userId}" not found`);
   }
@@ -314,7 +314,7 @@ async function handleSubscriptionUpdated(subscription, eventId) {
     },
   };
 
-  const updated = await User.findOneAndUpdate(query, update, { new: true });
+  const updated = await User.findOneAndUpdate(query, update, { returnDocument: 'after' });
   if (!updated) {
     LoggerUtil.warn('customer.subscription event: no matching user found', { subscriptionId: subscription.id, userId });
     return;
@@ -385,7 +385,7 @@ async function handleSubscriptionDeleted(subscription, eventId) {
 
   const updated = await User.findOneAndUpdate(query, {
     $set: { 'subscription.status': 'canceled' },
-  }, { new: true });
+  }, { returnDocument: 'after' });
 
   if (!updated) {
     LoggerUtil.warn('customer.subscription.deleted: no matching user found', { subscriptionId: subscription.id, userId });
@@ -495,7 +495,7 @@ async function handleInvoicePaymentFailed(invoice, eventId) {
   const updated = await User.findOneAndUpdate(
     { 'subscription.stripeSubscriptionId': subscriptionId },
     { $set: { 'subscription.status': 'past_due' } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!updated) {

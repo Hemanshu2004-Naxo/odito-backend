@@ -8,6 +8,7 @@ import { BATCH_STATUS, BATCH_STATUSES } from '../../verification/constants/batch
 import { JOB_TYPES } from '../../jobs/constants/jobTypes.js';
 import { getSchedulerHealth as getStaleLockSchedulerHealth } from '../../jobs/service/staleLockScheduler.js';
 import { getSchedulerHealth as getBatchRecoverySchedulerHealth } from '../../verification/service/verificationBatchRecoveryScheduler.js';
+import { literalSearchPattern } from '../../../utils/regexSearch.js';
 
 /**
  * ODITO-OPS-001 — Verification Operations Dashboard.
@@ -128,10 +129,11 @@ const listBatches = async ({ page, limit, search, status, projectId, userId, dat
   }
   if (search && String(search).trim()) {
     const term = String(search).trim();
+    const termRx = literalSearchPattern(term);
     const orClauses = [
-      { batchId: { $regex: term, $options: 'i' } },
-      { '_project.project_name': { $regex: term, $options: 'i' } },
-      { '_creator.email': { $regex: term, $options: 'i' } },
+      { batchId: { $regex: termRx, $options: 'i' } },
+      { '_project.project_name': { $regex: termRx, $options: 'i' } },
+      { '_creator.email': { $regex: termRx, $options: 'i' } },
     ];
     match.$or = orClauses;
   }

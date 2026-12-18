@@ -1,4 +1,10 @@
 import RecommendationTemplate from '../model/RecommendationTemplate.js';
+import cache, { keys, toPlain } from '../../../utils/cache.js';
+
+// Templates are global (not per user/project) and change only when someone seeds them. Cached 10 min: long enough that one audit's
+// burst of recommendations (the same few rules over many pages) hits Mongo once per rule/pageType/framework, short enough that a
+// re-seed done straight in Mongo (which no hook sees) shows within 10 min. Writes through the model clear it at once.
+export const TEMPLATE_CACHE_TTL_SECONDS = 600;
 
 /**
  * Template Service
@@ -29,7 +35,14 @@ class TemplateService {
   async resolve(ruleId, context = {}) {
     const { pageType = 'Unknown', framework = 'unknown' } = context;
 
-    const template = await RecommendationTemplate.findBestMatch(ruleId, pageType, framework);
+    const template = await cache.getOrSet(
+      keys.global('recommendation-template', 'match', ruleId, pageType, framework),
+      TEMPLATE_CACHE_TTL_SECONDS,
+      async () => {
+        const doc = await RecommendationTemplate.findBestMatch(ruleId, pageType, framework);
+        return doc ? toPlain({ sections: doc.sections, version: doc.version }) : null;
+      },
+    );
     if (!template) return null;
 
     // Deep-clone sections and interpolate
@@ -100,12 +113,19 @@ class TemplateService {
    * @returns {Promise<number>}
    */
   async getTemplateVersion(ruleId) {
-    const template = await RecommendationTemplate.findOne({
-      ruleId,
-      isActive: true,
-    }).sort({ version: -1 }).select('version').lean();
+    const version = await cache.getOrSet(
+      keys.global('recommendation-template', 'version', ruleId),
+      TEMPLATE_CACHE_TTL_SECONDS,
+      async () => {
+        const template = await RecommendationTemplate.findOne({
+          ruleId,
+          isActive: true,
+        }).sort({ version: -1 }).select('version').lean();
+        return template ? template.version : null;
+      },
+    );
 
-    return template ? template.version : 1;
+    return version ?? 1;
   }
 }
 

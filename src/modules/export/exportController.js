@@ -21,7 +21,7 @@ export async function generatePDF(req, res) {
     // Generate PDF using Puppeteer service
     const result = await generateProjectPDF(projectId, userId, {
       reportType: type,
-      userToken: req.headers.authorization?.replace('Bearer ', '')
+      userToken: req.authToken || req.headers.authorization?.replace('Bearer ', '')
     });
 
     console.log(`[EXPORT] ✅ PDF generated successfully`);

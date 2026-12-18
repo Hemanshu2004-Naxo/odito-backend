@@ -15,6 +15,7 @@ import AgentRunStep from '../model/AgentRunStep.js';
 import AgentChange from '../model/AgentChange.js';
 import { getAgentRunner, AgentRunError, conversationFilter } from '../service/agentRunner.js';
 import { toPublicChange } from './agentChangeController.js';
+import { SITE_FOCUSES } from '../costControls.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 
 const MAX_LIMIT = 50;
@@ -28,16 +29,21 @@ export function toPublicRun(r) {
     projectId: id(r.projectId),
     conversationId: id(r.conversationId ?? r._id),
     weeklyTaskId: id(r.weeklyTaskId ?? null),
+    authorFix: r.authorFix?.pages?.length ? { issueCode: r.authorFix.issueCode, pages: r.authorFix.pages.map((p) => ({ url: p.url, taskId: id(p.taskId) })) } : null,
     task: { kind: r.task?.kind ?? null, text: r.task?.text ?? null, maxProposals: r.task?.maxProposals ?? null },
     status: r.status,
     stopReason: r.stopReason ?? null,
     model: r.model ?? null,
     taskType: r.taskType ?? null,
+    // What the run was for (cost plan): its focus, whether it was one item of a step-by-step task, and its scope (site-wide fixes).
+    focus: r.costPlan?.focus ?? null,
+    oneItem: r.costPlan?.oneItem === true,
+    scope: SITE_FOCUSES.has(r.costPlan?.focus) ? 'site' : 'page',
     promptVersion: r.promptVersion ?? null,
     limits: r.limits ?? null,
     counters: {
       steps: c.steps || 0, toolCalls: c.toolCalls || 0, inputTokens: c.inputTokens || 0, outputTokens: c.outputTokens || 0,
-      cacheReadTokens: c.cacheReadTokens || 0, cacheWriteTokens: c.cacheWriteTokens || 0,
+      cacheReadTokens: c.cacheReadTokens || 0, cacheWriteTokens: c.cacheWriteTokens || 0, suggestions: c.suggestions || 0,
     },
     costEstimate: { usd: r.costEstimate?.usd ?? 0, pricingKnown: r.costEstimate?.pricingKnown !== false },
     finalSummary: r.finalSummary ?? null,

@@ -6,8 +6,8 @@
  *
  * Flow:
  *   1. Launch headless Chrome via Puppeteer
- *   2. Inject JWT token into localStorage BEFORE navigation (same as Full Audit)
- *   3. Navigate → FRONTEND_URL/homepage-audit-report/{auditId}
+ *   2. (no login: the audit's own key opens its data)
+ *   3. Navigate → FRONTEND_URL/homepage-audit-report/{auditId}#key={auditKey}
  *   4. Wait for #report-loaded (data + render complete)
  *   5. Wait for window.__PDF_READY__ === true (fonts + images ready)
  *   6. page.pdf() → A4, printBackground: true, 0mm margins
@@ -16,6 +16,7 @@
  * Mirrors puppeteerPdfService.js structure exactly so maintenance is uniform.
  */
 
+import { quickAuditKey } from '../utils/signedAccess.js';
 import puppeteer from 'puppeteer';
 import fs from 'fs';
 import crypto from 'crypto';
@@ -62,10 +63,6 @@ function md5(buffer) {
  * Generate a PDF for the given Homepage Audit via Puppeteer.
  *
  * @param {string} auditId  - HomepageAudit._id (MongoDB ObjectId string)
- * @param {string} [token]  - JWT to inject into localStorage so the render
- *                            page can call the authenticated data API.
- *                            If omitted, the data API is called unauthenticated
- *                            (acceptable while the route has no auth guard).
  * @returns {Promise<{
  *   filePath: string,
  *   fileName: string,
@@ -74,7 +71,7 @@ function md5(buffer) {
  *   generationTimeMs: number
  * }>}
  */
-export async function generateHomepageAuditPDF(auditId, token = null) {
+export async function generateHomepageAuditPDF(auditId) {
   const startTime = Date.now();
   const reportsDir = ensureReportsDir();
   let browser = null;
@@ -90,7 +87,7 @@ export async function generateHomepageAuditPDF(auditId, token = null) {
     console.log(`[HA_PDF] [1/5] Launching headless browser...`);
 
     browser = await puppeteer.launch({
-      headless: 'new',
+      headless: true,
       executablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
       args: [
         '--no-sandbox',
@@ -120,33 +117,12 @@ export async function generateHomepageAuditPDF(auditId, token = null) {
 
     console.log(`[HA_PDF] [1/5] ✅ Browser launched`);
 
-    // ── Step 2: Inject JWT token before navigation ───────────────────────────
-    console.log(`[HA_PDF] [2/5] Injecting auth token before navigation...`);
-
-    if (token) {
-      await page.setRequestInterception(true);
-      page.on('request', (request) => {
-        request.continue({
-          headers: {
-            ...request.headers(),
-            Authorization: `Bearer ${token}`,
-          },
-        });
-      });
-
-      await page.evaluateOnNewDocument((tkn) => {
-        localStorage.setItem('token', tkn);
-        localStorage.setItem('authToken', tkn);
-      }, token);
-    }
-
-    console.log(`[HA_PDF] [2/5] ✅ Auth configured`);
-
     // ── Step 3: Navigate to the dedicated render route ───────────────────────
+    // The audit's key travels after '#', which browsers never send to a server, so it stays out of access logs.
     const renderUrl = `${FRONTEND_URL}/homepage-audit-report/${auditId}`;
     console.log(`[HA_PDF] [3/5] Navigating to: ${renderUrl}`);
 
-    await page.goto(renderUrl, {
+    await page.goto(`${renderUrl}#key=${quickAuditKey(auditId)}`, {
       waitUntil: 'networkidle0',
       timeout: NAVIGATION_TIMEOUT,
     });

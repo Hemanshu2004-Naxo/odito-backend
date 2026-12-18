@@ -429,7 +429,8 @@ export const BACKLINKS_LIST_QUERY = Object.freeze({
     backlink_spam_score: { ops: ['<=', '<'], kind: 'number', min: 0, max: 100, integer: true },
     first_seen: { ops: ['>='], kind: 'date' },
     is_new: { ops: ['='], kind: 'true' },
-    is_broken: { ops: ['='], kind: 'true' },
+    // true = the Broken tab, false = the Working tab (live links whose target is not an error page).
+    is_broken: { ops: ['='], kind: 'bool' },
   }),
   patternMaxLength: 100,
   /** search_after_token: opaque; only a sane length and characters are checked. */

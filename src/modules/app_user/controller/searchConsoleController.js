@@ -298,7 +298,7 @@ export const syncSearchConsoleData = async (req, res) => {
           // Automatically add search_console to service_type on first successful sync
           $addToSet: { service_type: 'search_console' }
         },
-        { new: true }
+        { returnDocument: 'after' }
       );
 
       LoggerUtil.info('Sync metadata updated');
@@ -652,7 +652,7 @@ export const selectSearchConsoleSite = async (req, res) => {
         $addToSet: { service_type: 'search_console' },
         updated_at: new Date()
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     LoggerUtil.info('Site selected successfully', { projectId, siteUrl });

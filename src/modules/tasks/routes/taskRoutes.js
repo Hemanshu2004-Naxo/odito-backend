@@ -1,3 +1,4 @@
+import { handleAuthorPhotoUpload } from '../../author_schema_fix/middleware/authorPhotoUpload.js';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import auth from '../../user/middleware/auth.js';
@@ -16,6 +17,10 @@ import {
 } from '../controller/taskController.js';
 import { previewWordPressFix, reverifyWordPressFix, rollbackWordPressFix } from '../controller/taskWordPressSchemaFix.js';
 import { listImageAltImages, previewImageAltFix, applyImageAltFix, reverifyImageAltFix, rollbackImageAltFix } from '../controller/taskImageAltFix.js';
+import {
+  getAuthorSchemaFix, getAuthorSchemaFixes, previewAuthorSchemaFix, approveAuthorSchemaFix, applyAuthorSchemaFix, reverifyAuthorSchemaFix, rollbackAuthorSchemaFix,
+  getAuthorProfile, saveAuthorProfile, uploadAuthorPhoto, setAuthorBox,
+} from '../controller/taskAuthorSchemaFix.js';
 
 const router = express.Router();
 
@@ -43,6 +48,16 @@ const applyWordPressFixLimiter = rateLimit({
   message: { success: false, message: 'Too many WordPress fix attempts. Please try again shortly.', code: 'RATE_LIMITED' },
 });
 
+// Reading a fix plan's state while its preview / check runs (polled every few seconds for up to ~4 minutes).
+// Database read only, no outbound call: a separate, roomier budget.
+const authorFixPollLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many requests. Please try again shortly.', code: 'RATE_LIMITED' },
+});
+
 // projectId travels in query/body on these routes, so ownership can be
 // checked up front by the shared middleware. Summary/active-urls must come
 // before /:taskId to avoid route collision.
@@ -54,6 +69,8 @@ router.get('/',              validateProjectAccess(), getTasks);
 // :taskId-only routes have no projectId on the request — ownership is
 // resolved from the loaded task's own projectId inline (assertTaskOwnership
 // in taskController.js), same pattern as VerificationHistoryController.
+// Many tasks' newest author-fix plans in one call (the agent's fix cards). Before /:taskId, which would take it as an id.
+router.get('/author-schema-fix', authorFixPollLimiter, getAuthorSchemaFixes);
 router.get('/:taskId',          getTaskById);
 router.get('/:taskId/history',  getTaskHistory);
 router.patch('/:taskId/status', updateTaskStatus);
@@ -72,6 +89,18 @@ router.post('/:taskId/image-alt/preview', wordPressFixReadLimiter, previewImageA
 router.post('/:taskId/image-alt/apply', applyWordPressFixLimiter, applyImageAltFix);
 router.post('/:taskId/image-alt/reverify', applyWordPressFixLimiter, reverifyImageAltFix);
 router.post('/:taskId/image-alt/rollback', applyWordPressFixLimiter, rollbackImageAltFix);
+// Author & Schema Auto-Fix (7 author / schema / heading issues), one page per task. Preview and reverify run a fresh crawl
+// in the background (202) and the client polls the GET; the body names a plan, its fingerprint or issue keys, nothing else.
+router.get('/:taskId/author-schema-fix', authorFixPollLimiter, getAuthorSchemaFix);
+router.post('/:taskId/author-schema-fix/preview', applyWordPressFixLimiter, previewAuthorSchemaFix);
+router.post('/:taskId/author-schema-fix/approve', wordPressFixReadLimiter, approveAuthorSchemaFix);
+router.post('/:taskId/author-schema-fix/apply', applyWordPressFixLimiter, applyAuthorSchemaFix);
+router.post('/:taskId/author-schema-fix/reverify', applyWordPressFixLimiter, reverifyAuthorSchemaFix);
+router.post('/:taskId/author-schema-fix/rollback', applyWordPressFixLimiter, rollbackAuthorSchemaFix);
+router.get('/:taskId/author-schema-fix/author-profile', wordPressFixReadLimiter, getAuthorProfile);
+router.put('/:taskId/author-schema-fix/author-profile', applyWordPressFixLimiter, saveAuthorProfile);
+router.post('/:taskId/author-schema-fix/author-photo', applyWordPressFixLimiter, handleAuthorPhotoUpload, uploadAuthorPhoto);
+router.put('/:taskId/author-schema-fix/author-box', applyWordPressFixLimiter, setAuthorBox);
 router.delete('/:taskId',       deleteTask);
 
 export default router;

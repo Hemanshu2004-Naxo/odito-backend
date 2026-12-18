@@ -9,6 +9,7 @@ import { attemptRecord, flattenAttempts, describeProviderFailure } from '../aiSt
 import { buildCalendarToolSchema, validateCalendarBatch, applyVariety, varietyCarryFromItems } from './calendarOutputSchema.js';
 import { buildSystemPrompt, buildUserPrompt } from './calendarPromptBuilder.js';
 import { strategyConformance } from './calendarPlanner.js';
+import { salvageSlots } from './calendarSalvage.js';
 import { v5ItemDocument, runV5Posts } from './v5/postDetailRun.js';
 import {
   getProvider, planSlots, seedForCalendar, buildPlanningContext, finalizeItem, chunk, planSummaryOf, calendarFailureFor, CALENDAR_FAILURE_MESSAGES, MAX_REPAIR_FEEDBACK, toId, fail,
@@ -261,28 +262,42 @@ async function execute(doc, lock, heartbeat) {
       // plans at least one more slot, so the loop still ends). Anything else wrong is a failed attempt, as before.
       let pending = batchSlots;
       const accepted = [];
+      const answers = []; // every answer of this batch, for the salvage below
       let feedback = [];
       let failures = 0;
       let call = 0;
+      const plannedWith = () => (accepted.length ? { ...planned, topics: [...planned.topics, ...accepted.map((it) => it.topic.toLowerCase())] } : planned);
+      const checkCtxFor = (plannedNow, lenient) => (slotsNow) => ({
+        slots: slotsNow, selectedPlatforms: doc.config.platforms, strategy: ctx.strategy, catalog: ctx.catalog,
+        prohibitedPhrases: ctx.prohibitedPhrases, allowedFactsText: ctx.allowedFactsText, usedTopics: new Set(plannedNow.topics), allowFlat: ctx.allowFlat === true,
+        // picture advice (cliché, generic prop, writing...) sends a post back once; any later answer is accepted, so taste never stops a run
+        lenientScenes: lenient,
+      });
       while (pending.length && failures <= CALENDAR_MAX_REPAIR_ATTEMPTS) {
         call += 1;
-        const plannedNow = accepted.length ? { ...planned, topics: [...planned.topics, ...accepted.map((it) => it.topic.toLowerCase())] } : planned;
+        const plannedNow = plannedWith();
         const user = buildUserPrompt({
           snapshotData: ctx.snapshotData, strategy: ctx.strategy, config: doc.config, slots: pending, progress: { batch: completedBefore + b + 1, batches: totalBatches },
           planned: plannedNow, catalog: { services: ctx.catalogEntries.services, products: ctx.catalogEntries.products }, prohibitedPhrases: ctx.prohibitedPhrases, repairFeedback: feedback,
         });
-        // eslint-disable-next-line no-await-in-loop
-        const result = await provider.generateCalendarPlan({ system, user, schema: schemaFor(schema, pending.length) });
+        let result;
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          result = await provider.generateCalendarPlan({ system, user, schema: schemaFor(schema, pending.length) });
+        } catch (error) {
+          // an answer without a usable plan (no tool call, cut off) is a failed attempt like a refused one - the salvage below still finishes
+          // the batch; busy / timeout / no key and the like stop the run as before (they are retried or reported)
+          if (calendarFailureFor(error).code !== 'AI_BAD_OUTPUT') throw error;
+          rejected.push({ ...attemptRecord({ attempt: call, errors: ['The AI did not return a usable plan.'], outputTokens: 0 }), batch: completedBefore + b + 1 });
+          failures += 1;
+          continue;
+        }
         attempts += result.attempts || 1;
         usage.inputTokens += result.usage?.inputTokens || 0;
         usage.outputTokens += result.usage?.outputTokens || 0;
         model = result.model || model;
-        const checkCtx = (slotsNow) => ({
-          slots: slotsNow, selectedPlatforms: doc.config.platforms, strategy: ctx.strategy, catalog: ctx.catalog,
-          prohibitedPhrases: ctx.prohibitedPhrases, allowedFactsText: ctx.allowedFactsText, usedTopics: new Set(plannedNow.topics), allowFlat: ctx.allowFlat === true,
-          // picture advice (cliché, generic prop, writing...) sends a post back once; any later answer is accepted, so taste never stops a run
-          lenientScenes: call > 1,
-        });
+        answers.push(result.parsed);
+        const checkCtx = checkCtxFor(plannedNow, call > 1);
         const check = validateCalendarBatch(result.parsed, checkCtx(pending));
         if (check.ok) { accepted.push(...check.items); pending = []; break; }
         rejected.push({ ...attemptRecord({ attempt: call, errors: check.errors, outputTokens: result.usage?.outputTokens || 0 }), batch: completedBefore + b + 1 });
@@ -296,11 +311,25 @@ async function execute(doc, lock, heartbeat) {
           feedback = check.errors.slice(0, MAX_REPAIR_FEEDBACK);
         }
       }
-      if (pending.length) throw Object.assign(new Error('CALENDAR_INVALID'), { code: 'CALENDAR_INVALID', validation: rejected });
+      // Out of attempts: the calendar is NEVER lost on Odito's own checks (owner rule 2026-12-14). Each slot still missing gets the AI's own
+      // post repaired field by field, or a plain post from the strategy - both pass the same validator and are marked for review.
+      const salvageWarnings = [];
+      if (pending.length) {
+        const salvaged = salvageSlots(answers[answers.length - 1], pending, checkCtxFor(plannedWith(), true), { answers });
+        accepted.push(...salvaged.items);
+        for (const r of salvaged.report) {
+          salvageWarnings.push(r.how === 'template'
+            ? `${r.date}: Odito wrote this post from your strategy because the AI's answer did not pass its checks - edit it or rewrite it with AI.`
+            : `${r.date}: Odito fixed parts of this post automatically because the AI's answer did not pass its checks - read it before approving.`);
+        }
+        LoggerUtil.warn('[SOCIAL_CALENDAR] Batch finished by salvage', { calendarId: String(calendarId), runId: lock['generation.lockedBy'], batch: completedBefore + b + 1, salvaged: salvaged.report, validationErrors: flattenAttempts(rejected.filter((r) => r.batch === completedBefore + b + 1)) });
+        pending = [];
+      }
       const validated = { items: accepted };
 
       // variety continues from the previous batch (same result as one pass over the whole calendar), then the server-owned finishing
       const varied = applyVariety(validated.items.sort((a, c) => a.slot - c.slot), { serviceCount: ctx.catalog.services.size, productCount: ctx.catalog.products.size, total: slots.length, carry });
+      varied.warnings.push(...salvageWarnings);
       carry = varied.carry;
       const finalItems = varied.items.map((it) => finalizeItem(it, ctx, ctx.snapshotData.business?.category));
 
@@ -396,7 +425,7 @@ async function finishReady(doc, lock, { slots, distribution, strategy, started, 
       'generation.durationMs': (doc.generation?.durationMs || 0) + (Date.now() - started),
       failure: { code: null, message: null, at: null },
     },
-  }, { new: true }).lean();
+  }, { returnDocument: 'after' }).lean();
   if (!ready) throw coded('LOCK_LOST');
 
   await settleQuietly(calendarId); // what this run produced is committed to the usage ledger; the reservation is released
@@ -533,7 +562,7 @@ export async function resumeCalendarGeneration(projectId, { now = new Date(), ba
     claimed = await SocialContentCalendar.findOneAndUpdate(
       { _id: partial._id, project_id: pid, status: 'partial' },
       { $set: { status: 'generating', 'generation.lockedBy': lockedBy, 'generation.lease.expiresAt': leaseUntil(now), 'generation.runAttempts': 1, 'generation.retry': { code: null, at: null }, 'generation.finishedAt': null, failure: { code: null, message: null, at: null } } },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean();
   } catch (error) {
     await releaseCalendarQuota({ userId: owner, projectId: pid, calendarId: partial._id, now });
@@ -560,7 +589,7 @@ export async function cancelCalendarGeneration(projectId, { now = new Date() } =
   const cancelled = await SocialContentCalendar.findOneAndUpdate(
     { _id: target._id, project_id: pid, status: { $in: ['generating', 'partial'] } },
     { $set: { status: 'cancelled', 'generation.finishedAt': now, 'generation.lease.expiresAt': null, 'generation.retry': { code: null, at: null }, failure: { code: 'GENERATION_CANCELLED', message: 'This calendar was stopped.', at: now } } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (!cancelled) return fail('CONFLICT', 'That calendar changed at the same moment. Please try again.');
   await settleQuietly(cancelled._id); // before the posts are discarded: what was generated was real work and is counted
@@ -623,7 +652,7 @@ export async function recoverInterruptedCalendars({ projectId = null, now = new 
     }
     const lockedBy = newOwner();
     // eslint-disable-next-line no-await-in-loop
-    const claimed = await SocialContentCalendar.findOneAndUpdate(filter, { $set: { 'generation.lockedBy': lockedBy, 'generation.lease.expiresAt': leaseUntil(now) }, $inc: { 'generation.runAttempts': 1 } }, { new: true }).lean();
+    const claimed = await SocialContentCalendar.findOneAndUpdate(filter, { $set: { 'generation.lockedBy': lockedBy, 'generation.lease.expiresAt': leaseUntil(now) }, $inc: { 'generation.runAttempts': 1 } }, { returnDocument: 'after' }).lean();
     if (!claimed) continue; // another instance took it first
     summary.resumed += 1;
     recordTakeover('resumed');
@@ -637,15 +666,14 @@ export async function recoverInterruptedCalendars({ projectId = null, now = new 
 /** Removes old versions beyond the history limit, EXCEPT any that own an item linked to a real publication. */
 export async function pruneHistory(projectId) {
   const old = await SocialContentCalendar.find({ project_id: projectId, status: { $in: ['archived', 'cancelled', 'failed'] } }).sort({ version: -1 }).skip(CALENDAR_HISTORY_LIMIT).select('_id').lean();
-  for (const c of old) {
-    // eslint-disable-next-line no-await-in-loop
-    const linked = await SocialContentCalendarItem.exists({ calendar_id: c._id, 'publicationIds.0': { $exists: true } });
-    if (linked) continue;
-    // eslint-disable-next-line no-await-in-loop
-    await SocialContentCalendarItem.deleteMany({ calendar_id: c._id });
-    // eslint-disable-next-line no-await-in-loop
-    await SocialContentCalendar.deleteOne({ _id: c._id });
-  }
+  if (!old.length) return;
+  // Batched (was exists + deleteMany + deleteOne per calendar): one read finds the versions that own a linked item,
+  // then the rest lose their items first and the calendars second, the same order as before.
+  const linked = new Set((await SocialContentCalendarItem.distinct('calendar_id', { calendar_id: { $in: old.map((c) => c._id) }, 'publicationIds.0': { $exists: true } })).map(String));
+  const prunable = old.filter((c) => !linked.has(String(c._id))).map((c) => c._id);
+  if (!prunable.length) return;
+  await SocialContentCalendarItem.deleteMany({ calendar_id: { $in: prunable } });
+  await SocialContentCalendar.deleteMany({ _id: { $in: prunable } });
 }
 
 export default { runCalendarGeneration, launchRun, resumeCalendarGeneration, cancelCalendarGeneration, recoverInterruptedCalendars, pruneHistory };

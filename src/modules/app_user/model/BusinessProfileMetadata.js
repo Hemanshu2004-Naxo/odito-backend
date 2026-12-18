@@ -104,7 +104,7 @@ businessProfileMetadataSchema.statics.upsertForProject = async function(projectI
   return this.findOneAndUpdate(
     { project_id: projectId },
     { $set: { user_id: userId, ...fields } },
-    { upsert: true, new: true, runValidators: true }
+    { upsert: true, returnDocument: 'after', runValidators: true }
   );
 };
 

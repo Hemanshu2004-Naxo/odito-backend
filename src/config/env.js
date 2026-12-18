@@ -2,6 +2,7 @@
 import dotenv from 'dotenv';
 import { isPubliclyReachableUrl } from '../utils/publicUrlCheck.js';
 import { assertSocialAiConfig } from './socialAiAllowance.js';
+import { getWorkerSecret, MIN_WORKER_SECRET_LENGTH } from '../middleware/workerAuth.js';
 
 // Load environment variables
 dotenv.config();
@@ -123,6 +124,13 @@ export const validateEnvironment = () => {
   const metricsToken = (process.env.METRICS_TOKEN || '').trim();
   if (process.env.NODE_ENV === 'production' && metricsToken.length < 16) {
     console.warn(`⚠️  METRICS_TOKEN is ${metricsToken ? 'shorter than 16 characters' : 'not set'}: GET /metrics stays disabled in production, so nothing can scrape the Social AI operational metrics.`);
+  }
+
+  // Worker routes fail closed without this secret, so say so at startup instead of leaving audits silently stuck. Not a hard exit:
+  // the rest of the product keeps running.
+  if (!getWorkerSecret()) {
+    console.error(`❌ WORKER_SHARED_SECRET is missing or shorter than ${MIN_WORKER_SECRET_LENGTH} characters: the Python and video workers cannot claim, receive or finish any job.`);
+    console.error('   Set the same random value in odito_backend/.env, python_workers/.env and video/.env, then restart all three.');
   }
 
   const socialAi = assertSocialAiConfig(process.env);
@@ -309,8 +317,6 @@ export const getApiUrls = () => {
 export const getMediaUrls = () => {
   const backend = getEnvVar('BACKEND_URL');
   return {
-    audio: `${backend}/audio`,
-    video: `${backend}/video`,
-    reports: `${backend}/reports`
+    video: `${backend}/video`
   };
 };

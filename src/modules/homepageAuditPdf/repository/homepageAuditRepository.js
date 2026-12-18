@@ -46,7 +46,7 @@ class HomepageAuditRepository {
     return HomepageAudit.findByIdAndUpdate(
       auditId,
       { $set: { pdf: pdfData } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean();
   }
 }

@@ -608,7 +608,7 @@ export async function runDesignGeneration(generationId, lockedBy, userId = null)
         creative,
         cost,
       },
-    }, { new: true }).lean();
+    }, { returnDocument: 'after' }).lean();
     if (!attaching) {
       LoggerUtil.warn(`${EVENT} design_generation_stale`, { event: 'design_generation_stale', ...ids, reason: 'lock_lost_before_attach' });
       await mediaStorageService.deleteByUrl(stored.url);
@@ -647,7 +647,7 @@ export async function runDesignGeneration(generationId, lockedBy, userId = null)
       await SocialDesignGeneration.findOneAndUpdate(finalLock, { $set: { ...closing, status: 'failed', failure } });
       return null;
     }
-    const saved = await SocialDesignGeneration.findOneAndUpdate(finalLock, { $set: { ...closing, status: 'ready', failure: { code: null, message: null, at: null } } }, { new: true }).lean();
+    const saved = await SocialDesignGeneration.findOneAndUpdate(finalLock, { $set: { ...closing, status: 'ready', failure: { code: null, message: null, at: null } } }, { returnDocument: 'after' }).lean();
     LoggerUtil.info(`${EVENT} design_generation_completed`, {
       event: 'design_generation_completed', ...ids, designVersion: result.designVersion, provider: 'openai', model: providerResult.model, platform: rec.platform,
       providerMs: providerResult.durationMs, attempts: providerResult.attempts, durationMs: Date.now() - started, inputUnits: providerResult.usage?.inputTokens || 0, outputUnits: providerResult.usage?.outputTokens || 0,

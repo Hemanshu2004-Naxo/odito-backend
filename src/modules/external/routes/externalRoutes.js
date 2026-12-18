@@ -1,6 +1,9 @@
 import express from 'express';
-import { externalOnboardController, homepageAuditController, homepagePageSpeedController, localSeoController, patchHomepageAuditController, generateHomepageAuditVideoController, getHomepageAuditVideoController, discoverBusinessController, searchBusinessCandidatesController } from '../controller/externalController.js';
+import { homepageAuditController, homepagePageSpeedController, localSeoController, patchHomepageAuditController, generateHomepageAuditVideoController, getHomepageAuditVideoController, discoverBusinessController, searchBusinessCandidatesController } from '../controller/externalController.js';
+import { requireQuickAuditKey } from '../../../utils/signedAccess.js';
+import { requireTurnstile } from '../../../middleware/turnstile.js';
 import { body } from 'express-validator';
+import { withDefaultScheme } from '../../../utils/normalizeUrl.js';
 import rateLimit from 'express-rate-limit';
 
 const router = express.Router();
@@ -65,11 +68,12 @@ const businessSearchRateLimiter = rateLimit({
 
 /**
  * POST /external/local-seo
- * Fetch local SEO data using Google Places API
+ * Fetch local SEO data using Google Places API (a paid call, so rate limited like the business search)
  * No authentication required
  * Body: { businessName: string, location: string, scrapedData?: object }
  */
 router.post('/local-seo',
+  businessSearchRateLimiter,
   [
     body('businessName')
       .trim()
@@ -90,6 +94,7 @@ router.post('/local-seo',
  * Body: { url: string }
  */
 router.post('/discover-business',
+  businessSearchRateLimiter,
   [body('url').trim().notEmpty().withMessage('URL is required')],
   discoverBusinessController
 );
@@ -107,21 +112,6 @@ router.post('/search-businesses',
 );
 
 /**
- * POST /external/onboard
- * External onboarding endpoint - accepts only email
- * No authentication required
- */
-router.post('/onboard',
-  [
-    body('email')
-      .isEmail()
-      .normalizeEmail()
-      .withMessage('Valid email is required')
-  ],
-  externalOnboardController
-);
-
-/**
  * POST /external/audit/free
  * Free homepage audit endpoint
  * No authentication required
@@ -130,13 +120,15 @@ router.post('/onboard',
 router.post('/audit/free',
   [
     body('url')
-      .isURL({ protocols: ['http', 'https'], require_protocol: true })
+      .customSanitizer(withDefaultScheme) // "naxonify.in" -> "https://naxonify.in"; runs before the check below
+    .isURL({ protocols: ['http', 'https'], require_protocol: true })
       .withMessage('Valid HTTP or HTTPS URL is required')
       .trim()
       .notEmpty()
       .withMessage('URL cannot be empty')
   ],
   auditRateLimiter,
+  requireTurnstile('quick_audit'),
   homepageAuditController
 );
 
@@ -147,6 +139,7 @@ router.post('/audit/free',
  */
 router.post('/homepage-audit', [
   body('url')
+    .customSanitizer(withDefaultScheme) // "naxonify.in" -> "https://naxonify.in"; runs before the check below
     .isURL({ protocols: ['http', 'https'], require_protocol: true })
     .withMessage('Valid HTTP or HTTPS URL is required')
     .trim()
@@ -154,25 +147,26 @@ router.post('/homepage-audit', [
     .withMessage('URL cannot be empty')
 ],
   auditRateLimiter,
+  requireTurnstile('quick_audit'),
   homepageAuditController
 );
 
 /**
  * PATCH /external/homepage-audit/:id
  * Update homepage audit snapshot after async tasks complete (performance, accessibility).
- * No authentication required — audit_id is the opaque token.
+ * No login: the audit's own key (X-Audit-Key) is required.
  */
-router.patch('/homepage-audit/:id', patchHomepageAuditController);
+router.patch('/homepage-audit/:id', requireQuickAuditKey((req) => req.params.id), patchHomepageAuditController);
 
 /**
  * POST /external/homepage-audit-video
  * Initiate Homepage Audit video generation from the stored snapshot.
  * GET  /external/homepage-audit-video/:auditId
  * Poll video generation status.
- * No authentication required — auditId is the opaque token.
+ * No login: the audit's own key (X-Audit-Key) is required.
  */
-router.post('/homepage-audit-video', generateHomepageAuditVideoController);
-router.get('/homepage-audit-video/:auditId', getHomepageAuditVideoController);
+router.post('/homepage-audit-video', requireQuickAuditKey((req) => req.body?.auditId), generateHomepageAuditVideoController);
+router.get('/homepage-audit-video/:auditId', requireQuickAuditKey((req) => req.params.auditId), getHomepageAuditVideoController);
 
 /**
  * POST /external/homepage-pagespeed
@@ -181,6 +175,7 @@ router.get('/homepage-audit-video/:auditId', getHomepageAuditVideoController);
  */
 router.post('/homepage-pagespeed', [
   body('url')
+    .customSanitizer(withDefaultScheme) // "naxonify.in" -> "https://naxonify.in"; runs before the check below
     .isURL({ protocols: ['http', 'https'], require_protocol: true })
     .withMessage('Valid HTTP or HTTPS URL is required')
     .trim()

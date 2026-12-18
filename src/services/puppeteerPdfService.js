@@ -26,7 +26,7 @@ const __dirname = path.dirname(__filename);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Configuration
-import { getEnvVar, getServiceUrls } from '../config/env.js';
+import { getEnvVar } from '../config/env.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -135,7 +135,7 @@ async function waitForDownloadedPdf(dir, sinceMs, timeoutMs = 30_000) {
  * @param {Object} [options] - Optional configuration
  * @param {string} [options.userToken] - Pre-existing JWT. If omitted, a service token is generated.
  * @param {string} [options.reportType='seo'] - 'seo' or 'ai'
- * @returns {Promise<{ filePath: string, fileName: string, publicUrl: string }>}
+ * @returns {Promise<{ filePath: string, fileName: string }>}
  */
 export async function generateProjectPDF(projectId, userId, options = {}) {
   const startTime = Date.now();
@@ -158,8 +158,8 @@ export async function generateProjectPDF(projectId, userId, options = {}) {
     console.log(`[PUPPETEER_PDF] [1/5] Launching headless browser...`);
 
     browser = await puppeteer.launch({
-      headless: 'new',
-      executablePath: resolveChromePath({ managedPath: (() => { try { return puppeteer.executablePath(); } catch { return null; } })() }) || undefined,
+      headless: true,
+      executablePath: resolveChromePath({ managedPath: await puppeteer.executablePath().catch(() => null) }) || undefined,
       args: [
         '--no-sandbox',
         '--disable-setuid-sandbox',
@@ -253,21 +253,17 @@ export async function generateProjectPDF(projectId, userId, options = {}) {
 
     const fileSize = fs.statSync(filePath).size;
     const elapsedMs = Date.now() - startTime;
-    const serviceUrls = getServiceUrls();
-    const publicUrl = `${serviceUrls.backend}/reports/${fileName}`;
 
     console.log(`[PUPPETEER_PDF] ════════════════════════════════════════════`);
     console.log(`[PUPPETEER_PDF] ✅ PDF GENERATION COMPLETE`);
     console.log(`[PUPPETEER_PDF]    file     : ${filePath}`);
     console.log(`[PUPPETEER_PDF]    size     : ${(fileSize / 1024).toFixed(1)} KB`);
     console.log(`[PUPPETEER_PDF]    time     : ${(elapsedMs / 1000).toFixed(1)}s`);
-    console.log(`[PUPPETEER_PDF]    publicUrl: ${publicUrl}`);
     console.log(`[PUPPETEER_PDF] ════════════════════════════════════════════`);
 
     return {
       filePath,
       fileName,
-      publicUrl,
       fileSize,
       generationTimeMs: elapsedMs,
     };

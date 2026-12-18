@@ -166,7 +166,7 @@ async function findLinkedPost(projectId, item, platform) {
   if (!ids.length) return null;
   const legacy = await SocialPublication.findOne({ _id: { $in: ids }, project_id: toId(projectId), platform, status: { $in: ['draft', 'scheduled'] }, 'generation.linkKey': { $exists: false } });
   if (!legacy) return null;
-  const adopted = await SocialPublication.findOneAndUpdate({ _id: legacy._id, 'generation.linkKey': { $exists: false } }, { $set: { 'generation.linkKey': linkKeyOf(item._id, platform) } }, { new: true }).catch(() => null);
+  const adopted = await SocialPublication.findOneAndUpdate({ _id: legacy._id, 'generation.linkKey': { $exists: false } }, { $set: { 'generation.linkKey': linkKeyOf(item._id, platform) } }, { returnDocument: 'after' }).catch(() => null);
   return adopted || SocialPublication.findOne({ project_id: toId(projectId), 'generation.linkKey': linkKeyOf(item._id, platform) });
 }
 
@@ -263,7 +263,7 @@ async function moveToApproved({ projectId, userId, pub, approval, copyText, sett
     const updated = await SocialPublication.findOneAndUpdate(
       { _id: existing._id, project_id: toId(projectId), status: 'draft', approvalState: existing.approvalState ?? null, contentVersion: existing.contentVersion, designVersion: existing.designVersion },
       { $set: { ...t.set, contentVersion: t.contentVersion } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (updated) return { approvalState: updated.approvalState };
   }
@@ -289,7 +289,7 @@ export async function withdrawLinkedPosts({ projectId, userId, publicationIds, p
     };
     if (printedChanged && (p.media || []).length) set['design.outOfDate'] = true;
     // eslint-disable-next-line no-await-in-loop
-    const done = await SocialPublication.findOneAndUpdate({ _id: p._id, project_id: toId(projectId), status: { $in: ['draft', 'scheduled'] } }, { $set: set }, { new: true });
+    const done = await SocialPublication.findOneAndUpdate({ _id: p._id, project_id: toId(projectId), status: { $in: ['draft', 'scheduled'] } }, { $set: set }, { returnDocument: 'after' });
     if (done) withdrawn.push({ platform: p.platform, publicationId: String(p._id), wasScheduled: p.status === 'scheduled', previousScheduledAt: p.scheduledAt || null });
     else failed.push({ platform: p.platform, status: 'publishing', publicationId: String(p._id) });
   }

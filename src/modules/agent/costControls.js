@@ -40,6 +40,9 @@ export const DEFAULT_TASK_TYPE = 'standard';
  * The tools each task focus needs (real registry names). null = every tool the project may use.
  * The registry still filters by connections, plan and policy: this list only ever REMOVES tools.
  */
+/** Focuses whose fix is ONE site-wide change (one approval for every page; no "next page" loop). */
+export const SITE_FOCUSES = Object.freeze(new Set(['breadcrumb', 'organization']));
+
 export const FOCUS_TOOLS = Object.freeze({
   alt: Object.freeze(['read_issues', 'read_page_seo', 'read_crawled_page', 'propose_image_alt', 'suggest_change']),
   title: Object.freeze(['read_issues', 'read_page_seo', 'read_crawled_page', 'propose_meta_title', 'suggest_change']),
@@ -48,8 +51,17 @@ export const FOCUS_TOOLS = Object.freeze({
   faq: Object.freeze(['read_issues', 'read_page_seo', 'read_crawled_page', 'propose_faq_schema']),
   canonical: Object.freeze(['read_issues', 'read_page_seo', 'read_crawled_page', 'read_index_status', 'propose_canonical', 'suggest_change']),
   ctr: Object.freeze(['read_issues', 'read_page_seo', 'read_crawled_page', 'read_search_console', 'propose_meta_title', 'propose_meta_description', 'suggest_change']),
-  reviews: Object.freeze(['read_reviews', 'draft_review_reply']),
+  // Review questions (counts, average rating, unanswered) are answered from the review_ratings / review_daily_stats
+  // datasets; the system prompt tells the model to prefer summarize_dataset, so it must be offered here too.
+  reviews: Object.freeze(['read_reviews', 'draft_review_reply', 'list_datasets', 'query_dataset', 'summarize_dataset']),
+  // "Fix with AI" on an author & schema issue: preview and read the existing fix; approval and writes are the owner's clicks.
+  author_fix: Object.freeze(['author_fix_preview', 'author_fix_status']),
   data: Object.freeze(['list_datasets', 'query_dataset', 'summarize_dataset', 'read_issues', 'read_page_seo', 'read_crawled_page', 'read_search_console', 'read_index_status']),
+  // "Hi", "thanks", "what can you do": a short friendly reply from the prompt alone, no tool calls (one cheap model call).
+  // Site-wide: one preview of every flagged page, ONE proposal (never page by page).
+  breadcrumb: Object.freeze(['read_issues', 'breadcrumb_fix_preview', 'propose_breadcrumb_schema']),
+  organization: Object.freeze(['read_issues', 'organization_fix_preview', 'propose_organization_schema']),
+  chat: Object.freeze([]),
   general: null,
 });
 
@@ -93,6 +105,8 @@ const RX = Object.freeze({
   meta: /\bmeta descriptions?\b|\bdescription tags?\b/i,
   faq: /\bfaq\b/i,
   canonical: /\bcanonical\b/i,
+  breadcrumb: /\bbread ?crumb(s|list)?\b/i,
+  organization: /\borgani[sz]ation(al)? (schema|markup|structured data|details)\b|\bbusiness address\b/i,
   reviews: /\breviews\b|\breply to\b|\breplies\b/i,
   ctr: /\bfew people click\b|\b(ctr|click[- ]through)\b/i,
   data: /\b(search console|gsc|clicks?|impressions?|traffic|rank(ing|ings|ed)?|positions?|keywords?|index(ed|ing)?|dropped|data|how many|which pages|why|analytics|ga ?4|sessions?|visitors?|page ?views|bounce rate|conversions?|backlinks?|referring domains?|competitors?|domain (rank|rating|authority)|score)\b/i,
@@ -113,6 +127,30 @@ const RX = Object.freeze({
   searchConsole: /\b(s\w{2,5}ch console|gsc|impressions|click[- ]through|ctr)\b/i,
   analytics: /\b(google )?an\w{0,2}l\w{0,3}t\w{0,3}cs\b|\bga ?4\b|\bbounce rate\b|\bpage ?views\b|\bsessions\b/i,
 });
+
+/**
+ * Small talk: the whole message is a greeting, thanks, goodbye or "what can you do" (typos such as "hii" / "hlii" /
+ * "helo" included). Every word must be one of these words, so a message with any real topic ("hi, fix my alt text",
+ * "hello, how is my traffic") is never small talk. A bare "ok" / "yes" / "next" is NOT small talk either: those answer
+ * the agent's own question ("Shall I do the next one?") and must keep the chat's task.
+ */
+const SMALL_TALK_CORE = [
+  /^h[aeloy]?i+e*$/, /^he+y+a?$/, /^h[ae]l+o+w?$/, /^(hiya|howdy|hola|namaste|namaskar|yo+|sup|wass?up|whatsup|gm)$/,
+  /^(morning|afternoon|evening)$/, /^(thanks?|thank(s|you|u)|thx|thnx|tnx|ty|tysm|cheers)$/, /^(bye+|goodbye|cya)$/,
+];
+const SMALL_TALK_FILLER = new Set(('there odito team all everyone guys friend buddy bro sir mate again so much a lot very '
+  + 'you u ok okay oh and nice great cool good gud well fine day night to meet me i am im how are r doing is it going '
+  + 'whats what up who can do help please pls plz the your for').split(' '));
+const SMALL_TALK_PHRASES = /\b(how (are|r) (you|u)|who are (you|u)|what can (you|u) do|how can (you|u) help)\b/;
+export function isSmallTalk(text) {
+  const t = String(text || '').toLowerCase().replace(/[’']/g, '').replace(/[^a-z\s]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t) return false;
+  const words = t.split(' ');
+  if (words.length > 8) return false;
+  const core = (w) => SMALL_TALK_CORE.some((rx) => rx.test(w));
+  if (!words.every((w) => core(w) || SMALL_TALK_FILLER.has(w))) return false;
+  return words.some(core) || SMALL_TALK_PHRASES.test(t);
+}
 
 /** Whether a custom request asks Odito to change the site. Questions, advice and explain-only requests do not. */
 export function asksForChange(text) {
@@ -136,8 +174,11 @@ function countTargets(text) {
  * @returns {{ type, focus, targets, writes }}  writes: whether the task may propose WordPress changes
  */
 export function classifyTask(task) {
+  // Set only by the server (agentRunner.startRun with an authorFix context): the owner's text never selects it.
+  if (task?.focus === 'author_fix') return { type: 'standard', focus: 'author_fix', targets: 0, writes: false };
   if (!task || task.kind !== 'custom') return { type: 'standard', focus: 'general', targets: 0, writes: true }; // fix_issues: the agent picks across pages
   const text = String(task.text || '');
+  if (isSmallTalk(text)) return { type: 'simple', focus: 'chat', targets: 0, writes: false };
   const targets = countTargets(text);
   // Only a request to change the site writes (and so needs WordPress). Questions and unrecognised requests only read:
   // a wrong "read" guess costs nothing (the write tools are still offered when WordPress is connected), while a wrong
@@ -148,6 +189,8 @@ export function classifyTask(task) {
   let focus = null;
   if (RX.ctr.test(text)) focus = 'ctr';
   else if (RX.reviews.test(text) && !RX.alt.test(text)) focus = 'reviews';
+  else if (RX.breadcrumb.test(text)) focus = 'breadcrumb';
+  else if (RX.organization.test(text)) focus = 'organization';
   else {
     const fields = ['alt', 'faq', 'canonical', 'meta', 'title'].filter((f) => RX[f].test(text));
     // "meta description" also matches the title rule's "meta"; a request naming both fields is a title+meta fix.
@@ -159,11 +202,13 @@ export function classifyTask(task) {
     else if (!only.length && hasMeta) focus = 'meta';
     else if (!only.length && hasTitle) focus = 'title';
   }
-  if (!focus && (RX.data.test(text) || RX.analytics.test(text) || RX.searchConsole.test(text))) focus = 'data';
+  // The step-by-step line ("tell me how many are left", Weekly Tasks + On-Page "Fix with AI") is not a data question.
+  const dataText = text.replace(/\btell me how many (are|is) left\b/gi, '');
+  if (!focus && (RX.data.test(dataText) || RX.analytics.test(dataText) || RX.searchConsole.test(dataText))) focus = 'data';
   if (!focus) return { type: 'standard', focus: 'general', targets, writes: writesSite };
 
   const field = ['alt', 'title', 'meta', 'title_meta', 'faq', 'canonical'].includes(focus);
-  const writes = writesSite && (field || focus === 'ctr');
+  const writes = writesSite && (field || focus === 'ctr' || SITE_FOCUSES.has(focus));
   // One item at a time is a simple task however many targets the request lists.
   const simple = field && !RX.siteWide.test(text) && targets >= 1 && (targets <= SIMPLE_MAX_TARGETS || RX.oneAtATime.test(text));
   return { type: simple ? 'simple' : 'standard', focus, targets, writes };
@@ -213,7 +258,8 @@ export function costPlan(task, env = process.env, { previousTasks = [] } = {}) {
     needsAnalytics: c.focus === 'data' && RX.analytics.test(topicText),
     needsBusinessProfile: c.focus === 'reviews',
     // Step by step: this run handles ONE item (the runner caps it at one proposal).
-    oneItem: !!nextOf || RX.oneAtATime.test(String(task?.text || '')),
+    // A site-wide fix (breadcrumbs, Organization schema) is one change for every page: never one item at a time.
+    oneItem: !SITE_FOCUSES.has(c.focus) && (!!nextOf || RX.oneAtATime.test(String(task?.text || ''))),
   });
 }
 
@@ -235,7 +281,8 @@ export function requestThinking(plan) {
 
 /** Keeps only the plan's tools (null = all), in the registry's order (sorted by name: byte-identical between calls). */
 export function selectTools(allTools, plan) {
-  if (!plan?.tools) return allTools;
+  // The author_fix_* tools only work in a "Fix with AI" chat: never offered anywhere else.
+  if (!plan?.tools) return allTools.some((t) => t.name.startsWith('author_fix_')) ? allTools.filter((t) => !t.name.startsWith('author_fix_')) : allTools;
   const allowed = new Set(plan.tools);
   return allTools.filter((t) => allowed.has(t.name));
 }
@@ -333,4 +380,4 @@ export function connectionNotes(ctx) {
 /** Start of the current UTC day (the budget guard's window; same day boundary as the usage counters). */
 export const utcDayStart = (at = new Date()) => new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()));
 
-export default { costControlsConfig, classifyTask, asksForChange, costPlan, requestThinking, selectTools, applySuggestFirst, precheck, connectionNotes, TASK_TYPE_SETTINGS, FOCUS_TOOLS, PRECHECK };
+export default { costControlsConfig, classifyTask, asksForChange, isSmallTalk, costPlan, requestThinking, selectTools, applySuggestFirst, precheck, connectionNotes, TASK_TYPE_SETTINGS, FOCUS_TOOLS, PRECHECK };

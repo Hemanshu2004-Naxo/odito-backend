@@ -508,6 +508,41 @@ async function wpRequest(connection, { method = 'GET', path, data, timeout, skip
 }
 
 /**
+ * Uploads one image to the WordPress media library (core POST /wp/v2/media, as the connected user) and returns
+ * { id, url }. The bytes are sent as-is with a server-chosen file name; WordPress runs its own file-type checks.
+ */
+const UPLOAD_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
+async function uploadMedia(connection, { buffer, filename, mimeType, altText = '', timeout = 60_000 }) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length) throw new WordPressConnectionError('WRITE_FAILED', 'There is no image to upload.', 422);
+  if (!UPLOAD_MIME.has(mimeType)) throw new WordPressConnectionError('WRITE_FAILED', 'Only JPEG, PNG or WEBP images can be uploaded.', 422);
+  if (!/^[a-z0-9][a-z0-9._-]{0,120}\.(jpe?g|png|webp)$/i.test(String(filename || ''))) throw new WordPressConnectionError('WRITE_FAILED', 'Invalid file name.', 422);
+  let response;
+  try {
+    response = await wordPressHttp('POST', wpApiUrl(connection.site_url, '/wp-json/wp/v2/media'), {
+      data: buffer,
+      timeout,
+      maxBodyLength: 16 * 1024 * 1024,
+      maxContentLength: 4 * 1024 * 1024,
+      validateStatus: () => true,
+      headers: {
+        Authorization: buildAuthHeader(connection.username, connection.application_password),
+        'Content-Type': mimeType,
+        'Content-Disposition': `attachment; filename="${filename}"`,
+      },
+    }, { viaRequest: true });
+  } catch (error) {
+    throw classifyWriteError(error);
+  }
+  if (response.status < 200 || response.status >= 300) throw classifyWriteError({ response });
+  const id = Number(response.data?.id);
+  if (!Number.isInteger(id) || id <= 0) throw new WordPressConnectionError('WRITE_FAILED', 'WordPress did not return the uploaded image.', 502);
+  if (altText) {
+    await wpRequest(connection, { method: 'POST', path: `/wp-json/wp/v2/media/${id}`, data: { alt_text: String(altText).slice(0, 200) } });
+  }
+  return { id, url: typeof response.data?.source_url === 'string' ? response.data.source_url : null };
+}
+
+/**
  * Resolves a full page URL (as stored on a Task/issue) to the WordPress post/page the REST API
  * needs. ALL of the logic lives in wordPressUrlResolver.js (URL normalization, the static front
  * page from WordPress's own settings, canonical-permalink matching, nested pages, posts, redirects,
@@ -644,7 +679,7 @@ async function connectWordPress({ projectId, userId, siteUrl, username, applicat
         last_error: null,
       },
     },
-    { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+    { returnDocument: 'after', upsert: true, runValidators: true, setDefaultsOnInsert: true }
   );
 
   return toStatusShape(connection);
@@ -763,5 +798,6 @@ export default {
   resolvePostIdFromUrl,
   resolveWordPressResource,
   wpRequest,
+  uploadMedia,
   detectSeoProvider,
 };

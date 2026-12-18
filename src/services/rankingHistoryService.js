@@ -3,6 +3,7 @@ import SeoRankingCurrent from '../modules/app_user/model/SeoRankingCurrent.js';
 import KeywordRankingHistory from '../modules/app_user/model/KeywordRankingHistory.js';
 import { LoggerUtil } from '../utils/LoggerUtil.js';
 import { getKeywordLimit } from '../config/plans.js';
+import { escapeRegex as escapeRegExp } from '../utils/regexSearch.js';
 
 // ─── Invariant helpers ───────────────────────────────────────────────────────
 
@@ -934,7 +935,7 @@ export async function saveCanonicalRanking({
         keywords:         mergedKeywords
       }
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
 
   LoggerUtil.info('saveCanonicalRanking complete', {
@@ -1196,15 +1197,6 @@ export async function ensureCanonicalRanking({ projectId, userId, domain, locati
 // reimplemented here.
 
 /**
- * Escapes regex metacharacters so a keyword string can be safely embedded in
- * a $regex filter — standard technique (MDN's own recommended pattern),
- * needed for deleteKeyword()'s case-insensitive exact match below.
- */
-function escapeRegExp(str) {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/**
  * Add one new keyword to a project's tracked list. Atomic: the duplicate
  * check and the quota check are both evaluated inside the same
  * findOneAndUpdate's $expr filter as the insert itself — there is no
@@ -1280,7 +1272,7 @@ export async function addKeyword({ projectId, userId, domain, keywordResult, pla
       $set:  { last_scanned_at: now, last_scan_source: scanSource },
       $inc:  { scan_count: 1 }
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!result) {
@@ -1368,7 +1360,7 @@ export async function deleteKeyword({ projectId, userId, keyword }) {
   const result = await SeoRankingCurrent.findOneAndUpdate(
     { project_id: projectId, user_id: userId },
     { $pull: { keywords: { keyword: { $regex: `^${escaped}$`, $options: 'i' } } } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!result) {

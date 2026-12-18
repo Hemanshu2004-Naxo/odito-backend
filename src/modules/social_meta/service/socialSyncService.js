@@ -66,7 +66,7 @@ async function upsertPost(projectId, mapped) {
   await SocialPost.findOneAndUpdate(
     { platform: mapped.platform, social_account_id: mapped.social_account_id, externalPostId: mapped.externalPostId },
     { $set: { ...mapped, project_id: projectId, syncedAt: new Date() } },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   );
 }
 

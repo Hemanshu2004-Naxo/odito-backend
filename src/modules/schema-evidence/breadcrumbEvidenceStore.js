@@ -43,7 +43,7 @@ export async function saveUserBreadcrumbEvidence({ projectId, pageUrl, items, ca
       },
       $inc: { revision: 1 },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   );
   return { changed: true, evidenceHash };
 }

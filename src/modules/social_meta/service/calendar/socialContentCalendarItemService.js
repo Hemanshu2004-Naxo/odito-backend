@@ -243,7 +243,7 @@ export async function updateItem(projectId, userId, itemId, body = {}, { today }
   const doc = await SocialContentCalendarItem.findOneAndUpdate(
     { _id: c.item._id, project_id: toId(projectId), calendar_id: c.calendar._id, revision: expectedRevision, status: { $ne: 'cancelled' } },
     { $set, $inc: { revision: 1 } },
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   ).lean();
   if (!doc) return conflict(projectId, itemId);
 
@@ -379,7 +379,7 @@ export async function approvePost(projectId, userId, itemId, { expectedRevision,
   const doc = await SocialContentCalendarItem.findOneAndUpdate(
     { _id: c.item._id, project_id: toId(projectId), calendar_id: c.calendar._id, revision: expectedRevision, status: { $in: APPROVABLE_ITEM_STATUSES } },
     { $set, $inc: { revision: 1 } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (!doc) {
     const now = await SocialContentCalendarItem.findOne({ _id: c.item._id, project_id: toId(projectId) }).lean();
@@ -448,7 +448,7 @@ export async function removeItem(projectId, userId, itemId, { expectedRevision, 
   const doc = await SocialContentCalendarItem.findOneAndUpdate(
     { _id: c.item._id, project_id: toId(projectId), revision: expectedRevision, status: { $ne: 'cancelled' } },
     { $set: { status: 'cancelled', removedAt: new Date(), removedBy: toId(userId), removedFromStatus: c.item.status, approvalId: null, approvedRevision: null, updatedBy: toId(userId) }, $inc: { revision: 1 } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (!doc) return conflict(projectId, itemId);
   const cancelled = [];
@@ -477,7 +477,7 @@ export async function restoreItem(projectId, userId, itemId, { expectedRevision 
   const doc = await SocialContentCalendarItem.findOneAndUpdate(
     { _id: item._id, project_id: toId(projectId), revision: expectedRevision, status: 'cancelled' },
     { $set: { status: back, removedAt: null, removedBy: null, removedFromStatus: null, planApprovedAt: null, planApprovedBy: null, updatedBy: toId(userId) }, $inc: { revision: 1 } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (!doc) return conflict(projectId, itemId);
   await recomputePlanSummary(projectId, calendar._id);
@@ -497,7 +497,7 @@ export async function revokeItemApproval(projectId, userId, itemId, { expectedRe
   const doc = await SocialContentCalendarItem.findOneAndUpdate(
     { _id: c.item._id, project_id: toId(projectId), revision: expectedRevision, status: 'plan_approved' },
     { $set: { status: back, planApprovedAt: null, planApprovedBy: null, approvalId: null, approvedRevision: null, updatedBy: toId(userId) }, $inc: { revision: 1 } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (!doc) return conflict(projectId, itemId);
   return respond(projectId, doc);
@@ -626,7 +626,7 @@ export async function regenerateItem(projectId, userId, itemId, body = {}) {
   const doc = await SocialContentCalendarItem.findOneAndUpdate(
     { _id: item._id, project_id: toId(projectId), calendar_id: calendar._id, revision: expectedRevision, status: { $ne: 'cancelled' } },
     { $set, $inc: { revision: 1 } },
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   ).lean();
   if (!doc) return conflict(projectId, itemId); // edited while the AI was working: nothing was overwritten
   const revoked = !hasContent && item.status === 'plan_approved';
@@ -696,7 +696,7 @@ export async function generateItemContent(projectId, userId, itemId, body = {}) 
   const claimed = await SocialContentCalendarItem.findOneAndUpdate(
     { _id: item._id, project_id: toId(projectId), calendar_id: c.calendar._id, revision: body.expectedRevision, status: { $in: ['plan_approved', 'content_generated'] } },
     { $inc: { revision: 1 }, $set: { updatedBy: toId(userId) } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (!claimed) return conflict(projectId, itemId);
 
@@ -792,7 +792,7 @@ export async function upgradeDesignPlan(projectId, userId, itemId, body = {}) {
   const doc = await SocialContentCalendarItem.findOneAndUpdate(
     { _id: item._id, project_id: toId(projectId), revision: expectedRevision, status: { $ne: 'cancelled' } },
     update,
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   ).lean();
   if (!doc) return conflict(projectId, itemId);
   const extras = [...plan.callouts, plan.badge, plan.subline].filter(Boolean);

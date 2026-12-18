@@ -8,3 +8,13 @@ dist/
 
 # AI-visibility research test output (scripts/ai-visibility-openai)
 test-results/ai-visibility/
+
+# Customer files: reports, videos, uploads. They live only on the server's disk and in its backups, never in git.
+/reports/
+/public/audio/
+/public/videos/
+/storage/avatars/
+/storage/business_profile_posts/
+/storage/screenshots/
+/storage/social_media/
+/private_storage/

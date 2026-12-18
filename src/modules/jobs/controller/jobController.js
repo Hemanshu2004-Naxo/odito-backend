@@ -216,7 +216,7 @@ export const claimJob = async (req, res) => {
         $inc: { attempts: 1 }
       },
       {
-        new: true,
+        returnDocument: 'after',
         sort: { priority: -1, created_at: 1 }
       }
     );

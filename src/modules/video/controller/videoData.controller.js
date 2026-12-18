@@ -38,7 +38,7 @@ export const getVideoData = async (req, res) => {
       console.log("❌ No auditSnapshot found in AIScript, falling back to VideoDataService");
       // Fallback to original service if no snapshot exists
       const result = await VideoDataService.getVideoData(projectId, {
-        authToken: req.headers.authorization?.split(' ')[1]
+        authToken: (req.authToken || req.headers.authorization?.split(' ')[1])
       });
 
       if (!result.success) {
@@ -160,7 +160,7 @@ export const getPageVideoData = async (req, res) => {
 
     // Get page-specific data
     const result = await VideoDataService.getPageVideoData(projectId, pageType, {
-      authToken: req.headers.authorization?.split(' ')[1]
+      authToken: (req.authToken || req.headers.authorization?.split(' ')[1])
     });
 
     if (!result.success) {

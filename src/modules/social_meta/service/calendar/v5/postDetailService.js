@@ -209,7 +209,7 @@ export async function regenerateV5Post(projectId, userId, itemId, body = {}) {
   const doc = await SocialContentCalendarItem.findOneAndUpdate(
     { _id: item._id, project_id: pid, calendar_id: calendar._id, revision: expectedRevision, status: { $ne: 'cancelled' }, approvalId: null },
     { $set, $inc: { revision: 1 } },
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   ).lean();
   if (!doc) {
     const fresh = await SocialContentCalendarItem.findOne({ _id: item._id, project_id: pid }).lean();

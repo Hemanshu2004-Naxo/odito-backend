@@ -7,6 +7,7 @@ import SystemAdminAuditLog from '../../subscription/model/SystemAdminAuditLog.js
 import { startProjectAudit, isAuditInProgress } from '../../app_user/service/projectAuditService.js';
 import { RUN_SOURCES } from '../../jobs/runSources.js';
 import { deleteProjectCascade } from '../../app_user/service/projectCascadeDeleteService.js';
+import { literalSearchPattern } from '../../../utils/regexSearch.js';
 
 /**
  * Projects (Phase 2H) — read-only monitoring + two mutating actions that
@@ -150,12 +151,13 @@ function buildMatchStage({ search, owner, status, industry, subscriptionStatus, 
 
   if (search && String(search).trim()) {
     const term = String(search).trim();
+    const termRx = literalSearchPattern(term);
     match.$or = [
-      { project_name: { $regex: term, $options: 'i' } },
-      { main_url: { $regex: term, $options: 'i' } },
-      { '_owner.firstName': { $regex: term, $options: 'i' } },
-      { '_owner.lastName': { $regex: term, $options: 'i' } },
-      { '_owner.email': { $regex: term, $options: 'i' } },
+      { project_name: { $regex: termRx, $options: 'i' } },
+      { main_url: { $regex: termRx, $options: 'i' } },
+      { '_owner.firstName': { $regex: termRx, $options: 'i' } },
+      { '_owner.lastName': { $regex: termRx, $options: 'i' } },
+      { '_owner.email': { $regex: termRx, $options: 'i' } },
     ];
   }
 
@@ -438,6 +440,8 @@ const permanentlyDeleteProjectAdmin = async (projectId, adminId, reason) => {
   }
 
   const result = await deleteProjectCascade(projectId);
+  // Kept in the trash because some data could not be removed: no "deleted" audit entry; the daily purge retries.
+  if (!result.projectDeleted) return { purgeIncomplete: true, result };
 
   await SystemAdminAuditLog.create({
     admin: adminId,

@@ -13,8 +13,10 @@
  *   6. Calculate score and return structured result
  */
 
-import puppeteer from 'puppeteer';
+import { launchUntrustedBrowser } from '../utils/launchUntrustedBrowser.js';
 import axe from 'axe-core';
+import { resolveSafeTarget, SafeFetchError } from '../modules/ai-investigation/net/ssrfGuard.js';
+import { attachSsrfGuard } from '../utils/browserSsrfGuard.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -28,8 +30,6 @@ const BLOCKED_RESOURCE_TYPES = ['image', 'media', 'font'];
 
 // Chrome launch args (matches puppeteerPdfService.js pattern)
 const CHROME_ARGS = [
-  '--no-sandbox',
-  '--disable-setuid-sandbox',
   '--disable-dev-shm-usage',
   '--disable-gpu',
   '--disable-extensions',
@@ -37,6 +37,9 @@ const CHROME_ARGS = [
   '--disable-default-apps',
   '--disable-sync',
   '--no-first-run',
+  // The sandbox stays on: this browser opens pages chosen by visitors. Chrome refuses to start as root with it on, so run the
+  // server as a normal user. CHROME_NO_SANDBOX=true is only for a container that gives the same protection itself.
+  ...(String(process.env.CHROME_NO_SANDBOX).toLowerCase() === 'true' ? ['--no-sandbox', '--disable-setuid-sandbox'] : []),
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -74,9 +77,12 @@ class FastAccessibilityService {
     console.log(`[FAST_A11Y] ════════════════════════════════════════════`);
 
     try {
+      // ─── Step 0: Refuse internal addresses (public endpoint, user-supplied URL) ───
+      await resolveSafeTarget(url);
+
       // ─── Step 1: Launch browser ──────────────────────────────────────
-      browser = await puppeteer.launch({
-        headless: 'new',
+      browser = await launchUntrustedBrowser({
+        headless: true,
         executablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
         args: CHROME_ARGS,
         defaultViewport: { width: 1280, height: 720 },
@@ -85,17 +91,8 @@ class FastAccessibilityService {
 
       const page = await browser.newPage();
 
-      // ─── Step 2: Block heavy resources (BEFORE navigation) ───────────
-      await page.setRequestInterception(true);
-
-      page.on('request', (req) => {
-        const type = req.resourceType();
-        if (BLOCKED_RESOURCE_TYPES.includes(type)) {
-          req.abort();
-        } else {
-          req.continue();
-        }
-      });
+      // ─── Step 2: Block heavy resources and internal hosts (BEFORE navigation) ───
+      const ssrfGuard = await attachSsrfGuard(page, { blockedTypes: BLOCKED_RESOURCE_TYPES });
 
       // ─── Step 3: Navigate (fast — domcontentloaded only) ─────────────
       console.log(`[FAST_A11Y] Navigating to ${url}...`);
@@ -181,6 +178,9 @@ class FastAccessibilityService {
       });
 
       console.log(`[FAST_A11Y] ✅ DOM checks complete (${Date.now() - startTime}ms)`);
+
+      // Nothing read from an internal address may be returned.
+      ssrfGuard.assertClean();
 
       // ─── Step 6: Calculate score and build response ──────────────────
       const score = this._calculateScore(axeViolations, domResults);
@@ -315,6 +315,8 @@ class FastAccessibilityService {
    * Classify error type for API response.
    */
   _classifyError(error) {
+    // Blocked and non-existent hosts get the same answer, so the endpoint cannot be used to probe the internal network.
+    if (error instanceof SafeFetchError) return 'invalid_domain';
     if (error.message?.includes('net::ERR_NAME_NOT_RESOLVED')) return 'invalid_domain';
     if (error.message?.includes('net::ERR_CONNECTION_REFUSED')) return 'connection_refused';
     if (error.message?.includes('net::ERR_CONNECTION_TIMED_OUT')) return 'timeout';

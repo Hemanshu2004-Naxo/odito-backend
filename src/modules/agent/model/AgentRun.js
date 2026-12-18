@@ -24,6 +24,7 @@ const counters = new mongoose.Schema({
   outputTokens: { type: Number, default: 0 },
   cacheReadTokens: { type: Number, default: 0 },
   cacheWriteTokens: { type: Number, default: 0 },
+  suggestions: { type: Number, default: 0 },    // suggest_change cards made (the chat's chips follow what the run actually made)
 }, { _id: false });
 
 const agentRunSchema = new mongoose.Schema({
@@ -36,6 +37,16 @@ const agentRunSchema = new mongoose.Schema({
   // Set when the chat was opened from a Weekly Tasks drawer ("Do with AI Agent"); null otherwise. Display/link only:
   // the agent's tools and limits do not change because of it.
   weeklyTaskId: { type: mongoose.Schema.Types.ObjectId, default: null },
+  // "Fix with AI" on an author & schema issue (On-Page list): the issue and the pages (with their fix tasks) this chat is
+  // about. Written by the server at handoff and copied to follow-ups in the same chat; never taken from a request body.
+  // The author_fix_* tools act on these pages only.
+  authorFix: {
+    type: new mongoose.Schema({
+      issueCode: { type: String, maxlength: 64, required: true },
+      pages: { type: [new mongoose.Schema({ url: { type: String, maxlength: 2048, required: true }, taskId: { type: mongoose.Schema.Types.ObjectId, required: true } }, { _id: false })], default: [] },
+    }, { _id: false }),
+    default: null,
+  },
   task: {
     kind: { type: String, enum: TASK_KINDS, required: true },
     text: { type: String, default: null, maxlength: 2000 },     // the user's own text (custom) or the server-built task

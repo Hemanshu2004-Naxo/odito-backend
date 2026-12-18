@@ -310,7 +310,7 @@ describe('Content Calendar generation (real MongoDB, scripted providers)', () =>
     assert.equal(new Set(slots).size, slots.length, 'one post per slot');
   });
 
-  test('12c: a model that only ever returns ONE post still finishes (each call plans one more slot); a short answer with a bad post is a failed attempt', async (t) => {
+  test('12c: a model that only ever returns ONE post still finishes (each call plans one more slot); a short answer with a bad post is a failed attempt, then salvaged', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     await seedStrategy();
     const provider = mockCalendarProvider({ behavior: ({ slots }) => ({ items: slots.slice(0, 1).map((s) => validRawCalendarItem(s)) }) });
@@ -322,9 +322,9 @@ describe('Content Calendar generation (real MongoDB, scripted providers)', () =>
     await SocialContentCalendar.deleteMany({ project_id: project._id });
     const bad = mockCalendarProvider({ behavior: ({ slots }) => ({ items: slots.slice(0, 1).map((s) => validRawCalendarItem(s, { primaryKpi: 'happiness' })) }) });
     const r2 = await generate(bad, { postsPerWeek: 2 });
-    assert.equal(r2.generation.status, 'failed');
-    assert.equal(bad.calls.length, 2, 'initial + one repair, as before');
-    assert.equal(await SocialContentCalendarItem.countDocuments({ project_id: project._id }), 0);
+    assert.equal(r2.generation.status, 'ready', 'never lost on Odito\'s checks (2026-12-14)');
+    assert.equal(bad.calls.length, 2, 'initial + one repair, as before - then Odito finishes the batch without the AI');
+    assert.equal(await SocialContentCalendarItem.countDocuments({ project_id: project._id }), r2.generation.progress.totalPosts);
   });
 
   test('12d: picture advice never stops a calendar (2026-12-08: a real run stopped at 8 of 13): weak scenes are sent back once, then accepted', async (t) => {
@@ -341,32 +341,39 @@ describe('Content Calendar generation (real MongoDB, scripted providers)', () =>
     assert.ok(items.every((it) => /^Scene: a notebook/.test(it.creativeDirection) && !it.serviceId));
   });
 
-  test('13: output that stays invalid fails the attempt with a safe message, saves NO items, and stops after the one repair', async (t) => {
+  test('13: output that stays invalid NEVER loses the calendar (owner rule 2026-12-14): after the one repair, Odito writes every post from the strategy, marked for review', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     await seedStrategy();
     const provider = mockCalendarProvider({ behavior: () => 'not json at all' });
     const r = await generate(provider, { postsPerWeek: 2 });
-    assert.equal(r.generation.status, 'failed');
-    assert.equal(r.generation.failure.code, 'AI_BAD_OUTPUT');
-    assert.equal(r.generation.failure.message, CALENDAR_FAILURE_MESSAGES.AI_BAD_OUTPUT);
-    assert.equal(provider.calls.length, 2, 'initial + one repair');
-    assert.equal(await SocialContentCalendarItem.countDocuments({ project_id: project._id }), 0, 'no partial or placeholder items');
+    assert.equal(r.generation.status, 'ready', JSON.stringify(r.generation.failure));
+    assert.equal(provider.calls.length, 2, 'initial + one repair, then no more AI calls');
     const state = await current();
-    assert.equal(state.status, 'failed');
-    assert.equal(state.calendar, null);
+    assert.equal(state.items.length, r.generation.progress.totalPosts);
+    assert.ok(state.items.every((i) => i.requiresReview && /Odito wrote this post from your strategy/.test(i.approvalNotes) && i.caption));
     assert.equal(JSON.stringify(state).includes('not json at all'), false);
+  });
+
+  test('13b: a provider error that is not about the answer (no key) still fails the run with a safe message and saves nothing', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    await seedStrategy();
+    const provider = mockCalendarProvider({ behavior: () => { throw Object.assign(new Error('auth'), { code: 'CLAUDE_AUTH' }); } });
+    const r = await generate(provider, { postsPerWeek: 2 });
+    assert.equal(r.generation.status, 'failed');
+    assert.equal(r.generation.failure.code, 'AI_UNAVAILABLE');
+    assert.equal(await SocialContentCalendarItem.countDocuments({ project_id: project._id }), 0);
   });
 
   test("14: a failure in a LATER batch keeps the earlier, validated batches: the calendar is PARTIAL (not ready, not discarded) and says how far it got", async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     await seedStrategy();
-    const provider = mockCalendarProvider({ behavior: ({ slots, callNumber }) => (callNumber >= 2 ? { items: [] } : { items: slots.map((s) => validRawCalendarItem(s)) }) });
+    // a PERMANENT provider failure (no key) in batch 2 - an invalid answer would be salvaged instead (test 13)
+    const provider = mockCalendarProvider({ behavior: ({ slots, callNumber }) => { if (callNumber >= 2) throw Object.assign(new Error('auth'), { code: 'CLAUDE_AUTH' }); return { items: slots.map((s) => validRawCalendarItem(s)) }; } });
     const r = await generate(provider, { startDate: addDays(1), endDate: addDays(30), postsPerWeek: 5 });
-    assert.ok(provider.calls.length >= 3, 'the second batch (and its repair) ran');
     assert.equal(r.generation.status, 'partial');
     assert.equal(r.generation.canResume, true);
-    assert.equal(r.generation.failure.code, 'AI_BAD_OUTPUT', 'a permanent (validation) failure is not retried automatically');
-    assert.equal(provider.calls.length, 3, 'batch 1, batch 2 and its single repair - nothing more');
+    assert.equal(r.generation.failure.code, 'AI_UNAVAILABLE', 'a permanent failure is not retried automatically');
+    assert.equal(provider.calls.length, 2, 'batch 1 and batch 2 - nothing more');
     const saved = await SocialContentCalendarItem.countDocuments({ project_id: project._id });
     assert.equal(saved, CALENDAR_BATCH_SIZE, 'the first batch is kept');
     assert.equal(r.generation.progress.plannedPosts, CALENDAR_BATCH_SIZE);
@@ -576,13 +583,13 @@ describe('Content Calendar generation (real MongoDB, scripted providers)', () =>
     await seedStrategy();
     await generate(mockCalendarProvider(), { postsPerWeek: 2 });
     const before = await current();
-    const r = await generate(mockCalendarProvider({ behavior: () => ({ items: [] }) }), { postsPerWeek: 3 });
+    const r = await generate(mockCalendarProvider({ behavior: () => { throw Object.assign(new Error('auth'), { code: 'CLAUDE_AUTH' }); } }), { postsPerWeek: 3 });
     assert.equal(r.generation.status, 'failed');
     const after = await current();
     assert.equal(after.status, 'failed', 'the failed attempt is reported');
     assert.equal(after.calendar.id, before.calendar.id, 'but the good calendar is still the current one');
     assert.deepEqual(after.items.map((i) => i.id), before.items.map((i) => i.id));
-    assert.equal(after.generation.failure.code, 'AI_BAD_OUTPUT');
+    assert.equal(after.generation.failure.code, 'AI_UNAVAILABLE');
   });
 
   test('28: when the strategy or the profile changes, the calendar is NOT mutated — it is reported as planned from an older strategy', async (t) => {
@@ -838,7 +845,7 @@ describe('Content Calendar generation (real MongoDB, scripted providers)', () =>
     assert.ok(state.items.some((i) => i.productId === a.id) && state.items.some((i) => i.productId === b.id));
   });
 
-  test('39: a batch with a missing caption or hashtags is refused with a specific message and repaired once; if it stays wrong the calendar fails and nothing is saved', async (t) => {
+  test('39: a batch with a missing caption or hashtags is refused with a specific message and repaired once; if it stays wrong Odito finishes the posts itself (marked for review)', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     await seedStrategy();
     const repaired = mockCalendarProvider({ behavior: ({ slots, callNumber }) => ({ items: slots.map((s) => validRawCalendarItem(s, callNumber === 1 ? { caption: '', hashtags: [] } : {})) }) });
@@ -851,10 +858,10 @@ describe('Content Calendar generation (real MongoDB, scripted providers)', () =>
     await SocialContentCalendar.deleteMany({ project_id: project._id });
     await SocialContentCalendarItem.deleteMany({ project_id: project._id });
     const stubborn = mockCalendarProvider({ behavior: ({ slots }) => ({ items: slots.map((s) => validRawCalendarItem(s, { caption: '' })) }) });
-    const failed = await generate(stubborn, { postsPerWeek: 3 });
-    assert.equal(failed.generation.status, 'failed');
-    assert.equal(failed.generation.failure.code, 'AI_BAD_OUTPUT');
-    assert.equal(await SocialContentCalendarItem.countDocuments({ project_id: project._id }), 0, 'no half-written calendar');
+    const finished = await generate(stubborn, { postsPerWeek: 3 });
+    assert.equal(finished.generation.status, 'ready', JSON.stringify(finished.generation.failure));
+    const salvaged = (await current()).items;
+    assert.ok(salvaged.every((i) => i.caption && i.requiresReview && /Odito fixed parts of this post/.test(i.approvalNotes)), 'the AI\'s own posts were repaired, not replaced');
   });
 
   test('40: a calendar is planned in small batches so every post can carry its full copy (each prompt asks for at most CALENDAR_BATCH_SIZE slots)', async (t) => {

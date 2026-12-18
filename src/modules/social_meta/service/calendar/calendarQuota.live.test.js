@@ -205,7 +205,7 @@ describe('calendar usage limits and cost tracking (real MongoDB, scripted provid
 
   test('Q6: resuming a partial calendar reserves and commits ONLY the missing posts - the saved ones are never charged twice', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
-    const r = await start(scriptedProvider(async ({ n }) => (n >= 2 ? { items: [] } : null)), { postsPerWeek: 3 }, { background: false });
+    const r = await start(scriptedProvider(async ({ n }) => (n >= 2 ? (() => { throw Object.assign(new Error('auth'), { code: 'CLAUDE_AUTH' }); })() : null)), { postsPerWeek: 3 }, { background: false });
     assert.equal(r.generation.status, 'partial');
     const total = r.generation.progress.totalPosts;
     assert.equal((await userLedger()).committedPosts, CALENDAR_BATCH_SIZE, 'the saved batch is committed when the run stops');
@@ -222,7 +222,7 @@ describe('calendar usage limits and cost tracking (real MongoDB, scripted provid
 
   test('Q7: resume is refused when the missing posts no longer fit the allowance, and nothing changes', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
-    const r = await start(scriptedProvider(async ({ n }) => (n >= 2 ? { items: [] } : null)), { postsPerWeek: 3 }, { background: false });
+    const r = await start(scriptedProvider(async ({ n }) => (n >= 2 ? (() => { throw Object.assign(new Error('auth'), { code: 'CLAUDE_AUTH' }); })() : null)), { postsPerWeek: 3 }, { background: false });
     assert.equal(r.generation.status, 'partial');
     // the rest of the month is used up elsewhere
     await SocialAIUsage.updateOne({ scope: 'user', scope_id: userId, period: quota.periodOf() }, { $set: { committedPosts: 40 } });

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { escapeRegex } from '../../../utils/regexSearch.js';
 
 /**
  * Business Profile Post Model
@@ -224,7 +225,7 @@ businessProfilePostSchema.statics.getPaginated = async function(projectId, {
   }
 
   if (search && search.trim()) {
-    const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escaped = escapeRegex(search.trim());
     query.$or = [
       { summary: { $regex: escaped, $options: 'i' } },
       { 'event.title': { $regex: escaped, $options: 'i' } },

@@ -291,7 +291,7 @@ export async function updateProduct(projectId, productId, userId, body) {
     const doc = await SocialProduct.findOneAndUpdate(
       { _id: productId, project_id: projectId },
       { $set: { ...validated.set, updatedBy: userId } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).lean();
     return doc ? { success: true, product: toPublicProduct(doc) } : NOT_FOUND();
   } catch (error) {
@@ -335,7 +335,7 @@ async function mutateImages(projectId, productId, userId, change) {
     const updated = await SocialProduct.findOneAndUpdate(
       { _id: productId, project_id: projectId, updatedAt: doc.updatedAt },
       { $set: { images: normalizeImages(out.images), updatedBy: userId } },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean();
     if (updated) return { success: true, product: toPublicProduct(updated), result: out.result ?? null };
   }

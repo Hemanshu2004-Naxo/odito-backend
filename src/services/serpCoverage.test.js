@@ -5,6 +5,8 @@ import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 
 dotenv.config();
+// These tests expect the default organic depth (100); a local .env value must not leak in.
+process.env.DATAFORSEO_SERP_DEPTH = '100';
 
 import SeoRankingCurrent from '../modules/app_user/model/SeoRankingCurrent.js';
 import KeywordRankingHistory from '../modules/app_user/model/KeywordRankingHistory.js';

@@ -1,4 +1,5 @@
 import CustomPlanRequest from '../../subscription/model/CustomPlanRequest.js';
+import { literalSearchPattern } from '../../../utils/regexSearch.js';
 
 // Kept in sync with CustomPlanRequest.js's status enum by hand — same
 // convention systemAdminSubscriptionService.js already uses for
@@ -47,10 +48,11 @@ const listCustomPlanRequests = async ({ page, limit, search, status, sort }) => 
 
   if (search && String(search).trim()) {
     const term = String(search).trim();
+    const termRx = literalSearchPattern(term);
     query.$or = [
-      { companyName: { $regex: term, $options: 'i' } },
-      { contactEmail: { $regex: term, $options: 'i' } },
-      { contactName: { $regex: term, $options: 'i' } },
+      { companyName: { $regex: termRx, $options: 'i' } },
+      { contactEmail: { $regex: termRx, $options: 'i' } },
+      { contactName: { $regex: termRx, $options: 'i' } },
     ];
   }
 

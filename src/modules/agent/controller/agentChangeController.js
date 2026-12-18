@@ -87,6 +87,25 @@ export async function listChanges(req, res) {
   }
 }
 
+/**
+ * GET /api/projects/:projectId/agent/changes/counts -> { total, byStatus: { [status]: n } } (every status, 0 when none).
+ * ONE $group aggregation; replaces one `listChanges?status=X&limit=1` call per status (each a find + a count).
+ */
+export async function countChanges(req, res) {
+  try {
+    const rows = await AgentChange.aggregate([
+      { $match: { projectId: new mongoose.Types.ObjectId(String(req.projectId)) } },
+      { $group: { _id: '$status', n: { $sum: 1 } } },
+    ]);
+    const byStatus = Object.fromEntries(CHANGE_STATUSES.map((s) => [s, 0]));
+    let total = 0;
+    for (const r of rows) { total += r.n; if (r._id in byStatus) byStatus[r._id] = r.n; }
+    return res.status(200).json({ success: true, data: { total, byStatus } });
+  } catch (error) {
+    return sendError(res, error, 'count');
+  }
+}
+
 /** GET /api/projects/:projectId/agent/changes/:changeId */
 export async function getChange(req, res) {
   try {
@@ -154,4 +173,4 @@ export async function reapplyChange(req, res) {
   }
 }
 
-export default { listChanges, getChange, approveChange, rejectChange, undoChange, reapplyChange, toPublicChange };
+export default { listChanges, countChanges, getChange, approveChange, rejectChange, undoChange, reapplyChange, toPublicChange };

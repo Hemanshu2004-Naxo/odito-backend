@@ -1,5 +1,6 @@
 import express from 'express';
 import { body } from 'express-validator';
+import { withDefaultScheme } from '../../../utils/normalizeUrl.js';
 import rateLimit from 'express-rate-limit';
 import { getAccessibilityIssues } from '../controller/accessibilityController.js';
 import { fastAccessibilityAuditController } from '../controller/fastAccessibilityController.js';
@@ -41,6 +42,7 @@ const a11yAuditRateLimiter = rateLimit({
  */
 router.post('/fast-audit', [
   body('url')
+    .customSanitizer(withDefaultScheme) // "naxonify.in" -> "https://naxonify.in"; runs before the check below
     .isURL({ protocols: ['http', 'https'], require_protocol: true })
     .withMessage('Valid HTTP or HTTPS URL is required')
     .trim()

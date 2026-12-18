@@ -43,7 +43,7 @@ export async function saveConfirmedAddress({ projectId, fields, basis = 'typed',
       $set: { fields, basis, basisSource, addressHash, confirmedBy: userId ? oid(userId) : null, confirmedAt: now, source: 'user_provided', state: 'confirmed_by_user', verifiedExternally: false, website, issueId, entityId },
       $inc: { revision: 1 },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   );
   return { changed: true, addressHash };
 }

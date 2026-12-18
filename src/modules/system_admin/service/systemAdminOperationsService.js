@@ -4,6 +4,7 @@ import SeoProject from '../../app_user/model/SeoProject.js';
 import Job from '../../jobs/model/Job.js';
 import WebhookEvent from '../../subscription/model/WebhookEvent.js';
 import SystemAdminAuditLog from '../../subscription/model/SystemAdminAuditLog.js';
+import { literalSearchPattern } from '../../../utils/regexSearch.js';
 
 /**
  * Operations Center (Phase 2F/2G) — Jobs, Webhooks, Audit Logs. Strictly
@@ -100,12 +101,13 @@ const listJobs = async ({ page, limit, search, status, jobType, sort }) => {
 
   if (search && String(search).trim()) {
     const term = String(search).trim();
+    const termRx = literalSearchPattern(term);
     const orClauses = [
-      { jobType: { $regex: term, $options: 'i' } },
-      { '_project.project_name': { $regex: term, $options: 'i' } },
-      { '_user.firstName': { $regex: term, $options: 'i' } },
-      { '_user.lastName': { $regex: term, $options: 'i' } },
-      { '_user.email': { $regex: term, $options: 'i' } },
+      { jobType: { $regex: termRx, $options: 'i' } },
+      { '_project.project_name': { $regex: termRx, $options: 'i' } },
+      { '_user.firstName': { $regex: termRx, $options: 'i' } },
+      { '_user.lastName': { $regex: termRx, $options: 'i' } },
+      { '_user.email': { $regex: termRx, $options: 'i' } },
     ];
     // A search term that is itself a valid ObjectId also matches by _id —
     // lets an admin paste a job id straight into the search box.
@@ -319,13 +321,14 @@ const listAuditLogs = async ({ page, limit, search, action, admin, sort }) => {
 
   if (search && String(search).trim()) {
     const term = String(search).trim();
+    const termRx = literalSearchPattern(term);
     match.$or = [
-      { '_admin.firstName': { $regex: term, $options: 'i' } },
-      { '_admin.lastName': { $regex: term, $options: 'i' } },
-      { '_admin.email': { $regex: term, $options: 'i' } },
-      { '_targetUser.firstName': { $regex: term, $options: 'i' } },
-      { '_targetUser.lastName': { $regex: term, $options: 'i' } },
-      { '_targetUser.email': { $regex: term, $options: 'i' } },
+      { '_admin.firstName': { $regex: termRx, $options: 'i' } },
+      { '_admin.lastName': { $regex: termRx, $options: 'i' } },
+      { '_admin.email': { $regex: termRx, $options: 'i' } },
+      { '_targetUser.firstName': { $regex: termRx, $options: 'i' } },
+      { '_targetUser.lastName': { $regex: termRx, $options: 'i' } },
+      { '_targetUser.email': { $regex: termRx, $options: 'i' } },
     ];
   }
 

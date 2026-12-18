@@ -84,7 +84,7 @@ export function claimNextAssessment({ owner, now = new Date(), leaseMs, projectI
       $or: [{ status: 'pending', next_attempt_at: { $lte: now } }, { status: 'processing', lease_until: { $lt: now } }],
     },
     { $set: { status: 'processing', lease_owner: owner, lease_until: new Date(now.getTime() + leaseMs), started_at: now }, $inc: { attempts: 1 } },
-    { new: true, sort: { next_attempt_at: 1 } },
+    { returnDocument: 'after', sort: { next_attempt_at: 1 } },
   ).lean();
 }
 
@@ -116,14 +116,14 @@ export async function setOverride({ projectId, domain, cls, note = null, userId,
   const doc = await CompetitorAssessment.findOneAndUpdate(
     { project_id: projectId, domain },
     { $set: { override }, $setOnInsert: { status: 'done', requested_at: now, finished_at: now, attempts: 0 } },
-    { new: true, upsert: true },
+    { returnDocument: 'after', upsert: true },
   ).lean();
   return doc;
 }
 
 /** Removes the user's decision (the automatic class applies again). */
 export function clearOverride({ projectId, domain }) {
-  return CompetitorAssessment.findOneAndUpdate({ project_id: projectId, domain }, { $set: { override: null } }, { new: true }).lean();
+  return CompetitorAssessment.findOneAndUpdate({ project_id: projectId, domain }, { $set: { override: null } }, { returnDocument: 'after' }).lean();
 }
 
 /** What the browser gets for one assessment. The effective class is the user's decision when there is one. */

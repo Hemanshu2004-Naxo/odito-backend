@@ -36,7 +36,7 @@ export async function ensureEvidence({ run, retainUntil = null, Model = GoogleAi
 export const claimQuestion = ({ runId, questionId, workerId, now = new Date(), Model = GoogleAioEvidence }) => Model.findOneAndUpdate(
   { runId: oid(runId), questionId, status: 'pending' },
   { $set: { status: 'running', lockedBy: workerId, startedAt: now } },
-  { new: true },
+  { returnDocument: 'after' },
 ).lean();
 
 /** Persist ONE result (owner only, only while the question is still `running` and claimed by this worker). */

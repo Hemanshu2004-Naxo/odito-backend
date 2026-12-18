@@ -148,11 +148,9 @@ const aiScriptSchema = new mongoose.Schema({
 
 // Auto-update updatedAt on save
 
-aiScriptSchema.pre('save', function(next) {
+aiScriptSchema.pre('save', function() {
 
   this.updatedAt = new Date();
-
-  next();
 
 });
 

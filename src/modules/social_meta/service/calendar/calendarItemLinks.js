@@ -29,6 +29,7 @@ export async function linkPublicationToItem({ projectId, itemId, publicationId }
         revision: { $cond: [{ $in: [toId(publicationId), { $ifNull: ['$publicationIds', []] }] }, '$revision', { $add: [{ $ifNull: ['$revision', 0] }, 1] }] },
       },
     }],
+    { updatePipeline: true },
   );
   return linked.matchedCount > 0;
 }

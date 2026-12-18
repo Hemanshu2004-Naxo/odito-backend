@@ -54,8 +54,6 @@ export function agentRunConfig(env = process.env) {
     maxConcurrentGlobal: int(env.AGENT_MAX_CONCURRENT_GLOBAL, 4),
     /** Tokens one user may spend on agent runs per UTC day (counted in agent_usage_counters). */
     dailyTokenCapPerUser: int(env.AGENT_DAILY_TOKEN_CAP_PER_USER, 2_000_000, { min: 1000 }),
-    /** Run starts per user per rolling hour (checked in the database, so it holds across instances). */
-    runStartsPerUserPerHour: int(env.AGENT_RUN_STARTS_PER_USER_PER_HOUR, 10),
     /** fix_issues: proposals the server asks for by default, and the most a request may ask for. */
     defaultMaxProposals: int(env.AGENT_DEFAULT_MAX_PROPOSALS, 5, { max: 20 }),
     maxProposalsCeiling: int(env.AGENT_MAX_PROPOSALS_CEILING, 10, { max: 30 }),

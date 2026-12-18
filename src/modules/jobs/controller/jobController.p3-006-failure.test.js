@@ -166,6 +166,26 @@ describe('failJob — URL Verification isolation (P3-006, live Mongo)', () => {
     assert.equal(ioCalls.filter((c) => c.event.startsWith('verification:')).length, 0);
   });
 
+  test('a DOMAIN_PERFORMANCE failure (non-blocking side job) leaves awaiting_url_selection intact and emits no audit:error', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    await makeProject('awaiting_url_selection');
+    const job = await Job.create({
+      user_id: project.user_id, project_id: project._id, jobType: 'DOMAIN_PERFORMANCE', entityType: 'project',
+      status: 'processing', max_attempts: 1, run_id: new mongoose.Types.ObjectId(),
+      input_data: { main_url: 'https://example.com' },
+    });
+
+    const req = { params: { jobId: job._id.toString() }, body: { error: { message: 'PSI non-retryable error 400: API key expired' } } };
+    await failJob(req, fakeRes());
+
+    const reloadedJob = await Job.findById(job._id);
+    assert.equal(reloadedJob.status, 'failed', 'the job itself is still recorded as failed');
+    const reloadedProject = await SeoProject.findById(project._id);
+    assert.equal(reloadedProject.crawl_status, 'awaiting_url_selection');
+    assert.equal(reloadedProject.status, 'active');
+    assert.equal(ioCalls.filter((c) => c.event === 'audit:error').length, 0);
+  });
+
   test('legacy mode:"verification" failure is also unchanged (crawl_status reset, audit:error) — only url_verification is isolated', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     await makeProject('running');

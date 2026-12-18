@@ -13,6 +13,7 @@ import { deriveHistoricalRanks, deriveKeywordStatus, deriveMobileStatus } from '
 import { resolveSerpDepth } from '../../ranking/services/serpDevices.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import { fetchKeywordOverview } from './keywordOverviewProvider.js';
+import { escapeRegex as escapeRegExp } from '../../../utils/regexSearch.js';
 
 /**
  * Everything one tracked keyword's expanded row shows, in one normalized answer. Sources, in order of cost:
@@ -47,7 +48,6 @@ export class TrackedKeywordNotFound extends Error {
 }
 
 const normalize = (kw) => String(kw || '').toLowerCase().trim();
-const escapeRegExp = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 const nz = (v) => (v === undefined ? null : v);
 

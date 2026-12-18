@@ -20,10 +20,10 @@ const pathOf = (url) => { try { return decodeURIComponent(new URL(url).pathname)
 export function factsFor(task) {
   const v = task.evidence?.values || {};
   const f = { catalogId: task.catalogId, type: task.type, manualFallback: !!task.manualFallback };
-  const pages = (v.pages || []).map((p) => ({ path: pathOf(p.url), issue: p.issueCode || null, currentLength: p.currentLength ?? null, brokenLinks: (p.brokenLinks || []).map((l) => ({ path: pathOf(l.url), status: l.statusCode ?? null })) }));
+  const pages = (v.pages || []).map((p) => ({ path: pathOf(p.url), issue: p.issueCode || (p.issueCodes?.length ? p.issueCodes.join(', ') : null), currentLength: p.currentLength ?? null, brokenLinks: (p.brokenLinks || []).map((l) => ({ path: pathOf(l.url), status: l.statusCode ?? null })) }));
   if (pages.length) { f.pages = pages; f.pagePaths = pages.map((p) => p.path).filter(Boolean); }
   if (v.images) { f.images = v.images.map((i) => ({ file: pathOf(i.src), page: pathOf(i.pageUrl) })); f.pagePaths = [...new Set([...(f.pagePaths || []), ...v.images.map((i) => pathOf(i.pageUrl)), ...v.images.map((i) => pathOf(i.src))].filter(Boolean))]; }
-  for (const k of ['impressions', 'clicks', 'ctr', 'position', 'expectedCtr', 'daysSinceLastPost', 'count', 'lowRated', 'windowDays', 'currentRank', 'weekAgoRank', 'drop']) if (v[k] !== undefined && v[k] !== null) f[k] = v[k];
+  for (const k of ['impressions', 'clicks', 'ctr', 'position', 'expectedCtr', 'daysSinceLastPost', 'count', 'lowRated', 'windowDays', 'currentRank', 'weekAgoRank', 'drop', 'pageCount', 'missingFields']) if (v[k] !== undefined && v[k] !== null) f[k] = v[k];
   if (v.pageUrl) f.pagePaths = [...new Set([...(f.pagePaths || []), pathOf(v.pageUrl)])];
   if (v.rankingUrl) f.pagePaths = [...new Set([...(f.pagePaths || []), pathOf(v.rankingUrl)])];
   if (v.keyword) f.keywords = [v.keyword];

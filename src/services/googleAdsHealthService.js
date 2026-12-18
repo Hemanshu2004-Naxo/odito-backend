@@ -254,6 +254,11 @@ function buildCampaignHealth(campaign, { recentMetricsRows, rollingAggregate, ke
   };
 }
 
+/** What getCampaignAggregate returns for a campaign with no rows in the window (getBulkCampaignAggregates has no entry for it). */
+function emptyCampaignAggregate() {
+  return { impressions: 0, clicks: 0, costMicros: 0, cost: 0, conversions: 0, conversionsValue: 0, ctr: 0, avgCpc: 0, conversionRate: 0, costPerConversion: 0, roas: 0 };
+}
+
 /**
  * Shared batch-fetch-once-then-loop-metrics-per-campaign core, extracted
  * from the original computeAllCampaignHealth so both "every campaign in
@@ -297,19 +302,18 @@ async function computeHealthForCampaignList(projectId, customerId, campaigns) {
     recommendationCountByCampaign.set(r.campaign_id, (recommendationCountByCampaign.get(r.campaign_id) || 0) + 1);
   }
 
+  // Per-campaign metrics, batched: one series query + one $group-by-campaign aggregation for the
+  // whole list (was 2 queries per campaign). Same windows, same per-campaign row order.
+  const [seriesByCampaign, aggregateByCampaign] = await Promise.all([
+    GoogleAdsCampaignMetrics.getBulkCampaignSeries(projectId, campaignIds, budgetWindowStart, today, ['cost']),
+    GoogleAdsCampaignMetrics.getBulkCampaignAggregates(projectId, campaignIds, rollingStart, today)
+  ]);
+
   const results = [];
   for (const campaign of campaigns) {
-    // Per-campaign metrics queries remain a loop - each campaign needs its
-    // own date-scoped aggregation, which can't be batched into the single
-    // Promise.all above the way the other four sources were.
-    const [recentMetricsRows, rollingAggregate] = await Promise.all([
-      GoogleAdsCampaignMetrics.getCampaignSeries(projectId, campaign.campaign_id, budgetWindowStart, today),
-      GoogleAdsCampaignMetrics.getCampaignAggregate(projectId, campaign.campaign_id, rollingStart, today)
-    ]);
-
     results.push(buildCampaignHealth(campaign, {
-      recentMetricsRows,
-      rollingAggregate,
+      recentMetricsRows: seriesByCampaign.get(campaign.campaign_id) || [],
+      rollingAggregate: aggregateByCampaign.get(campaign.campaign_id) || emptyCampaignAggregate(),
       keywordRows: keywordsByCampaign.get(campaign.campaign_id) || [],
       adRows: adsByCampaign.get(campaign.campaign_id) || [],
       optimizationRow,

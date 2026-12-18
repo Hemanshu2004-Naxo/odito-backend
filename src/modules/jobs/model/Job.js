@@ -157,7 +157,7 @@ jobSchema.index({ project_id: 1, run_id: 1, jobType: 1 });
 jobSchema.index({ group_id: 1, status: 1 });
 
 // Pre-save validation to prevent incorrect state transitions
-jobSchema.pre('save', function(next) {
+jobSchema.pre('save', function() {
   const usePullModel = process.env.USE_PULL_MODEL === 'true';
   
   // In PULL mode, jobs should never be created with processing status
@@ -192,8 +192,6 @@ jobSchema.pre('save', function(next) {
       console.error(`[JOB_VALIDATION] Allowed transitions from ${previousStatus}:`, allowedTransitions);
     }
   }
-  
-  next();
 });
 
 // P1-001: input_data.mode / target_url validation.
@@ -207,43 +205,41 @@ jobSchema.pre('save', function(next) {
 // concern is independently reviewable/revertible.
 const VALID_INPUT_DATA_MODES = ['verification', 'url_verification'];
 
-jobSchema.pre('validate', function(next) {
+jobSchema.pre('validate', function() {
   const mode = this.input_data?.mode;
 
   if (mode === undefined || mode === null) {
-    return next();
+    return;
   }
 
   if (!VALID_INPUT_DATA_MODES.includes(mode)) {
-    return next(new Error(
+    throw new Error(
       `Invalid input_data.mode: '${mode}'. Must be one of: ${VALID_INPUT_DATA_MODES.join(', ')}`
-    ));
+    );
   }
 
   if (mode === 'url_verification') {
     const targetUrl = this.input_data?.target_url;
 
     if (typeof targetUrl !== 'string' || targetUrl.trim() === '') {
-      return next(new Error(
+      throw new Error(
         `input_data.target_url is required and must be a non-empty string when input_data.mode is 'url_verification'`
-      ));
+      );
     }
 
     let parsed;
     try {
       parsed = new URL(targetUrl);
     } catch (urlError) {
-      return next(new Error(`input_data.target_url is not a valid URL: '${targetUrl}'`));
+      throw new Error(`input_data.target_url is not a valid URL: '${targetUrl}'`);
     }
 
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return next(new Error(
+      throw new Error(
         `input_data.target_url must be an http(s) URL, got protocol '${parsed.protocol}' for '${targetUrl}'`
-      ));
+      );
     }
   }
-
-  next();
 });
 
 // AI Visibility duplicate prevention index

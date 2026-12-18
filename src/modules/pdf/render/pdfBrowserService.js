@@ -1,5 +1,6 @@
 import puppeteer from 'puppeteer';
 import { resolveChromePath } from './chromePath.js';
+import { launchUntrustedBrowser } from '../../../utils/launchUntrustedBrowser.js';
 import { FONT_FACE_CHECKS } from './fonts.js';
 
 /**
@@ -25,14 +26,14 @@ export class PdfRenderError extends Error {
 
 const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
 
-function safeManagedPath() {
-  try { return puppeteer.executablePath(); } catch { return null; }
+async function safeManagedPath() {
+  try { return await puppeteer.executablePath(); } catch { return null; }
 }
 
 export function createPdfBrowserService({
-  launch = (opts) => puppeteer.launch(opts),
+  launch = (opts) => launchUntrustedBrowser(opts),
   env = process.env,
-  resolvePath = () => resolveChromePath({ env, managedPath: safeManagedPath() }),
+  resolvePath = async () => resolveChromePath({ env, managedPath: await safeManagedPath() }),
 } = {}) {
   const maxConcurrent = num(env.PDF_MAX_CONCURRENCY, 2);
   const maxQueue = num(env.PDF_MAX_QUEUE, 4);
@@ -47,26 +48,30 @@ export function createPdfBrowserService({
   const waiters = [];
 
   async function getBrowser() {
-    if (browser && browser.isConnected()) return browser;
+    if (browser && browser.connected) return browser;
     if (launching) return launching;
-    const executablePath = resolvePath();
-    if (!executablePath) {
-      throw new PdfRenderError(
-        'No Chrome/Chromium executable was found. Set PDF_CHROME_PATH (or PUPPETEER_EXECUTABLE_PATH) or install the Puppeteer browser.',
-        'RENDERER_UNAVAILABLE', 503
-      );
-    }
     const args = ['--disable-dev-shm-usage', '--font-render-hinting=none', '--disable-gpu'];
     // Required inside most containers that run as root; opt-in so a normal host keeps the sandbox.
     if (String(env.PDF_CHROME_NO_SANDBOX).toLowerCase() === 'true') args.push('--no-sandbox', '--disable-setuid-sandbox');
+    // `launching` is set before the first await, so parallel exports share one launch.
     launching = Promise.resolve()
-      .then(() => launch({ headless: 'new', executablePath, args, timeout: launchTimeout }))
+      .then(() => resolvePath())
+      .then((executablePath) => {
+        if (!executablePath) {
+          throw new PdfRenderError(
+            'No Chrome/Chromium executable was found. Set PDF_CHROME_PATH (or PUPPETEER_EXECUTABLE_PATH) or install the Puppeteer browser.',
+            'RENDERER_UNAVAILABLE', 503
+          );
+        }
+        return launch({ headless: true, executablePath, args, timeout: launchTimeout });
+      })
       .then((b) => {
         browser = b;
         b.on('disconnected', () => { if (browser === b) browser = null; });
         return b;
       })
       .catch((err) => {
+        if (err instanceof PdfRenderError) throw err;
         throw new PdfRenderError(`Could not start the PDF renderer: ${err.message}`, 'RENDERER_UNAVAILABLE', 503);
       })
       .finally(() => { launching = null; });
@@ -129,7 +134,7 @@ export function createPdfBrowserService({
     try {
       const b = await getBrowser();
       const work = (async () => {
-        context = await b.createIncognitoBrowserContext();
+        context = await b.createBrowserContext();
         page = await context.newPage();
         await page.setRequestInterception(true);
         page.on('request', (req) => {
@@ -163,7 +168,7 @@ export function createPdfBrowserService({
     } catch (err) {
       if (err instanceof PdfRenderError) throw err;
       // A crashed/disconnected browser is dropped so the next export relaunches it.
-      if (!browser || !browser.isConnected()) browser = null;
+      if (!browser || !browser.connected) browser = null;
       throw new PdfRenderError(`PDF rendering failed: ${err.message}`, 'PDF_RENDER_FAILED', 500);
     } finally {
       await page?.close().catch(() => {});
@@ -218,7 +223,7 @@ export function createPdfBrowserService({
       const timings = {};
       let mainBlocked = null; let mainStatus = null; let navError = null;
       const work = (async () => {
-        context = await b.createIncognitoBrowserContext();
+        context = await b.createBrowserContext();
         page = await context.newPage();
         // Pop-ups / new tabs opened by the page are closed immediately (registered AFTER the main page exists, so it is never one of them).
         const mainTarget = page.target();
@@ -235,7 +240,7 @@ export function createPdfBrowserService({
             await popup.close().catch(() => {});
           } catch { /* ignore */ }
         });
-        await page.setUserAgent(userAgent);
+        await page.setUserAgent({ userAgent });
         await page.setViewport({ width: 1280, height: 900 });
         await page.setBypassServiceWorker(true);
         page.on('dialog', (d) => d.dismiss().catch(() => {}));
@@ -300,7 +305,7 @@ export function createPdfBrowserService({
       return { ...result, timings: { ...timings, totalMs: Date.now() - t0 } };
     } catch (err) {
       if (err instanceof PdfRenderError || err?.code === 'RENDER_POLICY_VIOLATION') throw err;
-      if (!browser || !browser.isConnected()) browser = null;
+      if (!browser || !browser.connected) browser = null;
       throw new PdfRenderError(`Page rendering failed: ${err.message}`, 'RENDER_FAILED', 500);
     } finally {
       try { policy.close(); } catch { /* ignore */ }

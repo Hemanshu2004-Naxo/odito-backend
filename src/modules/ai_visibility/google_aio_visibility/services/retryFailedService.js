@@ -66,7 +66,7 @@ export async function retryFailedQuestions({ projectId, runId, now = () => new D
         },
         $inc: { retryCount: 1 },
       },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean();
   } catch (error) {
     if (!isDuplicateKey(error)) throw error;

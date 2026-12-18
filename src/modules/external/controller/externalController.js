@@ -20,7 +20,7 @@ export const localSeoController = async (req, res) => {
     if (!errors.isEmpty()) {
       return res.status(400).json({
         success: false,
-        message: 'Validation failed',
+        message: errors.array()[0]?.msg || 'Validation failed',
         errors: errors.array()
       });
     }
@@ -67,59 +67,6 @@ export const localSeoController = async (req, res) => {
 };
 
 /**
- * External onboarding controller
- * Handles POST /external/onboard requests
- */
-export const externalOnboardController = async (req, res) => {
-  try {
-    // Validate request
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Validation failed',
-        errors: errors.array()
-      });
-    }
-
-    const { email, website } = req.body;
-
-    // Process external onboarding
-    const result = await externalService.onboardFromEmail(email, website);
-
-    if (!result.success) {
-      if (result.code === 'INSUFFICIENT_CREDITS') {
-        return res.status(403).json({
-          success: false,
-          code: 'INSUFFICIENT_CREDITS',
-          message: result.message
-        });
-      }
-      return res.status(500).json({
-        success: false,
-        message: result.message || 'External onboarding failed',
-        error: process.env.NODE_ENV === 'development' ? result.error : undefined
-      });
-    }
-
-    res.status(201).json({
-      success: true,
-      message: 'External onboarding completed successfully',
-      data: result.data
-    });
-
-  } catch (error) {
-    console.error('[EXTERNAL] Onboarding controller error:', error);
-    
-    res.status(500).json({
-      success: false,
-      message: 'External onboarding failed',
-      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
-    });
-  }
-};
-
-/**
  * Homepage audit controller
  * Handles POST /external/audit/free requests
  */
@@ -130,7 +77,7 @@ export const homepageAuditController = async (req, res) => {
     if (!errors.isEmpty()) {
       return res.status(400).json({
         success: false,
-        message: 'Validation failed',
+        message: errors.array()[0]?.msg || 'Validation failed',
         errors: errors.array()
       });
     }
@@ -171,7 +118,7 @@ export const homepagePageSpeedController = async (req, res) => {
     if (!errors.isEmpty()) {
       return res.status(400).json({
         success: false,
-        message: 'Validation failed',
+        message: errors.array()[0]?.msg || 'Validation failed',
         errors: errors.array()
       });
     }
@@ -205,7 +152,7 @@ export const homepagePageSpeedController = async (req, res) => {
 /**
  * Patch homepage audit snapshot with completed async data (performance or accessibility).
  * Called by the frontend after PageSpeed or Accessibility background tasks finish.
- * No auth required — the audit_id acts as the opaque token.
+ * No login; the route requires the audit's own key (requireQuickAuditKey).
  *
  * Body: { type: 'performance' | 'accessibility', ...fields }
  */
@@ -252,7 +199,7 @@ export const patchHomepageAuditController = async (req, res) => {
     const updated = await HomepageAudit.findByIdAndUpdate(
       id,
       { $set: setFields },
-      { new: false }   // We don't need the updated document
+      { returnDocument: 'before' }   // We don't need the updated document
     );
 
     if (!updated) {

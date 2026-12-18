@@ -139,6 +139,12 @@ describe('the real odito-seo-bridge source — one authoritative version', () =>
       seo_conditional_write: /seo_conditional_write/i,
       faq_schema_delete: /faq_schema_delete|DELETE \/odito\/v1\/faq-schema/i,
       page_facts: /page-facts/i,
+      author_schema_fix: /Author & Schema Auto-Fix writes/i,
+      author_profile: /author-profile.*author-box|author-box.*author-profile/is,
+      rank_math_page_schema_nodes: /rank_math_page_schema_nodes/i,
+      breadcrumb_output: /breadcrumb_output/i,
+      organization_kind: /organization_kind/i,
+      heading_html_block: /heading_html_block/i,
     };
     assert.deepEqual(Object.keys(keywords).sort(), Object.keys(BRIDGE_CAPABILITY_MIN_VERSIONS).sort());
 

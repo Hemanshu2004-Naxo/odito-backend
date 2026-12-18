@@ -54,7 +54,7 @@ export async function handleCreditPurchaseCompleted(session, eventId) {
   const updated = await CreditPurchase.findOneAndUpdate(
     { stripeSessionId: session.id, status: 'pending' },
     { $set: { status: newStatus, paymentIntentId: session.payment_intent || null, hostedInvoiceUrl, invoicePdfUrl } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   let firstTimeSettled = Boolean(updated);

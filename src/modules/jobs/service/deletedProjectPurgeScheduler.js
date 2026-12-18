@@ -1,6 +1,6 @@
 import { schedule } from 'node-cron';
 import SeoProject from '../../app_user/model/SeoProject.js';
-import { deleteProjectCascade } from '../../app_user/service/projectCascadeDeleteService.js';
+import { deleteProjectCascade, purgeOrphanedSeoData } from '../../app_user/service/projectCascadeDeleteService.js';
 import { purgeOrphanedSocialData } from '../../social_meta/service/socialProjectCleanupService.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 
@@ -82,6 +82,13 @@ export async function runOnce() {
     summary.orphanedSocial = await purgeOrphanedSocialData();
   } catch (error) {
     LoggerUtil.error(`${SERVICE}: orphaned social data sweep failed`, error);
+  }
+
+  // Page audit rows (issues, summaries, page data...) whose project document is gone. Never aborts the run.
+  try {
+    summary.orphanedPageData = await purgeOrphanedSeoData();
+  } catch (error) {
+    LoggerUtil.error(`${SERVICE}: orphaned page data sweep failed`, error);
   }
 
   LoggerUtil.service(SERVICE, 'run', 'completed', {

@@ -87,6 +87,10 @@ export function buildAgentMessage(task, { maxChars = 1000 } = {}) {
       head = `My site audit found broken links on ${n === 1 ? 'this page' : `these ${n} pages`}:`;
       tail = 'Explain each broken link and what my developer should change. Don\'t change anything.';
       break;
+    case 'DIY-AUTHOR-PROFILE':
+      head = `My site audit found ${n === 1 ? 'a post' : `${n} posts`} with no clear author name, bio or photo.`;
+      tail = 'Tell me what to add to the author\'s profile and where. Don\'t invent any details about the author and don\'t change anything.';
+      break;
     default:
       head = task.explanation?.title || 'Please help me with this task.';
       tail = 'Don\'t change anything without my approval.';

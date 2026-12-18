@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import SocialPost from '../model/SocialPost.js';
 import { getActiveFacebookAccount, getActiveInstagramAccount } from './facebookAccountService.js';
+import { escapeRegex } from '../../../utils/regexSearch.js';
 
 /**
  * SocialFeedService — the read layer for GET /api/social/feeds. Never
@@ -25,12 +26,6 @@ import { getActiveFacebookAccount, getActiveInstagramAccount } from './facebookA
  * connected account" view as an explicit, opt-in choice (the Feeds page's
  * "All Feeds" tile).
  */
-
-// Same tiny per-module escape helper leadService.js already uses — no
-// shared regex-escape utility exists in this codebase to import instead.
-function escapeRegex(str) {
-  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 const SORTABLE = {
   newest: { publishedAt: -1 },

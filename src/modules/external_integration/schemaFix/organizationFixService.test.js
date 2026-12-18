@@ -140,8 +140,11 @@ describe('preview — the typed fix contract (read-only)', () => {
     if (skip(t)) return;
     const person = withProject(world({ bridgeInit: { kind: 'person' } }));
     const p = await getOrganizationFixPreview(person.task, person.deps);
-    assert.equal(p.lifecycle, 'unsupported');
-    assert.equal(p.plan.code, 'SITE_IS_PERSON');
+    // 2026-12-14: a Person site is held back (the switch to Company is the AI agent's guided fix, and needs Bridge 1.12.0).
+    assert.equal(p.plan.status, 'blocked');
+    assert.equal(p.plan.code, 'BRIDGE_UPDATE_REQUIRED');
+    assert.match(p.plan.message, /update the Odito plugin to v1\.12\.0/);
+    assert.ok(p.plan.manual.length > 0);
     assert.equal(p.approvalStatus, 'not_available');
 
     const hospital = withProject(world({ evidence: evidenceOf({ pages: noHome() }), bridgeInit: { name: 'Clinic Eye Centre', logo: REAL_LOGO, hasAddress: false } }));
@@ -333,7 +336,7 @@ describe('apply — approval, fingerprint, compare-and-set, saved-state verifica
     await assert.rejects(applyOrganizationFix(other.task, { approved: true, expectedPlanFingerprint: 'a'.repeat(64) }, other.deps), (e) => e.code === 'FIELD_NOT_WRITABLE');
 
     const person = withProject(world({ bridgeInit: { kind: 'person' } }));
-    await assert.rejects(applyOrganizationFix(person.task, { approved: true, expectedPlanFingerprint: await fingerprintOf(person) }, person.deps), (e) => e.code === 'FIELD_NOT_WRITABLE' && e.details.reason === 'SITE_IS_PERSON');
+    await assert.rejects(applyOrganizationFix(person.task, { approved: true, expectedPlanFingerprint: await fingerprintOf(person) }, person.deps), (e) => e.code === 'VALIDATION_FAILED' && e.details.reason === 'BRIDGE_UPDATE_REQUIRED');
     for (const w of [done, cross, other, person]) assert.equal(w.bridge.writes.length, 0);
   });
 

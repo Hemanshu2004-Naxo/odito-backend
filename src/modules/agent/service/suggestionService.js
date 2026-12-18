@@ -168,13 +168,13 @@ export function createSuggestionService({
     return Model.findOneAndUpdate(
       { _id: s._id, projectId: s.projectId, status: { $in: statuses }, $or: [{ busyUntil: null }, { busyUntil: { $lt: t } }], ...extra },
       { $set: { busyUntil: new Date(t.getTime() + BUSY_MS) } },
-      { new: true },
+      { returnDocument: 'after' },
     );
   }
   const release = (s, set = {}, push = null) => Model.findOneAndUpdate(
     { _id: s._id, projectId: s.projectId },
     { $set: { busyUntil: null, ...set }, ...(push ? { $push: { history: push } } : {}) },
-    { new: true },
+    { returnDocument: 'after' },
   );
 
   /** Created by the suggest_change tool: the agent's first candidate. */
@@ -201,7 +201,7 @@ export function createSuggestionService({
       const done = await Model.findOneAndUpdate(
         { _id: s._id, projectId, status: 'open' },
         { $set: { status: 'choosing', lastError: { code: null, message: null } }, $push: { history: { action: 'disliked', index: n - 1, at: now(), by: userId } } },
-        { new: true },
+        { returnDocument: 'after' },
       );
       if (!done) throw new SuggestionError('NOT_OPEN', 409, 'This suggestion was already chosen.');
       return done;
@@ -227,7 +227,7 @@ export function createSuggestionService({
         $set: { busyUntil: null, lastError: { code: null, message: null } },
         $push: { candidates: { value, reason, source: 'regenerate', at: t }, history: { $each: [{ action: 'disliked', index: n - 1, at: t, by: userId }, { action: 'regenerated', index: n, at: t, by: userId }] } },
       },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!done) throw new SuggestionError('NOT_OPEN', 409, 'This suggestion changed while the new one was being written.');
     return done;

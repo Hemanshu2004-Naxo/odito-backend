@@ -47,3 +47,13 @@ test('notice lists every update still in the window, newest first', () => {
   const n = buildRulesNotice({ pagesTotal: 5, pagesNeedingRecrawl: 5, now: new Date('2026-12-11T00:00:00Z') });
   assert.deepEqual(n.changes.map((c) => c.version), ['2026-12-10.2', '2026-12-10.1']);
 });
+
+test('the 2026-12-14 Article-schema update is listed from its date, newest first', () => {
+  const n = buildRulesNotice({ pagesTotal: 5, pagesNeedingRecrawl: 5, now: new Date('2026-12-14T08:00:00Z') });
+  assert.deepEqual(n.changes.map((c) => c.version).slice(0, 6), ['2026-12-14.4', '2026-12-14.3', '2026-12-14.2', '2026-12-14.1', '2026-12-12.1', '2026-12-10.2']);
+  assert.equal(n.version, '2026-12-14.4');
+  assert.match(n.changes[0].summary, /sameAs/);
+  assert.match(n.changes[1].summary, /treated as one/);
+  assert.match(n.changes[2].summary, /Organization schema check/);
+  assert.match(n.changes[3].summary, /Article schema missing/);
+});

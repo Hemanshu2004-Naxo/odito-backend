@@ -92,7 +92,7 @@ async function pairPlugin({ token, siteUrl, wordpressVersion, pluginVersion, wor
   const claimed = await WordPressPairingToken.findOneAndUpdate(
     { _id: record._id, used_at: null },
     { $set: { used_at: new Date() } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!claimed) {
     throw new AccessDeniedError('This pairing token has already been used');
@@ -124,7 +124,7 @@ async function pairPlugin({ token, siteUrl, wordpressVersion, pluginVersion, wor
         revoked_at: null,
       },
     },
-    { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+    { returnDocument: 'after', upsert: true, runValidators: true, setDefaultsOnInsert: true }
   );
 
   LoggerUtil.service('WordPressPlugin', 'pair', 'completed', { projectId: String(claimed.project_id), pluginId });

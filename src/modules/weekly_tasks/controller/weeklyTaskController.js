@@ -11,7 +11,8 @@ import { getGenerator } from '../service/generator.js';
 import { getWeeklyTaskService } from '../service/taskService.js';
 import { resolveTimezone, weekPeriod } from '../service/week.js';
 import { weeklyConfig } from '../config.js';
-import WeeklyTaskSettings, { settingsFor } from '../model/WeeklyTaskSettings.js';
+import WeeklyTaskSettings, { settingsFor, weeklySettingsCacheKey, WEEKLY_SETTINGS_CACHE_TTL_SECONDS } from '../model/WeeklyTaskSettings.js';
+import cache from '../../../utils/cache.js';
 import { isValidTimezone, slotFor } from '../service/week.js';
 import { touchProjectActivity } from '../service/activity.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
@@ -262,9 +263,16 @@ const toPublicSettings = (s) => ({
   schedulerOn: weeklyConfig().scheduler.enabled,
 });
 
-/** GET /api/projects/:projectId/weekly-settings */
+/** The user-facing settings fields only (what toPublicSettings shows, minus schedulerOn, which comes from env on every request). */
+const SETTINGS_FIELDS = ['enabled', 'includeDev', 'maxTasks', 'skipCooldownWeeks', 'timezone', 'dayOfWeek', 'localTime', 'emailEnabled', 'rankRescanMax'];
+const pickSettings = (s) => Object.fromEntries(SETTINGS_FIELDS.map((k) => [k, s[k] ?? null]));
+
+/** GET /api/projects/:projectId/weekly-settings  (read cache per project; every model write clears it, see WeeklyTaskSettings.js) */
 export async function getSettings(req, res) {
-  try { return res.json({ success: true, settings: toPublicSettings(await settingsFor(req.projectId)) }); } catch (error) { return sendError(res, error, 'settings'); }
+  try {
+    const saved = await cache.getOrSet(weeklySettingsCacheKey(req.projectId), WEEKLY_SETTINGS_CACHE_TTL_SECONDS, async () => pickSettings(await settingsFor(req.projectId)));
+    return res.json({ success: true, settings: toPublicSettings(saved) });
+  } catch (error) { return sendError(res, error, 'settings'); }
 }
 
 /** PUT /api/projects/:projectId/weekly-settings  body { includeDev?, maxTasks?, skipCooldownWeeks?, timezone? } (only these) */
@@ -306,7 +314,7 @@ export async function putSettings(req, res) {
       set.rankRescanMax = b.rankRescanMax;
     }
     if (!Object.keys(set).length) throw new WeeklyTaskError('INVALID_BODY', 400, 'Nothing to change.');
-    await WeeklyTaskSettings.findOneAndUpdate({ projectId: req.projectId }, { $set: { ...set, updatedBy: userIdOf(req) }, $setOnInsert: { projectId: req.projectId } }, { upsert: true, new: true });
+    await WeeklyTaskSettings.findOneAndUpdate({ projectId: req.projectId }, { $set: { ...set, updatedBy: userIdOf(req) }, $setOnInsert: { projectId: req.projectId } }, { upsert: true, returnDocument: 'after' });
     return res.json({ success: true, settings: toPublicSettings(await settingsFor(req.projectId)) });
   } catch (error) { return sendError(res, error, 'settings'); }
 }

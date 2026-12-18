@@ -1,7 +1,8 @@
-import axios from 'axios';
+import { safeFetch } from '../../ai-investigation/net/ssrfGuard.js';
 import * as cheerio from 'cheerio';
 
 const FETCH_TIMEOUT_MS = 8000;
+const MAX_HTML_BYTES = 10 * 1024 * 1024;
 const REQUEST_HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
   'Accept': 'text/html,application/xhtml+xml,*/*;q=0.9',
@@ -150,13 +151,15 @@ export async function discoverBusinessFromUrl(url) {
   try {
     const normalizedUrl = normalizeUrl(url);
 
-    const response = await axios.get(normalizedUrl, {
-      timeout: FETCH_TIMEOUT_MS,
+    const response = await safeFetch(normalizedUrl, {
+      timeoutMs: FETCH_TIMEOUT_MS,
+      maxBytes: MAX_HTML_BYTES,
       headers: REQUEST_HEADERS,
       maxRedirects: 5
     });
+    if (response.status < 200 || response.status >= 300) throw new Error(`Request failed with status code ${response.status}`);
 
-    const $ = cheerio.load(response.data);
+    const $ = cheerio.load(response.body);
 
     // --- Business Name (priority order) ---
     let businessName = '';

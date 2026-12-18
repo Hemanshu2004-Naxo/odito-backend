@@ -3,6 +3,7 @@ import { normalizeForMatching, findMentions } from '../../services/brandMatching
 import { findUngroundedProperNouns } from '../../prompts/validators/promptValidator.js';
 import { INTENT_NAMES, GROUPS, BRAND_INTENT, PRIORITIES, QUESTION_LIMITS } from '../config/questionConfig.js';
 import { TEMPLATE_IDS } from '../templates/questionBank.js';
+import { escapeRegex } from '../../../../../utils/regexSearch.js';
 
 /**
  * Question validation: the gate between "text a template, a model or a user produced" and "a paid request is sent".
@@ -69,7 +70,7 @@ export function validateQuestion(q, { profile, inputs, userEdited = false }) {
 
   // URLs never belong in a question. A brand's own name may look like a domain, so strip it first for the brand group.
   let urlCheckText = text;
-  if (isBrandGroup) for (const n of brandNames(profile)) urlCheckText = urlCheckText.replace(new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), ' ');
+  if (isBrandGroup) for (const n of brandNames(profile)) urlCheckText = urlCheckText.replace(new RegExp(escapeRegex(n), 'gi'), ' ');
   if (containsUrlLike(urlCheckText)) issues.push('UNSUPPORTED_URL');
 
   const brandHits = findMentions(text, brandNames(profile)).length;

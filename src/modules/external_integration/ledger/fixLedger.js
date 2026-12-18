@@ -71,7 +71,7 @@ export async function claimFixRecord(deps, data) {
   const revived = await deps.Record.findOneAndUpdate(
     { idempotencyKey: data.idempotencyKey, status: { $nin: FIX_ACTIVE_STATUSES } },
     { $set: reset },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (revived) return { record: revived, claimed: true };
   try {

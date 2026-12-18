@@ -117,7 +117,7 @@ export function createGenerator({
     const reclaimed = await Plan.findOneAndUpdate(
       { _id: existing._id, status: existing.status, ...(existing.status === 'generating' ? { 'lease.until': { $lte: t } } : {}) },
       { $set: { status: 'generating', lease, trigger, triggeredBy: userId || null, failure: { code: null, message: null } }, $inc: { attempts: 1 } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!reclaimed) throw new WeeklyTaskError('GENERATION_IN_PROGRESS', 409, 'This week\'s plan is being created. Try again in a moment.');
     return { plan: reclaimed, created: true };
@@ -324,7 +324,7 @@ export function createGenerator({
           verifiedPrevious: { planId: previous?._id ?? null, checked }, 'lease.holder': null, 'lease.until': null, 'notification.socketAt': now(),
           llm: llmUsage, 'cost.dataforseoUsd': refresh.costUsd,
         } },
-        { new: true },
+        { returnDocument: 'after' },
       );
       emitWeekly('planReady', { projectId: plan.projectId, planId: plan._id, weekKey: plan.weekKey, tasks: inserted.length });
       return { plan: ready, tasks: inserted, created: true };

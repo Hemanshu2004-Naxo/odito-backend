@@ -34,6 +34,45 @@ export const MAX_CALLOUTS = 3;
 /** A callout longer than this is not used (it would be a paragraph in a pill). */
 export const MAX_CALLOUT_WORDS = 10;
 
+/**
+ * THE LAYOUT RULES OF EVERY POSTER (2026-12-14, the user's rules R1-R12). Both families share one skeleton and differ only in colours:
+ * A small top row (the brand left, the slide counter right), the headline straight under it, then the picture full-bleed to the bottom
+ * edge. The website and the CTA sit on the picture over a measured gradient. Single-image covers also carry callout pills, placed only
+ * where the picture has no face, hand or main subject. Fractions are of the canvas width (x, w) or height (y, h).
+ * SOCIAL_AI_POSTER_SKELETON=v1 switches back to the previous templates (posterLayoutsV1.js), as a kill switch.
+ */
+export const posterSkeleton = () => (String(process.env.SOCIAL_AI_POSTER_SKELETON || '').trim().toLowerCase() === 'v1' ? 'v1' : 'v2');
+
+/** R5: every text, pill and button keeps this share of the canvas WIDTH from each edge (54 px at 1080). The picture may bleed. */
+export const SAFE_MARGIN = 0.05;
+
+export const POSTER_ZONES = Object.freeze({
+  /** brand mark (left) and counter (right): small UI elements, never the only content of a zone (R12) */
+  topRow: Object.freeze({ y: 0.04, h: 0.06 }),
+  /** R2 / R7: real content starts at 11% of the height; at most 3 balanced lines */
+  headline: Object.freeze({ y: 0.11, maxH: 0.26, maxLines: 3 }),
+  /** R3: the picture runs from under the headline to the bottom edge, full width; only its top 4% strip fades into the page */
+  picture: Object.freeze({ gapBelowHeadline: 0.02, fadeTop: 0.04, minShare: 0.55 }),
+  /** website (left) and CTA (right), on the picture, over a gradient strong enough for 4.5:1 */
+  footer: Object.freeze({ y: 0.885, h: 0.075 }),
+  /** R10 / R11: pills only on single-image covers, only where the picture has no face / hand / subject, 16 px apart from everything */
+  callouts: Object.freeze({ gapPx: 16, maxWidth: 0.42, carouselCover: false }),
+  /** R4: no decorative shapes */
+  decor: false,
+});
+
+/** R6 / R8: three sizes per poster, px at a 1080 px wide canvas (scaled by W / 1080). */
+export const TYPE_SCALE = Object.freeze({
+  headline: Object.freeze({ min: 64, max: 101 }),
+  /** callout pills, the CTA and the website line share ONE size per poster */
+  body: Object.freeze({ min: 28, max: 34 }),
+  /** the brand wordmark and the slide counter */
+  small: Object.freeze({ min: 26, max: 26 }),
+});
+
+/** R9: contrast minimums. Headline-box text may use 3:1 (WCAG AA large text, >= 64 px bold); every other text 4.5:1. */
+export const MIN_CONTRAST = Object.freeze({ text: 4.5, headlineBox: 3 });
+
 /** One template family per carousel / post: stable for the same post (a regenerate keeps the look), A or B. */
 export function posterFamilyFor(seed) {
   const forced = String(process.env.SOCIAL_AI_POSTER_FAMILY || '').trim().toUpperCase();
@@ -119,14 +158,17 @@ export function posterWords({ approved = null, caption = '', cta = '', website =
 }
 
 /** The poster part of a concept for one slide kind: which words go in which slot. */
-export function posterSlot({ family, kind, words = {}, headline = '', cta = '', accentWords = [] }) {
+export function posterSlot({ family, kind, words = {}, headline = '', cta = '', accentWords = [], carousel = false, hideCallouts = false }) {
   const ctaText = cleanWords(words.cta || cta);
+  // a carousel cover shows no callouts: they are the next slides' own words, repeated (user decision 2026-12-14); a person's note may
+  // also hide them (designRequest layout.callouts = 'hide')
+  const calloutsOn = kind === 'cover' && !hideCallouts && !(carousel && !POSTER_ZONES.callouts.carouselCover && posterSkeleton() === 'v2');
   return {
     family, kind,
     accent: accentSplit(headline, accentWords).accent,
     // the cover carries the callouts / icon row and the CTA pill; a point slide only its own words; the CTA slide its CTA (as the headline
     // when approved, so the button is not a repeat) and the website
-    callouts: kind === 'cover' ? [...(words.callouts || [])] : [],
+    callouts: calloutsOn ? [...(words.callouts || [])] : [],
     cta: kind === 'point' ? '' : (ctaText && ctaText.toLowerCase() !== String(headline).trim().toLowerCase() ? ctaText : ''),
     footer: kind === 'point' ? '' : (words.footer || ''),
   };
@@ -135,7 +177,7 @@ export function posterSlot({ family, kind, words = {}, headline = '', cta = '', 
 /** The rules the brief / carousel planner get for a poster picture (only when SOCIAL_AI_POSTER_LAYOUTS is on). */
 export const POSTER_PICTURE_RULES = `
 POSTER DESIGNS (these override any rule above about flat styles, empty text areas or screens)
-Odito draws every word, the logo, highlight boxes, callout pills, number badges, icons and the CTA around ONE hero picture shown in a frame. The image model makes ONLY that hero picture, with no text.
+Odito draws every word, the logo, highlight boxes, callout pills, number badges, icons and the CTA around ONE hero picture, which fills the lower part of the poster edge to edge. The image model makes ONLY that hero picture, with no text.
 - visual_style: "3d_render" (preferred) or "photo" - never "editorial_illustration" or "bold_typographic". A polished, glossy 3D render (an object, or a small isometric 3D scene such as a city map with a glowing route) or a bright, realistic photo (e.g. hands on a laptop seen from above), with real depth and lighting.
 - COLOURFUL: vivid, saturated, high-key colour with the brand colours as bold accents (a glowing bar, a coloured route, coloured objects) - never pale, grey, washed-out or monochrome.
 - Each picture is a CONCRETE scene that EXPLAINS its own slide's words: a specific object plus its visible state or action. Never a generic notebook, open book, blank page, pen on paper, empty desk or abstract shapes.
@@ -144,7 +186,7 @@ Odito draws every word, the logo, highlight boxes, callout pills, number badges,
   Good: "Fix broken links" -> a 3D chain with one link snapped open, the two ends apart.
   Bad: "a clean notebook on a desk", "an abstract representation of SEO", "a calm modern workspace", "an open book with a bookmark".
 - Simple screens, browser windows, phones and cards ARE allowed as objects, but with NO readable text: where text would be, show plain bars or blocks only. No dashboards with numbers or charts.
-- Do not say where text goes or which part stays empty: the picture sits in its own frame.
+- Do not say where text goes and never ask for an empty or plain part: the picture is a full, detailed scene edge to edge.
 - A PLANNED PICTURE ("Scene: ... Style: ...") in the art direction is the picture to make: keep its object, action and setting.
 - Any other creative direction ("clean", "plain background", "typographic", "minimal", "no stock imagery") is a hint for colours and layout only: it never turns the picture into a flat illustration, a blank page or an empty scene.`;
 
@@ -156,8 +198,11 @@ export function posterImageRules(family = 'A', palette = '', { background = null
   const colours = palette ? ` Use the brand colours ${palette} as bold accents.` : '';
   // the person asked for a page colour (designRequest.js): the picture sits on that same colour, so it blends into the poster
   const bgRule = background ? `Composition rule: ONE hero subject (or a small group of objects that tell one story), large and centred, isolated on a seamless, flat, solid ${background} background that fills the frame edge to edge - no vignette, no frame, no border, no horizon, no wall or table.` : null;
+  // v2 skeleton: both families show the picture full-bleed under the headline, detailed edge to edge (the user's rule, 2026-12-14);
+  // the square picture is cropped to a wide band, so nothing important may sit at its very top or bottom
+  const fullScene = 'Composition rule: a full, detailed scene that fills the whole frame edge to edge - every part of the frame shows the scene (no empty, plain or blank areas, no seamless studio backdrop). The hero subject is large and in the middle of the frame; keep heads, faces and key objects out of the top and bottom tenth (the frame is cropped there). All text and graphics are added later.';
   return [
-    bgRule || (family === 'B'
+    bgRule || (posterSkeleton() === 'v2' ? fullScene : family === 'B'
       ? 'Composition rule: a full, colourful scene that fills the whole frame, the hero subject large and slightly left of centre (the right edge may be cropped by the poster). All text and graphics are added later, outside the picture.'
       : 'Composition rule: ONE hero subject (or a small group of objects that tell one story), large and centred, isolated on a seamless PURE WHITE background that fades out softly at every edge - no horizon, no wall, no table edge, no frame, no vignette. All text and graphics are added later, around it.'),
     `Colour and quality: vivid, saturated, high-key and colourful - glossy premium 3D (or a bright, crisp photograph) with real depth, soft studio light, reflections and a soft contact shadow.${colours} Never pale, grey, washed-out, flat illustration, line art, clip art or an empty page.`,

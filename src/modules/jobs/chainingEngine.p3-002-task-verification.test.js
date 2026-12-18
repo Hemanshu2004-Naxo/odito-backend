@@ -80,7 +80,7 @@ describe('chainingEngine.process — Task Verification runs exactly once (P3-002
         const run = await PageVerificationRun.findOneAndUpdate(
           { runId },
           { $set: { status: 'completed' } },
-          { new: true }
+          { returnDocument: 'after' }
         );
         return run;
       };

@@ -187,7 +187,7 @@ export async function updateCompetitor({ projectId, id, patch, projectDomain = n
     let doc = await ProjectCompetitor.findOneAndUpdate(
       { _id: id, project_id: projectId },
       { $set: patch },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).lean();
     if (!doc) throw notFound();
     if (before && (before.domain ?? null) !== (doc.domain ?? null)) {
@@ -313,7 +313,7 @@ async function mergeInto(existing, c, { userId, now }) {
   if (!existing.address && c.address) set.address = c.address;
   const update = { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(push).length ? { $push: push } : {}) };
   if (!Object.keys(update).length) return existing;
-  const options = { new: true, ...(c.place_id && hasCoords && knownPlaces.has(c.place_id) ? { arrayFilters: [{ 'b.place_id': c.place_id }] } : {}) };
+  const options = { returnDocument: 'after', ...(c.place_id && hasCoords && knownPlaces.has(c.place_id) ? { arrayFilters: [{ 'b.place_id': c.place_id }] } : {}) };
   try {
     const doc = await ProjectCompetitor.findOneAndUpdate({ _id: existing._id }, update, options).lean();
     if (fillsDomain && doc) {

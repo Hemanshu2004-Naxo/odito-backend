@@ -191,7 +191,7 @@ export async function uploadBrandFont({ projectId, userId, role, weight, buffer 
   const doc = await SocialBusinessProfile.findOneAndUpdate(
     { project_id: projectId },
     { $set: { [`brand.fonts.${role}.${weight}`]: { storageKey, family, format, size: buffer.length, uploadedAt: new Date() }, [nameField]: family, updatedBy: userId || null }, $setOnInsert: { createdBy: userId || null } },
-    { new: true, upsert: true },
+    { returnDocument: 'after', upsert: true },
   ).lean();
   const old = previous?.brand?.fonts?.[role]?.[weight]?.storageKey;
   if (old && old !== storageKey) await fs.rm(path.join(PRIVATE_FONT_ROOT, old), { force: true });
@@ -204,7 +204,7 @@ export async function deleteBrandFont({ projectId, userId, role, weight }) {
   if (!FONT_ROLES.includes(role) || !FONT_WEIGHTS[weight]) return fail('INVALID_FONT_ROLE', 'role must be heading or body, weight regular or bold.');
   const previous = await SocialBusinessProfile.findOne({ project_id: projectId }).select('brand.fonts').lean();
   const old = previous?.brand?.fonts?.[role]?.[weight]?.storageKey;
-  const doc = await SocialBusinessProfile.findOneAndUpdate({ project_id: projectId }, { $set: { [`brand.fonts.${role}.${weight}`]: { storageKey: null, family: null, format: null, size: null, uploadedAt: null }, updatedBy: userId || null } }, { new: true }).lean();
+  const doc = await SocialBusinessProfile.findOneAndUpdate({ project_id: projectId }, { $set: { [`brand.fonts.${role}.${weight}`]: { storageKey: null, family: null, format: null, size: null, uploadedAt: null }, updatedBy: userId || null } }, { returnDocument: 'after' }).lean();
   if (old) await fs.rm(path.join(PRIVATE_FONT_ROOT, old), { force: true });
   return { success: true, fonts: toPublicFonts(doc?.brand?.fonts) };
 }

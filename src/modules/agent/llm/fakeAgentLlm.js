@@ -108,6 +108,31 @@ export function nextFakeTurn(messages) {
   return reply([{ type: 'text', text }], 'end_turn', turn);
 }
 
+/**
+ * "Fix with AI" chats (author & schema, only the author_fix_* tools are offered): preview the first page, then explain
+ * the plan from the tool result. Pure; exported for tests.
+ */
+export function nextFakeAuthorFixTurn(messages) {
+  const isTask = (m) => m.role === 'user' && !(Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_result'));
+  let taskAt = -1;
+  messages.forEach((m, i) => { if (isTask(m)) taskAt = i; });
+  const turn = messages.slice(taskAt + 1).filter((m) => m.role === 'assistant').length;
+  if (turn === 0) return reply([{ type: 'text', text: 'I\'ll preview the fix for the first page.' }, toolUse('author_fix_preview', {})], 'tool_use', turn);
+  const r = lastToolResults(messages)[0];
+  const out = parse(r?.content);
+  if (!out || r?.is_error) {
+    return reply([{ type: 'text', text: `I could not preview the fix (${out?.error?.code || 'error'}): ${plain(out?.error?.message || '')}`.trim() }], 'end_turn', turn);
+  }
+  const lines = (out.issues || []).map((i) => `- **${plain(i.issue)}**: ${plain(i.status).replace(/_/g, ' ')}${i.needs_from_owner?.length ? ` (I need: ${i.needs_from_owner.map(plain).join(', ')})` : ''}${i.heading_changes ? `, ${i.heading_changes} heading change(s)` : ''}`);
+  const text = [
+    `Plan for ${plain(out.page_url)} (dev fake run): ${plain(out.status)}${out.approval_required ? ', approval needed' : ''}.`,
+    ...lines,
+    'Nothing has changed yet. Review the plan in the fix card below, then approve and apply it there.',
+    out.pages_in_this_fix > 1 ? `${out.pages_in_this_fix - 1} more page(s) are in this fix. Shall I do the next one?` : '',
+  ].filter(Boolean).join('\n');
+  return reply([{ type: 'text', text }], 'end_turn', turn);
+}
+
 /** Same contract as createAgentLlm(): { isAvailable(), create(args) }. */
 export function createFakeAgentLlm({ env = process.env, stepDelayMs = 900 } = {}) {
   if (String(env.NODE_ENV || '').toLowerCase() === 'production') throw new Error('The fake agent model cannot run in production.');
@@ -116,9 +141,12 @@ export function createFakeAgentLlm({ env = process.env, stepDelayMs = 900 } = {}
     isAvailable: () => true,
     async create(args) {
       await sleep(stepDelayMs, args.signal);
-      return nextFakeTurn(args.messages || []);
+      // Small talk ("Hi", "thanks") is sent with no tools: answer in plain text, as the real model does.
+      if (!(args.tools || []).length) return reply([{ type: 'text', text: 'Hi! I can show your most important SEO issues, summarise your Search Console clicks or suggest better meta titles. Which one should I start with?' }], 'end_turn', 0);
+      const authorFix = (args.tools || []).some((t) => t.name === 'author_fix_preview');
+      return authorFix ? nextFakeAuthorFixTurn(args.messages || []) : nextFakeTurn(args.messages || []);
     },
   });
 }
 
-export default { createFakeAgentLlm, isFakeLlmEnabled, nextFakeTurn, FAKE_MODEL_NAME };
+export default { createFakeAgentLlm, isFakeLlmEnabled, nextFakeTurn, nextFakeAuthorFixTurn, FAKE_MODEL_NAME };

@@ -69,8 +69,11 @@ import socialAIContentRoutes from '../modules/social_meta/routes/socialAIContent
 import socialAIDesignRoutes from '../modules/social_meta/routes/socialAIDesignRoutes.js';
 import googleAioVisibilityRoutes from '../modules/ai_visibility/google_aio_visibility/routes/googleAioRoutes.js';
 import aiVisibilityQuestionRoutes from '../modules/ai_visibility/shared/questions/routes/questionSetRoutes.js';
+import cspReportRoutes from '../middleware/cspReport.js';
 const router = express.Router();
 
+// Content-Security-Policy reports from browsers (public, rate limited). POST /api/security/csp-report
+router.use('/security', cspReportRoutes);
 router.use('/auth', authRoutes);
 router.use('/auth/oauth', oauthRoutes);
 // Weekly Tasks email: one-click unsubscribe with a signed token (no sign-in). POST /api/weekly-email/unsubscribe

@@ -21,7 +21,7 @@ const weeklyPlanSchema = new mongoose.Schema({
   periodStart: { type: Date, required: true },
   periodEnd: { type: Date, required: true },
   status: { type: String, enum: PLAN_STATUSES, default: 'generating', required: true },
-  trigger: { type: String, enum: ['manual', 'scheduled', 'test'], required: true },
+  trigger: { type: String, enum: ['manual', 'scheduled', 'audit', 'test'], required: true },
   triggeredBy: { type: mongoose.Schema.Types.ObjectId, default: null },
   lease: { holder: { type: String, default: null }, until: { type: Date, default: null } },
   attempts: { type: Number, default: 1 },

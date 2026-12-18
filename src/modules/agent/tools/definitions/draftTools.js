@@ -57,7 +57,7 @@ export const defaultDraftDeps = Object.freeze({
       return { draft: created.toObject(), created: true };
     } catch (error) {
       if (error?.code !== 11000) throw error;
-      const draft = await ReviewReplyDraft.findOneAndUpdate(filter, { $set: fields, $inc: { revisions: 1 } }, { new: true }).lean();
+      const draft = await ReviewReplyDraft.findOneAndUpdate(filter, { $set: fields, $inc: { revisions: 1 } }, { returnDocument: 'after' }).lean();
       if (!draft) throw error;
       return { draft, created: false };
     }

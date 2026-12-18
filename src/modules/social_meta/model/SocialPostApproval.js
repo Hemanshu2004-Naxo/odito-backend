@@ -78,7 +78,7 @@ socialPostApprovalSchema.index({ project_id: 1, item_id: 1, createdAt: -1 }, { n
 
 // Immutable: an approval is never edited after it is written.
 for (const op of ['updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne', 'findOneAndReplace']) {
-  socialPostApprovalSchema.pre(op, function refuseUpdate(next) { next(Object.assign(new Error('SocialPostApproval records are immutable'), { code: 'APPROVAL_IMMUTABLE' })); });
+  socialPostApprovalSchema.pre(op, function refuseUpdate() { throw Object.assign(new Error('SocialPostApproval records are immutable'), { code: 'APPROVAL_IMMUTABLE' }); });
 }
 
 const SocialPostApproval = mongoose.model('SocialPostApproval', socialPostApprovalSchema);

@@ -17,6 +17,7 @@ import { decideRender } from './renderDecision.js';
 import { compareRawRendered } from './renderComparison.js';
 import { applicableAnalyzers } from '../structuredData/registry.js';
 import { EvidenceLedger, EVIDENCE_SOURCE, EVIDENCE_STATUS, readLiveCache, writeLiveCache } from './evidenceLedger.js';
+import { escapeRegex } from '../../../utils/regexSearch.js';
 
 const KEPT_HEADERS = ['content-type', 'x-robots-tag', 'link', 'cache-control', 'last-modified', 'server', 'content-language'];
 const AI_BOTS = ['gptbot', 'chatgpt-user', 'oai-searchbot', 'claudebot', 'claude-web', 'anthropic-ai', 'perplexitybot', 'google-extended', 'ccbot', 'applebot-extended'];
@@ -293,7 +294,7 @@ export async function collectEvidence({ project, issue, plan, deps, signal, onSt
       const text = item.data.text;
       const isIndex = /<sitemapindex/i.test(text);
       const target = issue.pageUrl.replace(/\/$/, '');
-      const listed = !isIndex && new RegExp(`<loc>\\s*${target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/?\\s*</loc>`, 'i').test(text);
+      const listed = !isIndex && new RegExp(`<loc>\\s*${escapeRegex(target)}/?\\s*</loc>`, 'i').test(text);
       item.data = { ...item.data, text: undefined, summary: { isIndex, urlCount: (text.match(/<loc>/gi) || []).length, pageListed: isIndex ? 'unknown (sitemap index not expanded)' : listed, truncated: item.data.bytes >= maxBytes } };
     }
   }

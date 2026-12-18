@@ -933,7 +933,7 @@ class RecommendationService {
     const stored = await Recommendation.findOneAndUpdate(
       { projectId, fingerprint },
       { $set: doc },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
 
     return stored;

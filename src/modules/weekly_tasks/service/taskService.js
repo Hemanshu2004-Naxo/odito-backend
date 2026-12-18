@@ -104,7 +104,7 @@ export function createWeeklyTaskService({
   /** Moves a task through intermediate states when needed (e.g. suggested -> in_progress -> verified). */
   async function moveTo(task, to, { actor, code = null, set = {} } = {}) {
     if (task.status === to) {
-      if (Object.keys(set).length) return Task.findOneAndUpdate({ _id: task._id, projectId: task.projectId }, { $set: set }, { new: true });
+      if (Object.keys(set).length) return Task.findOneAndUpdate({ _id: task._id, projectId: task.projectId }, { $set: set }, { returnDocument: 'after' });
       return task;
     }
     const path = [];
@@ -145,7 +145,7 @@ export function createWeeklyTaskService({
     const updated = await Task.findOneAndUpdate(
       { _id: task._id, projectId: task.projectId },
       { $push: { 'fix.changes': { $each: add } }, $addToSet: { 'agent.runIds': { $each: newRuns } }, $set: { 'fix.channel': 'agent_change' } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     for (const c of add) await recordEvent({ task: updated, type: 'preview_created', actor: { kind: 'llm' }, code: 'AGENT_PROPOSAL_LINKED', data: { changeId: String(c.changeId), tool: c.tool } }, { Model: Event });
     return updated;
@@ -178,7 +178,7 @@ export function createWeeklyTaskService({
     const next = await Task.findOneAndUpdate(
       { _id: task._id, projectId: task.projectId, manualFallback: true },
       { $set: { manualFallback: false, 'fix.channel': 'agent_change', 'fix.platform': platform, 'fix.connectionId': connectionId && mongoose.isValidObjectId(connectionId) ? new mongoose.Types.ObjectId(connectionId) : null, explanation } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (next) await recordEvent({ task: next, type: 'status_synced', actor: { kind: 'system' }, from: next.status, to: next.status, code: 'NOW_APPLIABLE', data: { platform } }, { Model: Event });
     return next || task;
@@ -192,7 +192,7 @@ export function createWeeklyTaskService({
       const byId = new Map(list.map((c) => [String(c._id), c.status]));
       const links = (current.fix.changes || []).map((l) => ({ changeId: l.changeId, targetUrl: l.targetUrl, tool: l.tool ?? null, source: l.source || 'drawer', status: byId.get(String(l.changeId)) ?? l.status }));
       const changed = links.some((l, i) => l.status !== current.fix.changes[i].status);
-      if (changed) current = await Task.findOneAndUpdate({ _id: current._id, projectId: current.projectId }, { $set: { 'fix.changes': links } }, { new: true });
+      if (changed) current = await Task.findOneAndUpdate({ _id: current._id, projectId: current.projectId }, { $set: { 'fix.changes': links } }, { returnDocument: 'after' });
       const derived = statusFromChanges(list);
       // A verified task stays verified while its changes are simply written; an undo (full or partial) moves it back.
       const undoTouched = list.some((c) => ['rolling_back', 'rolled_back', 'rollback_conflict'].includes(c.status));
@@ -205,7 +205,7 @@ export function createWeeklyTaskService({
       const p = plan || await Plan.findById(current.planId).lean();
       const verification = await verifyTask(current, { db: getDb(), changes: list, plan: p, now: now() });
       if (verification) {
-        current = await Task.findOneAndUpdate({ _id: current._id, projectId: current.projectId }, { $set: { verification } }, { new: true });
+        current = await Task.findOneAndUpdate({ _id: current._id, projectId: current.projectId }, { $set: { verification } }, { returnDocument: 'after' });
         if (verification.status === 'verified' && current.status !== 'verified') {
           const moved = await moveTo(current, 'verified', { actor: { kind: 'system' }, code: 'VERIFIED' });
           if (moved) { current = moved; await recordEvent({ task: current, type: 'verified', actor: { kind: 'system' }, data: { text: verification.outcome?.text ?? null } }, { Model: Event }); }
@@ -302,7 +302,7 @@ export function createWeeklyTaskService({
     // Agent-linked changes that the drawer did not touch stay linked.
     const kept = new Set(links.map((l) => String(l.changeId)));
     for (const l of task.fix?.changes || []) if (l.source === 'agent' && !kept.has(String(l.changeId))) links.push(l.toObject ? l.toObject() : l);
-    task = await Task.findOneAndUpdate({ _id: task._id, projectId }, { $set: { 'fix.channel': 'agent_change', 'fix.changes': links, lastError: { code: null, message: null } } }, { new: true });
+    task = await Task.findOneAndUpdate({ _id: task._id, projectId }, { $set: { 'fix.channel': 'agent_change', 'fix.changes': links, lastError: { code: null, message: null } } }, { returnDocument: 'after' });
     await recordEvent({ task, type: 'preview_created', actor: { kind: 'user', userId }, data: { ok: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length } }, { Model: Event });
     return { task, results };
   }
@@ -357,7 +357,7 @@ export function createWeeklyTaskService({
     }
     const kept = new Set(links.map((l) => String(l.changeId)));
     for (const l of task.fix?.changes || []) if (l.source === 'agent' && !kept.has(String(l.changeId))) links.push(l.toObject ? l.toObject() : l);
-    task = await Task.findOneAndUpdate({ _id: task._id, projectId }, { $set: { 'fix.channel': 'agent_change', 'fix.changes': links, lastError: { code: null, message: null } } }, { new: true });
+    task = await Task.findOneAndUpdate({ _id: task._id, projectId }, { $set: { 'fix.channel': 'agent_change', 'fix.changes': links, lastError: { code: null, message: null } } }, { returnDocument: 'after' });
     await recordEvent({ task, type: 'preview_created', actor: { kind: 'user', userId }, data: { ok: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, platform: 'wix' } }, { Model: Event });
     return { task, results };
   }
@@ -412,7 +412,7 @@ export function createWeeklyTaskService({
     const key = `site:${connectionId}`;
     const t = now();
     try {
-      await Lock.findOneAndUpdate({ key, expiresAt: { $lte: t } }, { $set: { key, holder, taskId, expiresAt: new Date(t.getTime() + config.siteLockMs) } }, { upsert: true, new: true });
+      await Lock.findOneAndUpdate({ key, expiresAt: { $lte: t } }, { $set: { key, holder, taskId, expiresAt: new Date(t.getTime() + config.siteLockMs) } }, { upsert: true, returnDocument: 'after' });
     } catch (error) {
       if (error?.code === 11000) throw new WeeklyTaskError('SITE_BUSY', 409, 'Another change is being applied to this site. Try again in a moment.');
       throw error;
@@ -467,12 +467,12 @@ export function createWeeklyTaskService({
       }
       return out;
     });
-    task = await Task.findOneAndUpdate({ _id: task._id, projectId }, { $set: { 'fix.connectionId': connectionId } }, { new: true });
+    task = await Task.findOneAndUpdate({ _id: task._id, projectId }, { $set: { 'fix.connectionId': connectionId } }, { returnDocument: 'after' });
     task = await refresh(task);
     if (results.some((r) => r.ok)) await recordEvent({ task, connectionId, type: 'applied', actor: { kind: 'user', userId }, data: { written: results.filter((r) => r.ok).length } }, { Model: Event });
     if (results.some((r) => !r.ok)) {
       const first = results.find((r) => !r.ok);
-      task = await Task.findOneAndUpdate({ _id: task._id, projectId }, { $set: { lastError: { code: first.code, message: first.message || null } } }, { new: true });
+      task = await Task.findOneAndUpdate({ _id: task._id, projectId }, { $set: { lastError: { code: first.code, message: first.message || null } } }, { returnDocument: 'after' });
       await recordEvent({ task, connectionId, type: 'apply_failed', actor: { kind: 'user', userId }, code: first.code }, { Model: Event });
     }
     return { task, results };
@@ -522,7 +522,7 @@ export function createWeeklyTaskService({
     if (CLOSED_STATUSES.includes(task.status)) return { task };
     const t = now();
     const next = task.status === 'in_progress'
-      ? await Task.findOneAndUpdate({ _id: task._id, projectId, status: 'in_progress' }, { $set: { userMarkedDoneAt: t } }, { new: true })
+      ? await Task.findOneAndUpdate({ _id: task._id, projectId, status: 'in_progress' }, { $set: { userMarkedDoneAt: t } }, { returnDocument: 'after' })
       : await Task.transition({ id: task._id, projectId, type: task.type, from: task.status, to: 'in_progress', now: t, set: { userMarkedDoneAt: t } });
     if (!next) throw new WeeklyTaskError('CONFLICT', 409, 'This task changed. Reload and try again.');
     task = next;
@@ -619,7 +619,7 @@ export function createWeeklyTaskService({
     const next = await Task.findOneAndUpdate(
       { _id: task._id, projectId },
       { $set: { 'agent.conversationId': new mongoose.Types.ObjectId(conversationId), 'agent.startedAt': now() }, $addToSet: { 'agent.runIds': new mongoose.Types.ObjectId(runId) } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     await recordEvent({ task: next, type: 'started', actor: { kind: 'user', userId }, code: 'AGENT_HANDOFF', data: { conversationId, runId } }, { Model: Event });
     return { task: next, conversationId, runId, created: true };

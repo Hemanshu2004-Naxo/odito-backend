@@ -19,6 +19,7 @@ import workflow, {
 } from './approvalWorkflow.js';
 import User from '../../user/model/User.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
+import { escapeRegex } from '../../../utils/regexSearch.js';
 
 /**
  * SocialPublishingService — the ONLY place that creates/edits/publishes a
@@ -189,10 +190,6 @@ export function sameCaptionKey(text) {
 /** Order-sensitive identity of a media list - what "the design changed" means. */
 function mediaSignature(media) {
   return JSON.stringify((media || []).map((m) => [m.type, m.url]));
-}
-
-function escapeRegex(str) {
-  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 // Matches an ISO 8601 datetime with an EXPLICIT offset ("Z" or "+05:30")
@@ -637,7 +634,7 @@ export async function updatePublication(projectId, publicationId, userId, { cont
       // staying scheduled. A mismatch just re-reads (now scheduled) and the schedule is cleared with the approval.
       { _id: existing._id, project_id: existing.project_id, status: (clearsSchedule || (existing.approvalState && scheduledAt === undefined)) ? existing.status : { $in: EDITABLE_STATUSES }, ...approvalFilter },
       update,
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (updated) {
       if (clearsSchedule) logSchedule('publication_schedule_invalidated', updated, { previousScheduledAt: existing.scheduledAt ? existing.scheduledAt.toISOString() : null, approvalState: updated.approvalState });
@@ -699,7 +696,7 @@ export async function attachGeneratedDesign(projectId, publicationId, userId, { 
       },
       $inc: effects.inc,
     },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!updated) return { success: false, error: { code: 'STALE_STATE', message: 'The post changed while the design was being generated.' } };
   return { success: true, publication: updated, designVersion: updated.designVersion };
@@ -928,7 +925,7 @@ export async function schedulePublication(projectId, publicationId, userId, sche
   const updated = await SocialPublication.findOneAndUpdate(
     { _id: existing._id, project_id: existing.project_id, status: { $in: EDITABLE_STATUSES }, approvalState: { $in: PUBLISHABLE_APPROVAL_STATES }, ...managedPin, ...accountPin },
     { $set: { scheduledAt: parsed.scheduledDate, timezone: timezone || null, status: 'scheduled', updatedBy: userId, ...RETRY_STATE_RESET, ...(bindAccountId ? { social_account_id: bindAccountId } : {}) } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!updated) {
     const current = await SocialPublication.findById(existing._id).select('status approvalState').lean();
@@ -948,7 +945,7 @@ export async function cancelPublication(projectId, publicationId, userId) {
     { _id: publicationId, project_id: toObjectId(projectId), status: { $in: CANCELLABLE_STATUSES } },
     // a cancelled calendar post frees its (item, platform) link, so approving the item again can make a new post
     { $set: { status: 'cancelled', updatedBy: userId, nextRetryAt: null }, $unset: { 'generation.linkKey': '' } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!doc) return { success: false, error: { code: 'NOT_CANCELLABLE', message: 'That publication cannot be cancelled (it may already be published, failed, or not found).' } };
   logSchedule('publication_cancelled', doc);
@@ -1007,7 +1004,7 @@ async function resolveApprovalBlock(projectObjectId, publicationId, dueFilter, n
     const failed = await SocialPublication.findOneAndUpdate(
       { ...dueFilter, approvalState: { $nin: PUBLISHABLE_APPROVAL_STATES } },
       { $set: { status: 'failed', failedAt: now, failureCode: 'APPROVAL_REQUIRED', failureReason: blocked.message, failureRetryable: null, lastError: blocked.message, lastErrorCode: 'APPROVAL_REQUIRED', nextRetryAt: null } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     LoggerUtil.info('[SOCIAL_SCHEDULER_BLOCKED]', { publicationId: String(publicationId), reason: 'APPROVAL_REQUIRED', approvalState: current.approvalState, failedRecorded: !!failed });
     if (failed) return { success: false, error: blocked, publication: toApiPublication(failed) };
@@ -1113,7 +1110,7 @@ export async function publishNow(projectId, publicationId, userId, { trigger = '
     };
   }
 
-  const claimed = await SocialPublication.findOneAndUpdate(claimFilter, claimUpdate, { new: true });
+  const claimed = await SocialPublication.findOneAndUpdate(claimFilter, claimUpdate, { returnDocument: 'after' });
 
   LoggerUtil.info('[SOCIAL_SCHEDULER_CLAIM]', {
     publicationId,

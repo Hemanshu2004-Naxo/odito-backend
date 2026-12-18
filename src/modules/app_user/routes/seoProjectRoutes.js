@@ -27,6 +27,7 @@ import {
   getProjectIssuesByPage,
   getPageIssues,
   getOnPageIssues,
+  dismissRulesNotice,
   getAIVisibilityPage,
   getAIVisibilityPages,
   getAIVisibilityWorstPages,
@@ -86,6 +87,8 @@ router.get('/projects/:id/issues', validateProjectAccess(), getProjectIssues);
 router.get('/projects/:id/issues-by-page', validateProjectAccess(), getProjectIssuesByPage);
 router.get('/projects/:id/page-issues', validateProjectAccess(), getPageIssues);
 router.get('/projects/:id/onpage-issues', validateProjectAccess(), getOnPageIssues);
+// Per-user: closes the "Audit rules updated" note (stored on the user, keyed by notice version).
+router.post('/projects/:id/onpage-issues/rules-notice/dismiss', validateProjectAccess(), dismissRulesNotice);
 router.get('/projects/:id/onpage-issues/:issueCode', validateProjectAccess(), getIssueUrls);
 router.get('/projects/:id/technical-checks', validateProjectAccess(), getTechnicalChecks);
 router.get('/projects/:id/technical-checks/:checkId', validateProjectAccess(), getTechnicalCheckDetail);

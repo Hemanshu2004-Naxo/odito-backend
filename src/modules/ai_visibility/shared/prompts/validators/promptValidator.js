@@ -2,6 +2,7 @@ import { VisibilityError, VISIBILITY_ERROR } from '../../errors/visibilityErrors
 import { containsUrlLike, looksLikeInstruction } from '../../utils/text.js';
 import { normalizeForMatching, countMentions, findMentions } from '../../services/brandMatchingService.js';
 import { PROMPT_CATEGORIES, CATEGORY_BRANDED, GENERATED_BY, PROMPT_LIMITS, GENERATOR_VERSION } from '../config/promptConfig.js';
+import { escapeRegex as escapeRegExp } from '../../../../../utils/regexSearch.js';
 
 /**
  * Prompt-set validation: the gate between "text a template or a model produced" and "a paid request is sent".
@@ -20,7 +21,6 @@ const CLAIM_WORDS = /\b(award(?:s|ed|-winning)?|certified|certification|accredit
 const WORD = /[\p{L}\p{N}][\p{L}\p{N}'’&.-]*/gu;
 const UPPER_FIRST = /^\p{Lu}/u;
 
-const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function brandNames(profile) {
   return [profile.business.name, ...(profile.business.aliases || [])].filter(Boolean);

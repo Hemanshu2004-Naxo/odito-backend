@@ -144,7 +144,7 @@ export async function captureReviewSnapshot({ projectId, locationId, userId, con
       $set: { ...fields, user_id: userId, connection_id: connectionId, business_account_id: accountId },
       $setOnInsert: { first_captured_at: now },
     };
-    const options = { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true };
+    const options = { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true };
 
     let snapshot;
     try {

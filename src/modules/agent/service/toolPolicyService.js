@@ -22,7 +22,7 @@ export function createToolPolicyStore({ Model = AgentToolPolicy } = {}) {
         throw new ToolPolicyError('INVALID_POLICY', mode === 'auto' ? 'Automatic execution is not available in this version.' : `mode must be one of ${TOOL_POLICY_MODES.join(', ')}`);
       }
       if (!mongoose.isValidObjectId(projectId) || typeof tool !== 'string' || !tool) throw new ToolPolicyError('INVALID_POLICY', 'project and tool are required');
-      return Model.findOneAndUpdate({ projectId, tool }, { $set: { mode, updatedBy: userId } }, { upsert: true, new: true, runValidators: true });
+      return Model.findOneAndUpdate({ projectId, tool }, { $set: { mode, updatedBy: userId } }, { upsert: true, returnDocument: 'after', runValidators: true });
     },
   };
 }

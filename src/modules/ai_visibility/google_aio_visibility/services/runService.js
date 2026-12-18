@@ -55,7 +55,7 @@ export function claimRun({ runId = null, workerId, now = new Date(), config = ge
         'progress.stage': 'running',
       },
     }],
-    { new: true, sort: { createdAt: 1 } },
+    { returnDocument: 'after', sort: { createdAt: 1 }, updatePipeline: true },
   ).lean();
 }
 
@@ -63,7 +63,7 @@ export async function renewLease({ runId, workerId, now = new Date(), config = g
   const doc = await Model.findOneAndUpdate(
     { _id: oid(runId), lockedBy: workerId, status: 'running' },
     { $set: { 'lease.expiresAt': new Date(now.getTime() + config.leaseMs), heartbeatAt: now } },
-    { new: true, projection: { cancelRequested: 1 } },
+    { returnDocument: 'after', projection: { cancelRequested: 1 } },
   ).lean();
   return { owned: Boolean(doc), cancelRequested: Boolean(doc?.cancelRequested) };
 }
@@ -96,7 +96,7 @@ export function finalizeRun({ runId, workerId, status, metrics, totalCost, quest
         lockedBy: null, 'lease.expiresAt': null, 'progress.stage': status,
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
 }
 
@@ -116,7 +116,7 @@ export function finalizeAbandoned({ run, status, metrics, totalCost, questionSta
         lockedBy: null, 'lease.expiresAt': null, 'progress.stage': status,
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
 }
 
@@ -125,10 +125,10 @@ export async function requestCancel({ projectId, runId, now = new Date(), Model 
   const queued = await Model.findOneAndUpdate(
     { _id: oid(runId), projectId: oid(projectId), status: 'queued' },
     { $set: { status: 'cancelled', completedAt: now, 'progress.stage': 'cancelled', cancelRequested: true } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (queued) return { result: 'cancelled', run: queued };
-  const running = await Model.findOneAndUpdate({ _id: oid(runId), projectId: oid(projectId), status: 'running' }, { $set: { cancelRequested: true } }, { new: true }).lean();
+  const running = await Model.findOneAndUpdate({ _id: oid(runId), projectId: oid(projectId), status: 'running' }, { $set: { cancelRequested: true } }, { returnDocument: 'after' }).lean();
   if (running) return { result: 'cancel_requested', run: running };
   const existing = await Model.findOne({ _id: oid(runId), projectId: oid(projectId) }).lean();
   return existing ? { result: 'not_cancellable', run: existing } : { result: 'not_found', run: null };

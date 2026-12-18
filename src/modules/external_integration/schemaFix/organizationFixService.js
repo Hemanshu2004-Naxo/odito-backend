@@ -44,6 +44,7 @@ import { verifySchemaFix, structuredDataInventory } from '../../schema-evidence/
 import { addressFromWire, addressToWire, formatAddress } from '../../schema-evidence/organizationAddress.js';
 import { collectSiteEntity } from '../../schema-evidence/siteEntity.js';
 import { planOrganizationFix, ORGANIZATION_FIX_TYPE } from './organizationFixPlan.js';
+import { detectOrganizationEntities } from '../../schema-evidence/organizationEntitiesClient.js';
 import { SAMEAS_FIX_TYPE, SAMEAS_ISSUE_KEY, SAMEAS_TASK_FIELD } from './sameAsFixPlan.js';
 import * as sameAsAdapter from './sameAsFixAdapter.js';
 import { BREADCRUMB_FIX_TYPE, BREADCRUMB_ISSUE_KEY } from './breadcrumbFixPlan.js';
@@ -78,6 +79,8 @@ const defaultDeps = () => ({
   verifyLiveRendered: verifyRenderedSameAs,
   ...breadcrumbAdapter.breadcrumbDefaultDeps(),
   inspectAfterRollback: inspectRenderedAfterRollback,
+  // The audit's own Organization detection on the live home page (python organization_entities). null when unavailable.
+  detectEntities: async (urls) => detectOrganizationEntities(urls),
   now: () => new Date(),
 });
 
@@ -131,16 +134,33 @@ function assertPageInScope(task, connection) {
   }
 }
 
-async function buildPlan(task, deps, connection, bridgeStatus) {
+/** The shared detection on the live home page; null when the page analysis is not reachable (the planner then falls back). */
+async function liveEntitiesOf(deps, connection) {
+  if (!deps.detectEntities) return null;
+  const home = `${String(connection?.site_url || '').replace(/\/+$/, '')}/`;
+  try {
+    const [page] = await deps.detectEntities([home]);
+    return page?.ok ? page : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @param {{company?: boolean, address?: object|null}} [guided] what the owner confirmed in the AI agent chat: that the site
+ *        represents a company (Rank Math Person -> Company) and / or the business address they typed. The issue page sends none.
+ */
+async function buildPlan(task, deps, connection, bridgeStatus, guided = {}) {
   const evidence = await deps.collectEvidence({ projectId: task.projectId, issueId: ISSUE_KEY, pageUrl: task.pageUrl });
   if (!evidence) throw err('VALIDATION_FAILED', 'No evidence could be collected for this page, so no fix can be planned.', 422);
   const siteSchema = await deps.bridge.getSiteSchema(connection);
+  const liveEntities = await liveEntitiesOf(deps, connection);
   const plan = planOrganizationFix({
     evidence, site: siteSchema.organization, provider: bridgeStatus.provider,
-    context: { projectId: task.projectId, connectionId: connection._id, pageUrl: task.pageUrl },
-    capabilities: { organizationAddressSupported: !!bridgeStatus.organizationAddressSupported },
+    context: { projectId: task.projectId, connectionId: connection._id, pageUrl: task.pageUrl, liveEntities, guided },
+    capabilities: { organizationAddressSupported: !!bridgeStatus.organizationAddressSupported, organizationKindSupported: !!bridgeStatus.organizationKindSupported },
   });
-  return { plan, evidence, live: siteSchema.organization };
+  return { plan, evidence, live: siteSchema.organization, liveEntities };
 }
 
 /** The entity Rank Math would publish after the planned changes, validated against the verified evidence. */
@@ -308,7 +328,7 @@ export async function getOrganizationFixPreview(task, overrides = {}, input = {}
   const record = await latestRecord(deps, task);
   assertPageInScope(task, connection);
   const bridgeStatus = await requireCapableBridge(deps, connection);
-  const { plan, evidence, live } = await buildPlan(task, deps, connection, bridgeStatus);
+  const { plan, evidence, live, liveEntities } = await buildPlan(task, deps, connection, bridgeStatus, input?.guided || {});
   const after = expectedAfter(evidence, plan, live);
   const summary = summarizeSchemaEvidence(evidence)?.organization || null;
   return {
@@ -327,8 +347,14 @@ export async function getOrganizationFixPreview(task, overrides = {}, input = {}
     evidence: summary ? { name: summary.name, factSources: summary.factSources, businessProfile: summary.businessProfile, logo: summary.logo, site: summary.site } : null,
     plan: {
       status: plan.status, code: plan.code, message: plan.message, fingerprint: plan.fingerprint,
-      changes: plan.changes, preserved: plan.preserved, blocked: plan.blocked, notWritten: plan.notWritten,
+      changes: plan.changes, preserved: plan.preserved, blocked: plan.blocked, notWritten: plan.notWritten, manual: plan.manual || [], sharedWith: plan.sharedWith || null,
     },
+    // What the live home page publishes, by the audit's own detection: each Organization entity and who prints it.
+    liveEntities: liveEntities ? {
+      status: liveEntities.status, seoPluginPerson: liveEntities.seo_plugin_person || null,
+      organizations: (liveEntities.organizations || []).map((o) => ({ id: o.id, types: o.types, sources: o.sources || [o.source], missing: [...(o.missing_required || []), ...(o.missing_recommended || [])] })),
+      persons: (liveEntities.persons || []).map((p) => ({ id: p.id, types: p.types, source: p.source })),
+    } : null,
     proposedChanges: plan.changes.map((c) => ({ field: c.field, label: c.label, kind: c.kind, before: c.before, after: c.after, source: c.source, ...(c.afterLabel !== undefined ? { beforeLabel: c.beforeLabel, afterLabel: c.afterLabel } : {}) })),
     beforeState: { name: live.name, logo: live.logo, type: live.type, kind: live.kind, hasAddress: live.hasAddress, address: addressToWire(live.address), addressLabel: formatAddress(live.address), localSeoActive: live.localSeoActive },
     expectedAfterState: after.state,

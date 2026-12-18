@@ -102,7 +102,7 @@ async function run({ dryRun }) {
         await GoogleConnection.findOneAndUpdate(
           filter,
           { $set: buildServiceFields(legacyDoc, service) },
-          { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+          { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true }
         );
 
         summary[service] += 1;

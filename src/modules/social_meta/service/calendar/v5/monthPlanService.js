@@ -83,7 +83,7 @@ export async function updateCalendarSettings(projectId, userId, body) {
   await SocialBusinessProfile.findOneAndUpdate(
     { project_id: toId(projectId) },
     { $set: { ...set, updatedBy: userId }, $setOnInsert: { createdBy: userId } },
-    { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true },
   );
   return { success: true, settings: await getCalendarSettings(projectId) };
 }

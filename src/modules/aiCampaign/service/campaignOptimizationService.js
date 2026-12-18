@@ -109,7 +109,7 @@ async function upsertOpportunity({ projectId, draftId, campaignResourceId, oppor
       },
       $setOnInsert: { status: 'open' },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true },
   );
   return doc.toObject();
 }
@@ -344,7 +344,7 @@ export async function rejectRecommendation({ draftId, recommendationId, projectI
   const recommendation = await AiCampaignOptimizationRecommendation.findOneAndUpdate(
     { _id: recommendationId, draftId, projectId, status: 'pending' },
     { $set: { status: 'rejected', decidedBy: userId, decidedAt: new Date() } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!recommendation) {
     const existing = await AiCampaignOptimizationRecommendation.findOne({ _id: recommendationId, draftId, projectId }).lean();

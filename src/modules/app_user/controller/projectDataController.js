@@ -11,6 +11,7 @@ import { PreAuditService } from '../service/preAudit.service.js';
 
 import GoogleConnection from '../model/GoogleConnection.js';
 import mongoose from 'mongoose';
+import User from '../../user/model/User.js';
 import { getOnPageIssues as getOnPageIssuesService, getIssueUrls as getIssueUrlsService } from '../../../services/onPageIssuesService.js';
 
 // Get project links data
@@ -268,10 +269,31 @@ export const getIssueUrls = async (req, res) => {
 export const getOnPageIssues = async (req, res) => {
   try {
     const result = await getOnPageIssuesService(req.project._id.toString());
+    // The "Audit rules updated" note stays closed for a user who closed this version of it.
+    if (result?.rulesNotice && req.user?._id) {
+      const closed = await User.findById(req.user._id, { dismissedNotices: 1 }).lean().catch(() => null);
+      if (closed?.dismissedNotices?.[RULES_NOTICE_KEY] === result.rulesNotice.version) result.rulesNotice = null;
+    }
     return res.json(ResponseUtil.success(result, 'On-page issues retrieved successfully'));
   } catch (error) {
     LoggerUtil.error('Error getting on-page issues', error, { projectId: req.params.id });
     return res.status(500).json(ResponseUtil.error('Failed to get on-page issues', 500));
+  }
+};
+
+// Close the "Audit rules updated" note for this user (this notice version only; a newer update shows again).
+export const RULES_NOTICE_KEY = 'seo_rules';
+export const dismissRulesNotice = async (req, res) => {
+  try {
+    const version = typeof req.body?.version === 'string' ? req.body.version.trim() : '';
+    if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]{1,3})?$/.test(version)) {
+      return res.status(400).json(ResponseUtil.error('version must be a rules version like 2026-12-12.1', 400));
+    }
+    await User.updateOne({ _id: req.user._id }, { $set: { [`dismissedNotices.${RULES_NOTICE_KEY}`]: version } });
+    return res.json(ResponseUtil.success({ dismissed: RULES_NOTICE_KEY, version }, 'Notice closed'));
+  } catch (error) {
+    LoggerUtil.error('Error closing the rules notice', error, { userId: String(req.user?._id || '') });
+    return res.status(500).json(ResponseUtil.error('Could not close the notice. Try again.', 500));
   }
 };
 

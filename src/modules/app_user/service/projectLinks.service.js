@@ -1,6 +1,7 @@
 import { NotFoundError, AccessDeniedError } from '../../../utils/ErrorUtil.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import mongoose from 'mongoose';
+import { literalSearchCondition } from '../../../utils/regexSearch.js';
 
 /**
  * Project Links Service
@@ -28,6 +29,7 @@ export class ProjectLinksService {
     const db = mongoose.connection.db;
     const { ObjectId } = mongoose.Types;
     const projectIdObj = new ObjectId(projectId);
+    const searchCondition = literalSearchCondition(search);
 
     // Get links from all three collections (EXACT same logic)
     let allLinks = [];
@@ -36,10 +38,10 @@ export class ProjectLinksService {
     if (!link_type || link_type === 'internal') {
       const internalQuery = { projectId: projectIdObj };
       
-      if (search) {
+      if (searchCondition) {
         internalQuery.$or = [
-          { sourceUrl: { $regex: search, $options: 'i' } },
-          { url: { $regex: search, $options: 'i' } }
+          { sourceUrl: searchCondition },
+          { url: searchCondition }
         ];
       }
 
@@ -61,10 +63,10 @@ export class ProjectLinksService {
     if (!link_type || link_type === 'social') {
       const socialQuery = { projectId: projectIdObj };
       
-      if (search) {
+      if (searchCondition) {
         socialQuery.$or = [
-          { sourceUrl: { $regex: search, $options: 'i' } },
-          { platform: { $regex: search, $options: 'i' } }
+          { sourceUrl: searchCondition },
+          { platform: searchCondition }
         ];
       }
 
@@ -163,24 +165,42 @@ export class ProjectLinksService {
 
     const db = mongoose.connection.db;
     
-    // Get link statistics
+    // Get link statistics.
+    // seo_internal_links is keyed by `projectId` (camelCase; no document has
+    // `project_id`) and its documents carry no link_type / target_domain:
+    // every row in this collection is an internal link, and external-link
+    // collection is disabled (see getProjectLinks). Domains come from the
+    // host part of each link's `url`.
     const stats = await db.collection('seo_internal_links').aggregate([
-      { $match: { project_id: new mongoose.Types.ObjectId(projectId) } },
+      { $match: { projectId: new mongoose.Types.ObjectId(projectId) } },
       {
         $group: {
           _id: null,
           totalLinks: { $sum: 1 },
-          internalLinks: {
-            $sum: { $cond: [{ $eq: ['$link_type', 'internal'] }, 1, 0] }
-          },
-          externalLinks: {
-            $sum: { $cond: [{ $eq: ['$link_type', 'external'] }, 1, 0] }
-          },
-          uniqueDomains: { $addToSet: '$target_domain' }
+          internalLinks: { $sum: 1 },
+          externalLinks: { $sum: 0 },
+          uniqueDomains: {
+            $addToSet: {
+              $toLower: {
+                $ifNull: [
+                  {
+                    $let: {
+                      vars: { m: { $regexFind: { input: { $ifNull: ['$url', ''] }, regex: '^[a-z][a-z0-9+.-]*://([^/?#:]+)', options: 'i' } } },
+                      in: { $arrayElemAt: ['$$m.captures', 0] }
+                    }
+                  },
+                  ''
+                ]
+              }
+            }
+          }
         }
       },
+      // Links whose url has no readable host add '' to the set; don't count it.
+      { $set: { uniqueDomains: { $setDifference: ['$uniqueDomains', ['']] } } },
       {
         $project: {
+          _id: 0,
           totalLinks: 1,
           internalLinks: 1,
           externalLinks: 1,

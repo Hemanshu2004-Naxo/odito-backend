@@ -192,7 +192,7 @@ export const syncAnalyticsData = async (req, res) => {
           last_sync_at: new Date(),
           updated_at: new Date()
         },
-        { new: true }
+        { returnDocument: 'after' }
       );
 
       LoggerUtil.info('Sync metadata updated');
@@ -574,7 +574,7 @@ export const selectAnalyticsProperty = async (req, res) => {
         $addToSet: { service_type: 'analytics' },
         updated_at: new Date()
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     LoggerUtil.info('Property selected successfully', { projectId, propertyId });

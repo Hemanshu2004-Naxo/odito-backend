@@ -614,12 +614,11 @@ seoProjectSchema.index({ language: 1 });
 seoProjectSchema.index({ onboarding_mode: 1 });
 
 // Pre-save middleware to process keywords
-seoProjectSchema.pre('save', function(next) {
+seoProjectSchema.pre('save', function() {
   if (this.keywords && this.keywords.length > 0) {
     // Trim keywords and remove duplicates
     this.keywords = [...new Set(this.keywords.map(keyword => keyword.trim()).filter(keyword => keyword.length >= 2))];
   }
-  next();
 });
 
 // Virtual for keyword count
@@ -654,7 +653,7 @@ seoProjectSchema.statics.updateScrapingResults = async function(projectId, resul
       updated_at: new Date()
     };
 
-    return await this.findByIdAndUpdate(projectId, updateData, { new: true });
+    return await this.findByIdAndUpdate(projectId, updateData, { returnDocument: 'after' });
   } catch (error) {
     console.error('Error updating scraping results:', error);
     throw error;
@@ -688,7 +687,7 @@ seoProjectSchema.statics.updateBrandAssets = async function(projectId, fields) {
   return this.findByIdAndUpdate(
     projectId,
     { $set: { brand_assets: { ...fields, resolved_at: new Date() } } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 };
 

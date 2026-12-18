@@ -85,7 +85,7 @@ async function upsertAutomationOpportunity({ projectId, draftId, campaignResourc
       },
       $setOnInsert: { status: 'open' },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true },
   );
   return doc.toObject();
 }

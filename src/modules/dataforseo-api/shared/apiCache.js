@@ -28,7 +28,7 @@ export const mongoStore = {
     await DataForSeoCacheEntry.findOneAndUpdate(
       { key: entry.key },
       { $set: { ...entry, lastAttemptedAt: entry.fetchedAt, lastErrorCode: null } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
     );
   },
   /** The newest entries whose key starts with `prefix` (a range on the unique key index), newest first, WITHOUT their payloads. */

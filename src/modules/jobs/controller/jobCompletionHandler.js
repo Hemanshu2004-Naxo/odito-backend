@@ -71,7 +71,7 @@ export const completeJobSafely = async (req, res) => {
           error_message: ""
         }
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!updatedJob) {
@@ -215,15 +215,12 @@ async function sendReportEmailForFinalJob(job, requestId) {
 
     // Generate real PDF from frontend report page
     console.log(`[PDF:${requestId}] Generating PDF for project: ${job.project_id}`);
-    let pdfUrl;
     try {
-      pdfUrl = await generateRealPDF(job.project_id, job);
-      console.log(`[PDF:${requestId}] ✅ PDF generated successfully: ${pdfUrl}`);
+      const pdfFile = await generateRealPDF(job.project_id, job);
+      console.log(`[PDF:${requestId}] ✅ PDF generated successfully: ${pdfFile}`);
     } catch (pdfError) {
       console.error(`[PDF:${requestId}] ❌ PDF generation failed: ${pdfError.message}`);
-      // Fallback to placeholder URL if PDF generation fails
-      pdfUrl = `https://your-domain.com/api/reports/${job.project_id}/pdf?jobId=${job._id}`;
-      console.log(`[PDF:${requestId}] Using fallback URL: ${pdfUrl}`);
+      // The email below links to the dashboard, not to the PDF, so it is still sent.
     }
 
     // pages_crawled/pages_analyzed/total_issues are already computed and

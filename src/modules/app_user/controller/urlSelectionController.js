@@ -8,6 +8,7 @@ import chainingEngine from '../../jobs/chainingEngine.js';
 import { JOB_TYPES } from '../../jobs/constants/jobTypes.js';
 import { deductPages, refundPages } from '../../../utils/creditService.js';
 import { canConsumeQuota } from '../../subscription/service/subscriptionLifecycle.js';
+import { literalSearchCondition, literalSearchRegExp } from '../../../utils/regexSearch.js';
 
 // Two independent ceilings can apply to a selection, and both are checked
 // below:
@@ -147,9 +148,9 @@ export const getUrlPool = async (req, res) => {
 
     // Optional filters
     const { search, page_type, qualified_only } = req.query;
-    if (search) {
-      const re = new RegExp(search, 'i');
-      results = results.filter(r => re.test(r.url));
+    const searchRe = literalSearchRegExp(search);
+    if (searchRe) {
+      results = results.filter(r => searchRe.test(r.url));
     }
     if (page_type) {
       results = results.filter(r => r.page_type === String(page_type).toLowerCase());
@@ -245,8 +246,9 @@ export const getPageFailures = async (req, res) => {
     if (req.query.failure_type) {
       filterQuery.failure_type = String(req.query.failure_type).toUpperCase();
     }
-    if (req.query.search) {
-      filterQuery.url = { $regex: String(req.query.search), $options: 'i' };
+    const searchCondition = literalSearchCondition(req.query.search);
+    if (searchCondition) {
+      filterQuery.url = searchCondition;
     }
     if (req.query.resolved === 'true') {
       filterQuery.resolved = true;
@@ -470,7 +472,7 @@ export const submitUrlSelection = async (req, res) => {
     const transitioned = await SeoProject.findOneAndUpdate(
       { _id: projectId, crawl_status: 'awaiting_url_selection' },
       { $set: { crawl_status: 'discovered' } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (transitioned) {

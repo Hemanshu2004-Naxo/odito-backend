@@ -437,14 +437,17 @@ describe('validateCalendarBatch — structure', () => {
     for (const [field, value, pattern] of [
       ['format', 'hologram', /format/], ['contentType', 'spam', /contentType/], ['objective', 'virality', /objective/], ['primaryKpi', 'likes', /primaryKpi/],
       ['topic', '', /topic/], ['topic', 't'.repeat(CALENDAR_LIMITS.topic * 2), /characters or fewer/], ['hook', 'h'.repeat(CALENDAR_LIMITS.hook * 2), /characters or fewer/],
-      ['angle', 'bad\u0000char', /control characters/], ['requiresReview', 'yes', /requiresReview/], ['requiredAssets', ['drone'], /asset type/], ['requiredAssets', 'logo', /requiredAssets/],
+      ['angle', 'bad\u0000char', /control characters/], ['requiresReview', 'yes', /requiresReview/],
       ['primaryCta', '', /primaryCta/], ['topic', 42, /topic/], ['topic', { $ne: 1 }, /topic/],
     ]) {
       const raw = rawItems(); raw.items[0][field] = value;
       rejectsWith(raw, pattern);
     }
-    const tooMany = rawItems(); tooMany.items[0].requiredAssets = ['logo', 'team_photo', 'testimonial', 'screenshot', 'infographic'];
-    rejectsWith(tooMany, /at most/);
+    // assets are cleaned, never refused (2026-12-14: one unknown asset name lost a whole calendar)
+    const tooMany = rawItems(); tooMany.items[0].requiredAssets = ['logo', 'team_photo', 'testimonial', 'screenshot', 'infographic', 'drone'];
+    const cleaned = validate(tooMany);
+    assert.equal(cleaned.ok, true, JSON.stringify(cleaned.errors));
+    assert.deepEqual(cleaned.items[0].requiredAssets, ['logo', 'team_photo', 'testimonial', 'screenshot']);
   });
 
   test('26: the tool schema describes the same item fields the validator rebuilds', () => {

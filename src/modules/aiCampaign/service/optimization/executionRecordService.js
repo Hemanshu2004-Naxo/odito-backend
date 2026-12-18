@@ -22,7 +22,7 @@ export async function findOrCreateExecution({ projectId, draftId, recommendation
         projectId, draftId, campaignResourceId, operation, target, targetEntityId, executedBy, status: 'pending',
       },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true },
   );
 }
 
@@ -37,7 +37,7 @@ export async function claimExecutionLock(executionId) {
       ],
     },
     { $set: { status: 'executing', startedAt: new Date(), failureCode: null, failureMessage: null } },
-    { new: true },
+    { returnDocument: 'after' },
   );
 }
 
@@ -45,7 +45,7 @@ export async function markExecuted(executionId, { googleResourceName, beforeStat
   return AiCampaignOptimizationExecution.findOneAndUpdate(
     { _id: executionId, status: 'executing' },
     { $set: { status: 'executed', completedAt: new Date(), googleResourceName, beforeState, afterState } },
-    { new: true },
+    { returnDocument: 'after' },
   );
 }
 
@@ -53,7 +53,7 @@ export async function markFailed(executionId, { code, message }) {
   return AiCampaignOptimizationExecution.findOneAndUpdate(
     { _id: executionId, status: 'executing' },
     { $set: { status: 'failed', completedAt: new Date(), failureCode: code || 'GOOGLE_UNKNOWN', failureMessage: message ? String(message).slice(0, 500) : null } },
-    { new: true },
+    { returnDocument: 'after' },
   );
 }
 

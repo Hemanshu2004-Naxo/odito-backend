@@ -75,7 +75,7 @@ export async function reclaimDueProjectTaskVerificationJobs(requestId) {
         ],
       },
       { $set: { status: 'processing', claimed_at: now } },
-      { new: true, sort: { priority: -1, created_at: 1 } }
+      { returnDocument: 'after', sort: { priority: -1, created_at: 1 } }
     );
 
     if (!claimed) break;

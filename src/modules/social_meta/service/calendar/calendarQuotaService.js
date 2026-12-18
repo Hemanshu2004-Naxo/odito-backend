@@ -102,7 +102,7 @@ async function reserveOn(scope, scopeId, period, calendarId, posts, base, { limi
   if (limitPosts != null) rules.push({ $lte: [{ $add: ['$committedPosts', { $sum: '$reservations.posts' }, posts] }, limitPosts] });
   if (maxInFlight != null) rules.push({ $lt: [{ $size: '$reservations' }, maxInFlight] });
   if (rules.length) filter.$expr = { $and: rules };
-  const doc = await SocialAIUsage.findOneAndUpdate(filter, { $push: { reservations: { calendar_id: calendarId, posts, at: now, ...base } } }, { new: true }).lean();
+  const doc = await SocialAIUsage.findOneAndUpdate(filter, { $push: { reservations: { calendar_id: calendarId, posts, at: now, ...base } } }, { returnDocument: 'after' }).lean();
   if (doc) return { ok: true };
   const current = await SocialAIUsage.findOne({ scope, scope_id: toId(scopeId), period }).lean();
   if ((current?.reservations || []).some((r) => String(r.calendar_id) === String(calendarId))) return { ok: true, already: true };
@@ -247,15 +247,21 @@ export async function reconcileQuotaReservations({ now = new Date(), limit = 50 
   const cutoff = new Date(now.getTime() - CALENDAR_QUOTA_RECONCILE_AFTER_MS);
   const ledgers = await SocialAIUsage.find({ reservations: { $elemMatch: { at: { $lt: cutoff } } } }).limit(limit).lean();
   const summary = { checked: 0, settled: 0 };
+  // One status read for every stale reservation's calendar (was one findById per reservation).
+  const staleIds = new Map();
+  for (const ledger of ledgers) for (const r of ledger.reservations) if (r.at < cutoff) staleIds.set(String(r.calendar_id), r.calendar_id);
+  const statusById = new Map();
+  if (staleIds.size) {
+    const calendars = await SocialContentCalendar.find({ _id: { $in: [...staleIds.values()] } }).select('status').lean();
+    for (const c of calendars) statusById.set(String(c._id), c.status);
+  }
   const seen = new Set();
   for (const ledger of ledgers) {
     for (const r of ledger.reservations) {
       if (r.at >= cutoff || seen.has(String(r.calendar_id))) continue;
       seen.add(String(r.calendar_id));
       summary.checked += 1;
-      // eslint-disable-next-line no-await-in-loop
-      const calendar = await SocialContentCalendar.findById(r.calendar_id).select('status').lean();
-      if (!calendar || calendar.status !== 'generating') {
+      if (statusById.get(String(r.calendar_id)) !== 'generating') {
         // eslint-disable-next-line no-await-in-loop
         const result = await settleQuietly(r.calendar_id);
         summary.settled += result.settled;

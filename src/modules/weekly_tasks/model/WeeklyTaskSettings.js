@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import cache, { keys } from '../../../utils/cache.js';
 
 /**
  * Per-project Weekly Tasks settings (collection weekly_task_settings). A project with no document uses DEFAULT_SETTINGS
@@ -38,12 +39,41 @@ const weeklyTaskSettingsSchema = new mongoose.Schema({
   updatedBy: { type: mongoose.Schema.Types.ObjectId, default: null },
 }, { collection: 'weekly_task_settings', timestamps: true });
 
+// ── Read-cache invalidation ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// GET /weekly-settings is cached per project (weeklyTaskController.getSettings, src/utils/cache.js). Every write through this model
+// (the settings PUT, the email unsubscribe link, the scheduler's refresh/lastEmail claims) clears that project's key right after it
+// succeeds; a write whose filter has no projectId clears every project's key.
+export const WEEKLY_SETTINGS_CACHE_TTL_SECONDS = 600;
+export const weeklySettingsCacheKey = (projectId) => keys.project('weekly-settings', projectId);
+function clearWeeklySettingsCache(doc) {
+  const projectId = doc?.projectId ?? this?.getFilter?.()?.projectId;
+  if (projectId && (typeof projectId !== 'object' || mongoose.isValidObjectId(projectId))) cache.del(weeklySettingsCacheKey(projectId));
+  else cache.delPrefix('v1:weekly-settings:');
+}
+weeklyTaskSettingsSchema.post('save', clearWeeklySettingsCache);
+weeklyTaskSettingsSchema.post(
+  ['updateOne', 'updateMany', 'findOneAndUpdate', 'findOneAndReplace', 'replaceOne', 'findOneAndDelete', 'deleteOne', 'deleteMany'],
+  { document: false, query: true },
+  function onQueryWrite() { clearWeeklySettingsCache.call(this, null); },
+);
+
 const WeeklyTaskSettings = mongoose.models.WeeklyTaskSettings || mongoose.model('WeeklyTaskSettings', weeklyTaskSettingsSchema);
 
 /** Settings with defaults filled in (lean, never null). */
 export async function settingsFor(projectId, { Model = WeeklyTaskSettings } = {}) {
   const doc = await Model.findOne({ projectId }).lean();
   return { ...DEFAULT_SETTINGS, ...(doc || {}), projectId };
+}
+
+/** settingsFor for many projects in ONE query. @returns {Promise<Map<string, object>>} String(projectId) -> the same object settingsFor returns */
+export async function settingsForMany(projectIds, { Model = WeeklyTaskSettings } = {}) {
+  const map = new Map();
+  if (!projectIds.length) return map;
+  const docs = await Model.find({ projectId: { $in: projectIds } }).lean();
+  const byId = new Map();
+  for (const doc of docs) if (!byId.has(String(doc.projectId))) byId.set(String(doc.projectId), doc);
+  for (const projectId of projectIds) map.set(String(projectId), { ...DEFAULT_SETTINGS, ...(byId.get(String(projectId)) || {}), projectId });
+  return map;
 }
 
 export default WeeklyTaskSettings;

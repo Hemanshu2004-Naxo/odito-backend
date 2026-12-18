@@ -327,6 +327,42 @@ async function purgeProjectCatalogMedia(projectId, projectIdObj) {
  * @param {string} projectId
  * @returns {Promise<{projectId:string, durationMs:number, collectionCounts:object, screenshotCounts:object, videoCounts:object, catalogMediaCounts:object, socialCounts:object, retryable:boolean, failures:object[], projectDeleted:boolean}>}
  */
+/**
+ * Page-level audit data (category 'child'). If any of these cannot be cleared, the project document is KEPT so the
+ * daily purge retries it: deleting the project anyway would leave rows no code path can reach again (that is how
+ * seo_page_issues / seo_page_summary orphans built up). purgeOrphanedSeoData() sweeps what other paths left behind.
+ */
+export const PAGE_DATA_COLLECTIONS = Object.freeze(CASCADE_REGISTRY.filter((e) => e.category === 'child'));
+
+/**
+ * Removes page-level audit rows whose project no longer exists at all (deleted outside deleteProjectCascade: a manual
+ * delete, an old code path, a test). A project in the trash still exists and is never touched. Idempotent.
+ * @returns {Promise<{ collections: Record<string, { projects: number, deleted: number }>, failures: object[] }>}
+ */
+export async function purgeOrphanedSeoData({ collections = PAGE_DATA_COLLECTIONS } = {}) {
+  const db = getDb();
+  const out = { collections: {}, failures: [] };
+  for (const { collection, field } of collections) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      const referenced = (await db.collection(collection).distinct(field)).filter((id) => id != null);
+      if (!referenced.length) { out.collections[collection] = { projects: 0, deleted: 0 }; continue; }
+      const asIds = referenced.filter((id) => mongoose.Types.ObjectId.isValid(String(id))).map((id) => new mongoose.Types.ObjectId(String(id)));
+      // eslint-disable-next-line no-await-in-loop
+      const existing = new Set((await db.collection('seoprojects').find({ _id: { $in: asIds } }, { projection: { _id: 1 } }).toArray()).map((p) => String(p._id)));
+      const orphans = referenced.filter((id) => mongoose.Types.ObjectId.isValid(String(id)) && !existing.has(String(id)));
+      if (!orphans.length) { out.collections[collection] = { projects: 0, deleted: 0 }; continue; }
+      // eslint-disable-next-line no-await-in-loop
+      const res = await db.collection(collection).deleteMany({ [field]: { $in: orphans } });
+      out.collections[collection] = { projects: orphans.length, deleted: res.deletedCount };
+    } catch (error) {
+      out.failures.push({ collection, error: error.message });
+      LoggerUtil.error(`${SERVICE}: orphaned page data sweep failed`, error, { collection });
+    }
+  }
+  return out;
+}
+
 export async function deleteProjectCascade(projectId) {
   const projectIdObj = new mongoose.Types.ObjectId(projectId);
   const db = getDb();
@@ -367,9 +403,10 @@ export async function deleteProjectCascade(projectId) {
   // 10. SeoProject — always last. Attempted regardless of failures above EXCEPT when live credentials or scheduled posts
   // could not be removed: the project then stays in the trash (retryable) instead of orphaning them for good.
   let projectDeleted = false;
-  const retryable = social.retryable;
+  const pageDataFailed = failures.some((f) => PAGE_DATA_COLLECTIONS.some((c) => c.collection === f.collection));
+  const retryable = social.retryable || pageDataFailed;
   if (retryable) {
-    LoggerUtil.error(`${SERVICE}: social credentials/publications were not fully removed; keeping the project for a retry`, null, { projectId });
+    LoggerUtil.error(`${SERVICE}: ${social.retryable ? 'social credentials/publications' : 'page audit data'} were not fully removed; keeping the project for a retry`, null, { projectId });
   } else {
     try {
       const result = await db.collection('seoprojects').deleteOne({ _id: projectIdObj });

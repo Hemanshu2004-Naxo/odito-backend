@@ -1,8 +1,36 @@
 import mongoose from 'mongoose';
 import AuditFixLog from '../model/AuditFixLog.js';
+import { AuthUtil } from '../../../utils/AuthUtil.js';
+import { literalSearchCondition } from '../../../utils/regexSearch.js';
 
 function toObjectId(id) {
   try { return new mongoose.Types.ObjectId(id); } catch { return null; }
+}
+
+/** Refuses objects/arrays (e.g. ?issueKey[$ne]=x) so request values can never become Mongo operators. */
+export function requirePlainValues(req, res, next) {
+  const values = [...Object.values(req.query || {}), ...Object.values(req.body || {})];
+  if (values.some((v) => v !== null && typeof v === 'object')) {
+    return res.status(400).json({ success: false, message: 'Values must be plain text or numbers' });
+  }
+  return next();
+}
+
+/** /reopen carries only a log id, so ownership is checked on the project that the log belongs to. */
+export async function requireFixLogAccess(req, res, next) {
+  try {
+    const { fixLogId } = req.body || {};
+    if (!fixLogId) return res.status(400).json({ success: false, message: 'fixLogId is required' });
+    const log = mongoose.isValidObjectId(fixLogId) ? await AuditFixLog.findById(fixLogId).select('projectId').lean() : null;
+    if (!log) return res.status(404).json({ success: false, message: 'Fix log not found' });
+    await AuthUtil.validateProjectAccess(req.user?.id || req.user?._id, String(log.projectId));
+    return next();
+  } catch (error) {
+    // Same answer as "does not exist", so ids of other users' logs cannot be probed.
+    if (error.type === 'ACCESS_DENIED' || error.type === 'NOT_FOUND') return res.status(404).json({ success: false, message: 'Fix log not found' });
+    console.error('[FIX_LOG] access check failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Failed to reopen issue' });
+  }
 }
 
 /**
@@ -72,7 +100,7 @@ export async function reopenIssue(req, res) {
     const log = await AuditFixLog.findByIdAndUpdate(
       fixLogId,
       { status: 'reopened', reopenedAt: new Date() },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!log) {
@@ -108,11 +136,12 @@ export async function getFixLogs(req, res) {
     if (auditId)   query.auditId  = auditId;
     if (issueKey)  query.issueKey = issueKey;
     if (status)    query.status   = status;
-    if (search) {
+    const searchCondition = literalSearchCondition(search);
+    if (searchCondition) {
       query.$or = [
-        { pageUrl:    { $regex: search, $options: 'i' } },
-        { issueName:  { $regex: search, $options: 'i' } },
-        { issueKey:   { $regex: search, $options: 'i' } },
+        { pageUrl:    searchCondition },
+        { issueName:  searchCondition },
+        { issueKey:   searchCondition },
       ];
     }
 

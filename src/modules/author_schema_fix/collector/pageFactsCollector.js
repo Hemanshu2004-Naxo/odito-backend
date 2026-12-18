@@ -87,6 +87,11 @@ export function scopeOf(environment) {
  * @param {{ wordpress: object, rendered: object, gravatar: Record<string, boolean|null> }} parts
  */
 export function mergeFacts({ wordpress, rendered, gravatar = {} }) {
+  // A Python worker started before microdata/RDFa detection existed: refuse instead of planning with a gap.
+  const inline = rendered?.signals?.inline_schema;
+  if (!inline || !Array.isArray(inline.microdata_types) || !Array.isArray(inline.rdfa_types)) {
+    throw new PageFactsError('ANALYZER_OUTDATED', 'The page analyzer is out of date (no microdata/RDFa detection). Restart the Python worker and try again.');
+  }
   const graph = Array.isArray(rendered?.graph) ? rendered.graph : [];
   const checks = new Map((rendered?.checks || []).map((c) => [norm(c.url), c]));
   const wpAuthors = Array.isArray(wordpress?.authors) ? wordpress.authors : [];
@@ -123,10 +128,12 @@ export function mergeFacts({ wordpress, rendered, gravatar = {} }) {
 }
 
 /**
- * @param {{ connection: object, postId: number }} input
+ * @param {{ connection: object, postId: number, beforeRender?: (url: string) => Promise<void> }} input
+ *   beforeRender runs after the WordPress facts (which give the URL) and before the live page is read: the
+ *   preview runs the fresh single-page crawl there, so issues and facts describe the same moment.
  * @param {{ bridge?: object, pageStructure?: Function, avatar?: Function }} [deps]
  */
-export async function collectPageFacts({ connection, postId }, deps = {}) {
+export async function collectPageFacts({ connection, postId, beforeRender = null }, deps = {}) {
   const bridge = deps.bridge || oditoSeoBridgeService;
   const pageStructure = deps.pageStructure || fetchPageStructure;
   const avatar = deps.avatar || gravatarExists;
@@ -149,6 +156,8 @@ export async function collectPageFacts({ connection, postId }, deps = {}) {
   const url = wordpress?.page?.url;
   if (!url) throw new PageFactsError('NO_PERMALINK', 'WordPress did not return a public address for this post.');
   if (wordpress.page.post_status !== 'publish') throw new PageFactsError('NOT_PUBLISHED', 'Only published posts and pages can be checked.');
+
+  if (beforeRender) await beforeRender(url);
 
   const archiveUrls = (wordpress.authors || []).map((a) => a.archive_url).filter(Boolean);
   const rendered = await pageStructure({ url, checkUrls: archiveUrls, bypassCache: true });

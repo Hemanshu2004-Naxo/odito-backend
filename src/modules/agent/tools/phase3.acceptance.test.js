@@ -100,7 +100,7 @@ describe('1. every tool call goes through runTool and nothing else', () => {
   test('every v1 tool is registered once, with a strict schema', () => {
     const names = TOOL_DEFINITIONS.map((d) => d.name);
     assert.equal(new Set(names).size, names.length);
-    assert.deepEqual(names.sort(), ['draft_review_reply', 'list_datasets', 'propose_canonical', 'propose_faq_schema', 'propose_image_alt', 'propose_meta_description', 'propose_meta_title', 'query_dataset', 'read_crawled_page', 'read_index_status', 'read_issues', 'read_page_seo', 'read_reviews', 'read_search_console', 'suggest_change', 'summarize_dataset']);
+    assert.deepEqual(names.sort(), ['author_fix_preview', 'author_fix_status', 'breadcrumb_fix_preview', 'draft_review_reply', 'list_datasets', 'organization_fix_preview', 'propose_breadcrumb_schema', 'propose_canonical', 'propose_faq_schema', 'propose_image_alt', 'propose_meta_description', 'propose_meta_title', 'propose_organization_schema', 'query_dataset', 'read_crawled_page', 'read_index_status', 'read_issues', 'read_page_seo', 'read_reviews', 'read_search_console', 'suggest_change', 'summarize_dataset']);
     for (const d of TOOL_DEFINITIONS) assert.equal(d.inputSchema.additionalProperties, false, d.name);
   });
 });
@@ -224,6 +224,13 @@ describe('4. results are whitelisted and site text is wrapped (every tool)', () 
     list_datasets: [],
     query_dataset: [],
     summarize_dataset: [],
+    // Author & Schema fix (read-only): plan reasons, steps, schema notes and results can quote author names / headings.
+    author_fix_preview: ['issues[].reasons', 'issues[].manual_steps', 'issues[].schema_changes', 'results[].message', 'approval_reasons[]', 'step_error'],
+    breadcrumb_fix_preview: ['pages', 'message'],
+    propose_breadcrumb_schema: ['pages'],
+    organization_fix_preview: ['message', 'found', 'changes', 'blocked', 'kept', 'not_written'],
+    propose_organization_schema: ['changes'],
+    author_fix_status: ['issues[].reasons', 'issues[].manual_steps', 'issues[].schema_changes', 'results[].message', 'approval_reasons[]', 'step_error'],
   };
   test('every tool declares all of its site-text fields (pinned list)', () => {
     assert.deepEqual(Object.keys(EXPECTED_SITE_TEXT).sort(), TOOL_DEFINITIONS.map((d) => d.name).sort());

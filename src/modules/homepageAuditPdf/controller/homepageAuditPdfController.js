@@ -43,8 +43,7 @@ export async function getHomepageAuditPdfDataController(req, res) {
 export async function generateHomepageAuditPdfController(req, res) {
   try {
     const { auditId } = req.params;
-    const token = req.headers.authorization?.replace('Bearer ', '') || null;
-    const result = await service.generatePdf(auditId, token);
+    const result = await service.generatePdf(auditId);
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);

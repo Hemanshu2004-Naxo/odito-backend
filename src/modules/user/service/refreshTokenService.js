@@ -171,12 +171,12 @@ export async function rotateRefreshToken({ presentedToken, userAgent, ipAddress,
   const now = new Date();
 
   // Atomic claim — only one concurrent caller flips an active, unexpired
-  // token to revoked. `new:false` returns the pre-update doc (familyId,
+  // token to revoked. `returnDocument: before` returns the pre-update doc (familyId,
   // userId, deviceLabel, absolute expiresAt, tokenVersionAtIssue).
   const claimed = await RefreshToken.findOneAndUpdate(
     { tokenHash: presentedHash, revokedAt: null, expiresAt: { $gt: now } },
     { $set: { revokedAt: now, revokedReason: 'rotation', lastUsedAt: now } },
-    { new: false }
+    { returnDocument: 'before' }
   );
 
   if (!claimed) {

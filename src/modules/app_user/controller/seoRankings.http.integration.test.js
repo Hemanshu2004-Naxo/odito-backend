@@ -12,6 +12,8 @@
 process.env.INVESTIGATION_IT_DB ??= 'odito_rankings_test';
 process.env.DATAFORSEO_LOGIN ||= 'test-login';
 process.env.DATAFORSEO_PASSWORD ||= 'test-password';
+// The assertions below expect the default depth (100); a local .env value must not leak in.
+process.env.DATAFORSEO_SERP_DEPTH = '100';
 
 import { describe, test, before, after, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';

@@ -9,7 +9,7 @@ const chrome = (() => { try { return resolveChromePath({ managedPath: null }); }
 
 describe('report readiness contract (real Chromium, no sleeps in the code under test)', { skip: chrome ? false : 'no Chrome/Chromium available' }, () => {
   let browser;
-  before(async () => { browser = await puppeteer.launch({ headless: 'new', executablePath: chrome, args: ['--disable-gpu'] }); });
+  before(async () => { browser = await puppeteer.launch({ headless: true, executablePath: chrome, args: ['--disable-gpu'] }); });
   after(async () => { await browser?.close(); });
 
   const load = async (body, script = '') => {

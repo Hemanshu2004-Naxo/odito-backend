@@ -389,7 +389,7 @@ async function updateDraft(draftId, { updates = {}, userId } = {}) {
   const updated = await AiCampaignDraft.findOneAndUpdate(
     { _id: draft._id, isDeleted: { $ne: true } },
     { $set },
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   );
   if (!updated) throw new NotFoundError('Campaign draft not found');
   return updated;
@@ -514,7 +514,7 @@ async function recordAiGeneration(draftId, {
   const updated = await AiCampaignDraft.findOneAndUpdate(
     { _id: draft._id, isDeleted: { $ne: true } },
     { $set },
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   );
   if (!updated) throw new NotFoundError('Campaign draft not found');
   return updated;
@@ -535,7 +535,7 @@ async function recordAiGenerationError(draftId, { generationId = null, code = nu
   const updated = await AiCampaignDraft.findOneAndUpdate(
     { _id: draft._id, isDeleted: { $ne: true } },
     { $set },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!updated) throw new NotFoundError('Campaign draft not found');
   return updated;
@@ -597,7 +597,7 @@ async function applyValidatedChanges(draftId, { campaign, adGroups, expectedVers
   const updated = await AiCampaignDraft.findOneAndUpdate(
     { _id: id, version: expectedVersion, isDeleted: { $ne: true } },
     update,
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   );
   if (!updated) {
     // Either the draft doesn't exist, or (far more likely, since the

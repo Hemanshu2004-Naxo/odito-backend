@@ -12,6 +12,7 @@ import AgentChange from '../model/AgentChange.js';
 import AgentToolCall from '../model/AgentToolCall.js';
 import { createHarness, toolUse, text, reply } from '../testSupport/agentRunHarness.js';
 import { costControlsConfig } from '../costControls.js';
+import { createAuthorFixTools } from '../tools/definitions/authorFixTools.js';
 
 // The agent loop WITH cost controls: a SCRIPTED fake Anthropic client and a throwaway local MongoDB (random name,
 // dropped at the end). No network, no real model call.
@@ -207,7 +208,7 @@ describe('cost tracking and the daily budget', () => {
       () => reply([text('Done.')], 'end_turn', { input_tokens: 2000, output_tokens: 100, cache_read_input_tokens: 1000, cache_creation_input_tokens: 500 }),
     ] });
     const run = await finished(h, (await h.start(altTask)).runId);
-    assert.deepEqual({ ...run.counters, _id: undefined }, { _id: undefined, steps: 1, toolCalls: 0, inputTokens: 2000, outputTokens: 100, cacheReadTokens: 1000, cacheWriteTokens: 500 });
+    assert.deepEqual({ ...run.counters, _id: undefined }, { _id: undefined, steps: 1, toolCalls: 0, inputTokens: 2000, outputTokens: 100, cacheReadTokens: 1000, cacheWriteTokens: 500, suggestions: 0 });
     // Haiku 5.5: input 0.1, output 0.5, cache read 0.01 (0.1x), cache write 0.125 (1.25x) USD per 1M tokens.
     // costEstimate.usd is the $inc'ed sum of the run's llm_calls rows (src/services/llm.js), rounded to 8 decimals per call.
     assert.ok(Math.abs(run.costEstimate.usd - (2000 * 0.1 + 100 * 0.5 + 1000 * 0.01 + 500 * 0.125) / 1e6) < 1e-9);
@@ -237,5 +238,34 @@ describe('cost tracking and the daily budget', () => {
     } finally {
       await AgentRun.deleteOne({ _id: spent._id });
     }
+  });
+});
+
+describe('"Fix with AI" (author & schema): server-set pages, read-only tools, kept for follow-ups', () => {
+  test('the run stores the pages; only author_fix tools are sent; a follow-up in the chat keeps them', async (t) => {
+    if (skip(t)) return;
+    const extraTools = createAuthorFixTools({ loadFix: async () => null });
+    const h = createHarness({ cost: cost(), extraTools, script: [() => reply([text('Here is the plan for /blog/post.')], 'end_turn'), () => reply([text('Done.')], 'end_turn')] });
+    const taskId = new mongoose.Types.ObjectId();
+    const { runId } = await h.runner.startRun({
+      projectId: h.projectId, userId: h.userId, planId: h.user.subscription.plan,
+      task: { kind: 'custom', text: 'Please fix the author photo issue on this page with the Author & Schema fix:\n\n• /blog/post' },
+      authorFix: { issueCode: 'author_photo', pages: [{ url: 'https://shop.example/blog/post', taskId: String(taskId) }, { url: 'javascript:alert(1)', taskId: String(taskId) }] },
+    });
+    const run = await finished(h, runId);
+    assert.equal(run.status, 'completed');
+    assert.equal(run.authorFix.issueCode, 'author_photo');
+    assert.deepEqual(run.authorFix.pages.map((p) => [p.url, String(p.taskId)]), [['https://shop.example/blog/post', String(taskId)]]);
+    assert.equal(run.costPlan.focus, 'author_fix'); assert.equal(run.costPlan.writes, false);
+    assert.deepEqual(h.requests[0].tools.map((x) => x.name).sort(), ['author_fix_preview', 'author_fix_status']);
+    const next = await finished(h, (await h.runner.startRun({ projectId: h.projectId, userId: h.userId, planId: h.user.subscription.plan, task: { kind: 'custom', text: 'I saved the author profile, check again' }, conversationId: String(run.conversationId) })).runId);
+    assert.equal(next.authorFix.pages.length, 1); assert.equal(next.costPlan.focus, 'author_fix');
+  });
+  test('an ordinary chat never gets the author_fix tools', async (t) => {
+    if (skip(t)) return;
+    const h = createHarness({ cost: cost(), extraTools: createAuthorFixTools(), script: [() => reply([text('Done.')], 'end_turn')] });
+    await finished(h, (await h.start({ kind: 'fix_issues', maxProposals: 2 })).runId);
+    assert.ok(h.requests[0].tools.length > 0);
+    assert.ok(h.requests[0].tools.every((x) => !x.name.startsWith('author_fix_')));
   });
 });

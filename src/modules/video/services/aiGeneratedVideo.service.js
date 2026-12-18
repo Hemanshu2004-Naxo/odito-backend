@@ -82,7 +82,7 @@ export class AIGeneratedVideoService {
             processingTime: payload.processingTime,
             error: payload.error
           },
-          { new: true, runValidators: false } // Skip validators to avoid crashes
+          { returnDocument: 'after', runValidators: false } // Skip validators to avoid crashes
         );
         
         console.log('[VIDEO_SERVICE] ✅ Video metadata updated successfully:', updatedVideo._id);

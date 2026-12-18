@@ -119,7 +119,7 @@ export function createPreRefresh({
       claimed = await Settings.findOneAndUpdate(
         { projectId: pid, 'refresh.weekKey': { $ne: weekKey } },
         { $set: { refresh: { weekKey, startedAt: now(), recheck: { code: null, at: null }, gbp: { code: null }, searchConsole: { code: null }, rescan: { code: null, keywords: 0, taskIds: [] } } }, $setOnInsert: { projectId: pid } },
-        { upsert: true, new: true },
+        { upsert: true, returnDocument: 'after' },
       );
     } catch (error) {
       if (error?.code === 11000) return null; // the settings doc exists with this weekKey: already refreshed
@@ -141,7 +141,7 @@ export function createPreRefresh({
       const r = await rankRescan({ projectId, userId, max: settings?.rankRescanMax });
       set['refresh.rescan'] = { code: r.code, keywords: r.keywords, taskIds: r.taskIds };
     } catch { set['refresh.rescan'] = { code: 'ERROR', keywords: 0, taskIds: [] }; }
-    const saved = await Settings.findOneAndUpdate({ projectId: pid, 'refresh.weekKey': weekKey }, { $set: set }, { new: true }).lean();
+    const saved = await Settings.findOneAndUpdate({ projectId: pid, 'refresh.weekKey': weekKey }, { $set: set }, { returnDocument: 'after' }).lean();
     LoggerUtil.info?.('weekly_refresh_done', { projectId: String(projectId), weekKey, recheck: set['refresh.recheck']?.code, gbp: set['refresh.gbp']?.code, sc: set['refresh.searchConsole']?.code, rescan: set['refresh.rescan']?.code, tasks: set['refresh.rescan']?.taskIds?.length ?? 0 });
     return saved?.refresh ?? null;
   }

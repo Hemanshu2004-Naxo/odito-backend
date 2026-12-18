@@ -187,7 +187,7 @@ export const syncBusinessProfileData = async (req, res) => {
           last_sync_at: new Date(),
           updated_at: new Date()
         },
-        { new: true }
+        { returnDocument: 'after' }
       );
 
       LoggerUtil.info('Sync metadata updated');
@@ -510,7 +510,10 @@ export function gbpDiscoveryErrorResponse(error, fallbackMessage) {
   }
   if (status === 403) {
     if (reason === 'SERVICE_DISABLED') {
-      return build(503, 'GBP_API_NOT_ENABLED', 'Google Business Profile API is not enabled for this application.');
+      // Name the API that is off and the Cloud project, for whoever runs Odito (never shown to customers).
+      const meta = g?.details?.find?.(d => d?.reason === 'SERVICE_DISABLED')?.metadata || {};
+      LoggerUtil.warn('[GBP] Google API is disabled in the OAuth client\'s Cloud project', { service: meta.service || null, serviceTitle: meta.serviceTitle || null, project: meta.consumer || null });
+      return build(503, 'GBP_API_NOT_ENABLED', `Google Business Profile API is not enabled for this application${meta.serviceTitle ? ` (${meta.serviceTitle} is off)` : ''}.`);
     }
     if (reason === 'ACCESS_TOKEN_SCOPE_INSUFFICIENT') {
       return build(403, 'GBP_SCOPE_MISSING', 'Access denied: Missing Business Profile permissions');
@@ -685,7 +688,7 @@ export const selectBusinessProfile = async (req, res) => {
         $addToSet: { service_type: 'business_profile' },
         updated_at: new Date()
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     LoggerUtil.info('Account/location selected successfully', { projectId, accountId, locationId });

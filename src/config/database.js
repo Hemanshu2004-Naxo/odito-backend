@@ -14,8 +14,6 @@ const connectDB = async () => {
     // Mongoose fall back to "test" while the workers fall back to "odito_dev".
     const explicitDbName = process.env.MONGO_DB_NAME || undefined;
     const conn = await mongoose.connect(mongoURI, {
-      useNewUrlParser: true,
-      useUnifiedTopology: true,
       ...(explicitDbName ? { dbName: explicitDbName } : {}),
     });
     console.log(`MongoDB Connected: ${conn.connection.host}`);

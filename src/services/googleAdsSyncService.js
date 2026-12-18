@@ -388,31 +388,31 @@ async function generateAccountSnapshots(projectId, customerId, startDate, endDat
   const today = utcMidnight(new Date());
   const rows = [];
 
-  for (const periodType of ['weekly', 'monthly']) {
-    const periods = collectPeriods(startDate, endDate, periodType);
-    for (const { periodStart, periodEnd } of periods) {
-      const clampedEnd = periodEnd > today ? today : periodEnd;
-      const totals = await GoogleAdsCampaignMetrics.getAccountAggregate(projectId, customerId, periodStart, clampedEnd);
+  const periodList = ['weekly', 'monthly'].flatMap((periodType) => collectPeriods(startDate, endDate, periodType).map((p) => ({ periodType, ...p })));
+  // Every period's totals in ONE aggregation (was one aggregation per week and per month in the window).
+  const allTotals = await GoogleAdsCampaignMetrics.getAccountAggregatesForRanges(projectId, customerId, periodList.map(({ periodStart, periodEnd }) => ({ startDate: periodStart, endDate: periodEnd > today ? today : periodEnd })));
 
-      rows.push({
-        projectId,
-        customerId,
-        campaignId: null,
-        periodType,
-        periodStart,
-        periodEnd,
-        impressions: totals.impressions,
-        clicks: totals.clicks,
-        costMicros: totals.costMicros,
-        cost: totals.cost,
-        conversions: totals.conversions,
-        conversionsValue: totals.conversionsValue,
-        ctr: totals.ctr,
-        avgCpc: totals.avgCpc,
-        costPerConversion: totals.costPerConversion,
-        roas: totals.roas
-      });
-    }
+  for (const [i, { periodType, periodStart, periodEnd }] of periodList.entries()) {
+    const totals = allTotals[i];
+
+    rows.push({
+      projectId,
+      customerId,
+      campaignId: null,
+      periodType,
+      periodStart,
+      periodEnd,
+      impressions: totals.impressions,
+      clicks: totals.clicks,
+      costMicros: totals.costMicros,
+      cost: totals.cost,
+      conversions: totals.conversions,
+      conversionsValue: totals.conversionsValue,
+      ctr: totals.ctr,
+      avgCpc: totals.avgCpc,
+      costPerConversion: totals.costPerConversion,
+      roas: totals.roas
+    });
   }
 
   return GoogleAdsCampaignSnapshot.bulkUpsertSnapshots(rows);

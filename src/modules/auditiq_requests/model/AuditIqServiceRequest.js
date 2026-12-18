@@ -65,9 +65,8 @@ const auditIqServiceRequestSchema = new mongoose.Schema({
   collection: 'auditiq_service_requests',
 });
 
-auditIqServiceRequestSchema.pre('validate', function syncIsOpen(next) {
+auditIqServiceRequestSchema.pre('validate', function syncIsOpen() {
   this.isOpen = OPEN_STATUSES.includes(this.status);
-  next();
 });
 
 // At most one open request per (project, issue, type). Closed requests never block a new one.

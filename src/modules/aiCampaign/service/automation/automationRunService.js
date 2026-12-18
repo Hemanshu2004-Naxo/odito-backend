@@ -23,7 +23,7 @@ export async function findOrCreateRun({ projectId, draftId, policyId, campaignRe
         draftId, campaignResourceId, mode, status: 'pending', actions: [],
       },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true },
   );
 }
 
@@ -38,7 +38,7 @@ export async function claimRun(runId) {
       ],
     },
     { $set: { status: 'running', startedAt: new Date(), failureCode: null, failureMessage: null } },
-    { new: true },
+    { returnDocument: 'after' },
   );
 }
 
@@ -53,12 +53,12 @@ export async function appendAction(runId, action) {
   return AiCampaignAutomationRun.findOneAndUpdate(
     { _id: runId },
     { $push: { actions: action }, $inc: inc },
-    { new: true },
+    { returnDocument: 'after' },
   );
 }
 
 export async function setActionsPlanned(runId, count) {
-  return AiCampaignAutomationRun.findOneAndUpdate({ _id: runId }, { $set: { actionsPlanned: count } }, { new: true });
+  return AiCampaignAutomationRun.findOneAndUpdate({ _id: runId }, { $set: { actionsPlanned: count } }, { returnDocument: 'after' });
 }
 
 export async function markCompleted(runId) {
@@ -69,7 +69,7 @@ export async function markCompleted(runId) {
   return AiCampaignAutomationRun.findOneAndUpdate(
     { _id: runId, status: 'running' },
     { $set: { status, completedAt: new Date() } },
-    { new: true },
+    { returnDocument: 'after' },
   );
 }
 
@@ -77,7 +77,7 @@ export async function markFailed(runId, { code, message }) {
   return AiCampaignAutomationRun.findOneAndUpdate(
     { _id: runId, status: 'running' },
     { $set: { status: 'failed', completedAt: new Date(), failureCode: code || null, failureMessage: message ? String(message).slice(0, 500) : null } },
-    { new: true },
+    { returnDocument: 'after' },
   );
 }
 

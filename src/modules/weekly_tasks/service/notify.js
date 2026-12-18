@@ -65,7 +65,7 @@ export function createNotifier({ Settings = WeeklyTaskSettings, db = null, confi
         claimed = await Settings.findOneAndUpdate(
           { projectId: pid, 'lastEmail.weekKey': { $ne: plan.weekKey } },
           { $set: { lastEmail: { weekKey: plan.weekKey, at: now(), sent: null } }, $setOnInsert: { projectId: pid } },
-          { upsert: true, new: true },
+          { upsert: true, returnDocument: 'after' },
         );
       } catch (error) { if (error?.code !== 11000) throw error; }
       if (!claimed) return 'skipped:already_sent';

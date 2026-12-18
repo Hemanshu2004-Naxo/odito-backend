@@ -1,10 +1,12 @@
 /**
  * Debug Routes for AI Script Generation
  * Provides endpoints to debug data mapping issues
- * 🔒 SECURITY: Disabled in production
+ * 🔒 SECURITY: Disabled in production; admin-only everywhere else
  */
 
 import express from 'express';
+import auth from '../../user/middleware/auth.js';
+import { requireAdmin } from '../../../middleware/auth.middleware.js';
 import { AiDataService } from '../services/aiData.service.js';
 import { UnifiedJsonService } from '../../pdf/service/unifiedJsonService.js';
 import { debugAuditFlow } from '../services/debugAuditFlow.service.js';
@@ -21,6 +23,9 @@ router.use((req, res, next) => {
   }
   next();
 });
+
+// These return any project's data, so outside production they are for admins only.
+router.use(auth, requireAdmin());
 
 /**
  * 🔧 STEP 2: CREATE TEMP API - COMPLETE DEBUG FLOW

@@ -357,6 +357,7 @@ class ChainingEngine {
           // concurrent calls into this function), only one of them wins the
           // transition, so crawl_status changes exactly once and the websocket
           // event fires exactly once.
+          let auditFinalizedHere = false;
           if (updatedJob.project_id) {
             try {
               const allResolved = await auditHistoryService.allTerminalsResolved(
@@ -365,6 +366,7 @@ class ChainingEngine {
               if (allResolved) {
                 const finalized = await this._finalizeAuditCompletion(updatedJob, requestId);
                 if (finalized) {
+                  auditFinalizedHere = true;
                   // ── Task Verification (P3-002, exactly once) ───────────
                   // Piggybacks on _finalizeAuditCompletion's own atomic
                   // findOneAndUpdate guard — `finalized` is true only for
@@ -409,6 +411,20 @@ class ChainingEngine {
               console.error(`[CHAINING:${requestId}] Audit history capture failed (non-fatal): ${historyError.message}`);
             }
 
+            // ── Weekly plan (exactly once per finished audit) ────────────
+            // Only the caller that won the crawl_status transition, and only
+            // after the audit_runs snapshot above (the plan reads it). Runs in
+            // the background: plan creation may call Claude and must never
+            // hold up or fail the pipeline. One plan per week still holds.
+            if (auditFinalizedHere) {
+              const projectId = String(updatedJob.project_id);
+              setImmediate(() => {
+                import('../weekly_tasks/service/auditTrigger.js')
+                  .then(({ generateAfterAudit }) => generateAfterAudit(projectId))
+                  .then((r) => console.log(`[CHAINING:${requestId}] Weekly plan after audit: ${r.status} | projectId=${projectId}`))
+                  .catch((e) => console.error(`[CHAINING:${requestId}] Weekly plan after audit failed (non-fatal): ${e.message}`));
+              });
+            }
           }
         }
       } else if (config?.hooks?.onComplete === 'batchCompleted') {
@@ -651,7 +667,7 @@ class ChainingEngine {
     const claimedJob = await Job.findOneAndUpdate(
       { _id: updatedJob._id, chunk_recorded: { $ne: true } },
       { $set: { chunk_recorded: true } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!claimedJob) {
@@ -665,7 +681,7 @@ class ChainingEngine {
     const group = await JobGroup.findByIdAndUpdate(
       updatedJob.group_id,
       { $inc: { [incField]: 1 }, $set: { status: 'processing' } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!group) {
@@ -690,7 +706,7 @@ class ChainingEngine {
     const finalizedGroup = await JobGroup.findOneAndUpdate(
       { _id: group._id, status: { $nin: ['completed', 'partial', 'failed'] } },
       { $set: { status: finalStatus } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!finalizedGroup) {
@@ -846,7 +862,7 @@ class ChainingEngine {
         $inc: { total_chunks: newChunkCount },
         $set: { status: 'processing', retry_rounds_used: nextRetryRound }
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     console.log(`[RETRY:${requestId}] PAGE_SCRAPING retry round ${nextRetryRound}/${PAGE_SCRAPING_MAX_RETRY_ROUNDS} | unresolvedUrls=${failedUrls.length} | newChunks=${newChunkCount} | groupId=${finalizedGroup._id}`);
@@ -1366,7 +1382,7 @@ class ChainingEngine {
     const finalized = await SeoProject.findOneAndUpdate(
       { _id: updatedJob.project_id, crawl_status: { $ne: 'completed' } },
       { $set: { crawl_status: 'completed', audit_duration_ms: auditDurationMs } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!finalized) {
@@ -1428,7 +1444,7 @@ class ChainingEngine {
     const won = await VerificationBatch.findOneAndUpdate(
       { batchId, status: BATCH_STATUS.RUNNING },
       { $set: { status: BATCH_STATUS.AGGREGATING, aggregateStartedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (won) {
@@ -1617,7 +1633,7 @@ class ChainingEngine {
           aggregateCompletedAt: new Date()
         }
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!won) {

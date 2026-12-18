@@ -16,6 +16,7 @@ import CreditPurchase from '../../credit_purchase/model/CreditPurchase.js';
 import { getServiceUrls } from '../../../config/env.js';
 import { ResponseUtil } from '../../../utils/ResponseUtil.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
+import { publicCache } from '../../../middleware/httpCache.js';
 
 /**
  * Single serialization for a plan, used identically by both endpoints below
@@ -96,6 +97,9 @@ export const getMySubscription = async (req, res) => {
 export const getPlans = async (req, res) => {
   try {
     const plans = getActivePlans().map(serializePlan);
+    // Same for every caller, no auth, changes only with a deploy (config/plans.js): public 5 min. Express adds the ETag, so a
+    // revalidation after that is a 304 with no body.
+    publicCache(res, 300);
     return res.status(200).json(ResponseUtil.success(plans, 'Plans retrieved successfully'));
   } catch (error) {
     LoggerUtil.error('Error getting plans', error);

@@ -6,6 +6,7 @@ import { cleanText, sanitizeFact, normalizeKey } from '../utils/text.js';
 import { assessNameReliability, normalizeForMatching } from './brandMatchingService.js';
 import { deriveTargetHost } from './citationNormalizationService.js';
 import { isIndustryValue, industryLabel } from '../../../../config/industries.js';
+import { escapeRegex as escapeRe } from '../../../../utils/regexSearch.js';
 
 /**
  * The normalized, provider-independent business context every AI visibility provider works from.
@@ -94,7 +95,6 @@ export function computeProfileHash(profile) {
  * hold the documents.
  */
 const KIND_WORD = /^(hospitals?|clinics?|centres?|centers?|institutes?|agency|agencies|studios?|schools?|academy|college|labs?|laboratories|pharmacy|salon|spa|restaurant|cafe|hotel|store|shop|solutions|technologies|group|associates|dental|care|services)$/i;
-const escapeRe = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * Shorter names the same business is commonly called by, derived ONLY from names on record (never invented): the listing name with a

@@ -30,6 +30,7 @@ import { emitAgentEvent } from './agentEvents.js';
 import { AGENT_LLM_ERROR, AgentLlmError } from '../llm/agentLlm.js';
 import { costPlan, costControlsConfig, precheck, connectionNotes, requestThinking, selectTools, applySuggestFirst, utcDayStart } from '../costControls.js';
 import { trimToolResult, requestRefs } from '../tools/resultTrim.js';
+import { capabilityText } from '../capabilities.js';
 
 export const RUN_ERROR = Object.freeze({
   DISABLED: 'AGENT_RUNS_DISABLED',
@@ -90,6 +91,19 @@ export class AgentRunError extends Error {
   constructor(code, message, statusCode = 400, details = null) { super(message); this.name = 'AgentRunError'; this.code = code; this.statusCode = statusCode; this.details = details; }
 }
 
+/**
+ * A tool call the model WROTE AS TEXT (e.g. "<invoke_tool> name: summarize_dataset ...") instead of a real tool_use
+ * block. It is never a valid answer: it runs nothing and must never be shown to the owner as the reply.
+ */
+const TEXT_TOOL_CALL_RX = /<\/?\s*(invoke_tool|tool_call|tool_use|function_calls|invoke|antml:invoke)\b|^\s*name:\s*[a-z_]+\s*\n\s*arguments:/im;
+export const looksLikeTextToolCall = (text) => typeof text === 'string' && TEXT_TOOL_CALL_RX.test(text);
+/** The answer text with any written-out tool call removed (empty when nothing else was said). */
+export const stripTextToolCalls = (text) => (typeof text !== 'string' ? text : text
+  .replace(/<\s*(invoke_tool|tool_call|tool_use|function_calls|antml:invoke|invoke)\b[\s\S]*?(<\/\s*\1\s*>|$)/gi, '')
+  .replace(/^\s*name:\s*[a-z_]+\s*\n\s*arguments:.*$/gim, '')
+  .trim());
+const NO_ANSWER_TEXT = 'I could not finish this answer. Please ask again.';
+
 const trim = (s, max = PREVIEW_CHARS) => (typeof s === 'string' ? (s.length > max ? `${s.slice(0, max)}…[${s.length} chars]` : s) : null);
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 
@@ -109,6 +123,16 @@ async function defaultLoadProjectAndUser(projectId, userId) {
 /**
  * @param {object} deps all injectable for tests
  */
+/** The authorFix context a server caller passed (issue code + pages with their fix task ids), or null. */
+function cleanAuthorFix(fix) {
+  if (!fix || typeof fix.issueCode !== 'string' || !Array.isArray(fix.pages)) return null;
+  const pages = fix.pages
+    .filter((p) => p && typeof p.url === 'string' && /^https?:\/\//i.test(p.url) && /^[0-9a-f]{24}$/i.test(String(p.taskId)))
+    .slice(0, 50)
+    .map((p) => ({ url: p.url.slice(0, 2048), taskId: new mongoose.Types.ObjectId(String(p.taskId)) }));
+  return pages.length ? { issueCode: fix.issueCode.slice(0, 64), pages } : null;
+}
+
 export function createAgentRunner({
   Run = AgentRun,
   Step = AgentRunStep,
@@ -146,13 +170,14 @@ export function createAgentRunner({
   }
 
   // ── start ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-  async function startRun({ projectId, userId, planId = null, task, conversationId = null, weeklyTaskId = null }) {
+  async function startRun({ projectId, userId, planId = null, task, conversationId = null, weeklyTaskId = null, authorFix = null }) {
     if (!config.runsEnabled) throw new AgentRunError(RUN_ERROR.DISABLED, 'Agent runs are turned off.', 503);
     if (!llm.isAvailable()) throw new AgentRunError(RUN_ERROR.NOT_CONFIGURED, 'The AI provider is not configured.', 503);
     const kind = task?.kind;
     if (kind !== 'fix_issues' && kind !== 'custom') throw new AgentRunError(RUN_ERROR.INVALID_TASK, 'kind must be "fix_issues" or "custom".');
     const text = kind === 'custom' ? cleanCustomText(task.text, config.customTextMaxChars) : null;
-    if (kind === 'custom' && text.length < 5) throw new AgentRunError(RUN_ERROR.INVALID_TASK, 'A custom task needs a description (5-1000 characters).');
+    // Any message that is not blank is accepted: "Hi", "ok" and "yes" are normal chat messages (owner rule: every message works).
+    if (kind === 'custom' && !text) throw new AgentRunError(RUN_ERROR.INVALID_TASK, 'Type a message first (up to 1000 characters).');
     let maxProposals = config.defaultMaxProposals;
     if (task.maxProposals !== undefined && task.maxProposals !== null) {
       const n = Number(task.maxProposals);
@@ -183,10 +208,8 @@ export function createAgentRunner({
     const day = await counters.get('user_day', userId, now());
     if (totalTokens(day) >= config.dailyTokenCapPerUser) throw new AgentRunError(RUN_ERROR.DAILY_TOKEN_CAP, 'Today\'s agent usage limit is reached. Try again tomorrow.', 429);
 
-    const hourAgo = new Date(now().getTime() - 60 * 60 * 1000);
-    if (await Run.countDocuments({ userId: oid(userId), createdAt: { $gte: hourAgo } }) >= config.runStartsPerUserPerHour) {
-      throw new AgentRunError(RUN_ERROR.RATE_LIMITED, 'Too many agent runs started in the last hour. Try again later.', 429);
-    }
+    // No per-hour start limit (removed 2026-12-14, owner's call): the plan allowance, the daily token cap and the
+    // concurrency caps below still hold.
     if (await Run.countDocuments({ projectId: oid(projectId), status: { $in: ACTIVE_RUN_STATUSES } }) >= config.maxConcurrentPerProject) {
       throw new AgentRunError(RUN_ERROR.PROJECT_BUSY, `This project already has ${config.maxConcurrentPerProject} agent runs in progress. Wait for one to finish or cancel it.`, 409);
     }
@@ -217,7 +240,13 @@ export function createAgentRunner({
       previousTasks = (await Run.find(conversationFilter(projectId, String(chatId))).sort({ createdAt: -1 }).limit(5).select('task').lean().catch(() => []))
         .map((r) => r.task).filter(Boolean);
     }
-    const plan = cost ? costPlan({ kind, text }, cost.env, { previousTasks }) : null;
+    // "Fix with AI" (author & schema): the handoff passes the pages; a follow-up in that chat keeps them.
+    let fix = cleanAuthorFix(authorFix);
+    if (!fix && chatId) {
+      const earlier = await Run.findOne({ ...conversationFilter(projectId, String(chatId)), 'authorFix.pages.0': { $exists: true } }, { authorFix: 1 }).sort({ createdAt: -1 }).lean().catch(() => null);
+      fix = cleanAuthorFix(earlier?.authorFix);
+    }
+    const plan = cost ? costPlan({ kind, text, ...(fix ? { focus: 'author_fix' } : {}) }, cost.env, { previousTasks }) : null;
     // Step by step: "start with the first one only" / "do the next one" is one proposal, then the agent asks.
     if (plan?.oneItem) maxProposals = 1;
     const runModel = plan && !cost.keepModel ? plan.model : config.model;
@@ -232,6 +261,7 @@ export function createAgentRunner({
       projectId: oid(projectId), userId: oid(userId),
       // Weekly Tasks handoff only (server-side caller); never taken from a request body.
       weeklyTaskId: weeklyTaskId && /^[0-9a-f]{24}$/i.test(String(weeklyTaskId)) ? oid(weeklyTaskId) : null,
+      authorFix: fix,
       task: { kind, text: kind === 'custom' ? text : null, maxProposals },
       status: 'queued', model: runModel, promptVersion: AGENT_PROMPT_VERSION, limits,
       taskType: plan?.taskType ?? null, costPlan: plan ? { ...plan, model: runModel } : null,
@@ -257,7 +287,9 @@ export function createAgentRunner({
     try {
       const prior = await Run.find({ ...conversationFilter(claimed.projectId, cid), _id: { $ne: claimed._id }, createdAt: { $lt: claimed.createdAt } })
         .sort({ createdAt: -1 }).limit(20).select('task status finalSummary createdAt').lean();
-      return historyMessages(prior.reverse(), { customTextMaxChars: config.customTextMaxChars });
+      // An older answer that was only a written-out tool call must not teach the model to do it again.
+      const cleaned = prior.reverse().map((r) => (looksLikeTextToolCall(r.finalSummary) ? { ...r, finalSummary: stripTextToolCalls(r.finalSummary) || null } : r));
+      return historyMessages(cleaned, { customTextMaxChars: config.customTextMaxChars });
     } catch (e) {
       log('warn', 'agent_run_history_failed', { runId: String(claimed._id), message: e?.message });
       return [];
@@ -270,7 +302,7 @@ export function createAgentRunner({
     const claimed = await Run.findOneAndUpdate(
       { _id: oid(runId), status: 'queued' },
       { $set: { status: 'running', startedAt: t0, lease: { holder, until: new Date(t0.getTime() + config.leaseMs) } } },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean();
     if (!claimed) return; // cancelled before start, or another process took it
     const projectId = String(claimed.projectId); const userId = String(claimed.userId);
@@ -292,7 +324,7 @@ export function createAgentRunner({
         const doc = await Run.findOneAndUpdate(
           { _id: oid(runId), status: 'running', 'lease.holder': holder },
           { $set: { 'lease.until': new Date(now().getTime() + config.leaseMs) } },
-          { new: true, projection: { cancelRequested: 1 } },
+          { returnDocument: 'after', projection: { cancelRequested: 1 } },
         ).lean();
         if (!doc) abortWith(STOP.INTERRUPTED); // the run was closed elsewhere (recovery or cancel): stop working on it
         else if (doc.cancelRequested) abortWith(STOP.CANCELLED);
@@ -304,7 +336,7 @@ export function createAgentRunner({
     const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
     const visionUsage = { images: 0, estTokens: 0 }; // alt-text vision: images sent and their estimated input tokens
     let steps = 0; let toolCalls = 0; let stepIndex = 0;
-    const proposalIds = []; const draftIds = [];
+    const proposalIds = []; const draftIds = []; const suggestionIds = [];
     const runView = () => ({ _id: runId, projectId, status: 'running', counters: { steps, toolCalls, ...usage }, proposalIds });
 
     const saveStep = async (fields) => {
@@ -329,7 +361,7 @@ export function createAgentRunner({
         ...(extra.error ? { error: { code: String(extra.error.code).slice(0, 64), message: String(extra.error.message || '').slice(0, 500) } } : {}),
       };
       // Only the lease holder may close a running run (a recovered or cancelled-elsewhere run is never overwritten).
-      const done = await Run.findOneAndUpdate({ _id: oid(runId), status: 'running', 'lease.holder': holder }, { $set: set }, { new: true }).lean()
+      const done = await Run.findOneAndUpdate({ _id: oid(runId), status: 'running', 'lease.holder': holder }, { $set: set }, { returnDocument: 'after' }).lean()
         .catch((e) => { log('error', 'agent_run_finish_failed', { runId, message: e?.message }); return null; });
       if (done) emit('status', done);
       log('info', 'agent_run_finished', { runId, projectId, status, stopReason: reason, steps, toolCalls, tokens: totalTokens(usage) });
@@ -406,13 +438,16 @@ export function createAgentRunner({
           { type: 'text', text: taskMessage(claimed.task, { customTextMaxChars: config.customTextMaxChars, followUp: history.length > 0 }) },
           // The project's own address (server data, never model output): requests often name pages by path only.
           ...(plan && siteLine(ctx.project?.mainUrl) ? [{ type: 'text', text: siteLine(ctx.project.mainUrl) }] : []),
+          // What Odito can fix, generated from the capability registry (never hard-coded), and which of it this request's tools do.
+          ...(plan?.focus !== 'chat' ? [{ type: 'text', text: capabilityText(plan?.tools ?? null) }] : []),
           // Connection facts (server data): questions are answered from saved data even when a connection expired.
           ...(plan ? [{ type: 'text', text: connectionNotes(ctx) }] : []),
-          ...(plan?.taskType === 'simple' ? [{ type: 'text', text: BATCH_HINT }] : []),
+          ...(plan?.taskType === 'simple' && plan.focus !== 'chat' ? [{ type: 'text', text: BATCH_HINT }] : []),
         ] },
       ];
 
       let continuedAfterMaxTokens = false;
+      let retriedTextToolCall = false;
 
       for (;;) {
         const stop = await limitBeforeModelCall();
@@ -467,23 +502,35 @@ export function createAgentRunner({
         messages.push({ role: 'assistant', content });
 
         // Usage limits after the call: a run that has now used its budget stops before doing more work.
-        if (totalTokens(usage) >= (limits.runTokenBudget || config.runTokenBudget)) return await finish('limit_reached', STOP.TOKEN_BUDGET, { finalSummary: texts.join('\n') || undefined });
-        if (await dayTokens() >= (limits.dailyTokenCapPerUser || config.dailyTokenCapPerUser)) return await finish('limit_reached', STOP.DAILY_TOKEN_CAP, { finalSummary: texts.join('\n') || undefined });
+        if (totalTokens(usage) >= (limits.runTokenBudget || config.runTokenBudget)) return await finish('limit_reached', STOP.TOKEN_BUDGET, { finalSummary: stripTextToolCalls(texts.join('\n')) || undefined });
+        if (await dayTokens() >= (limits.dailyTokenCapPerUser || config.dailyTokenCapPerUser)) return await finish('limit_reached', STOP.DAILY_TOKEN_CAP, { finalSummary: stripTextToolCalls(texts.join('\n')) || undefined });
 
         const reason = response?.stop_reason;
         if (reason === 'end_turn' || reason === 'stop_sequence') {
-          return await finish('completed', STOP.END_TURN, { finalSummary: texts.join('\n') || null });
+          const said = texts.join('\n');
+          if (looksLikeTextToolCall(said)) {
+            // The model wrote a tool call as text instead of calling it. Ask once for a real call (or a plain answer).
+            if (!retriedTextToolCall) {
+              retriedTextToolCall = true;
+              log('warn', 'agent_text_tool_call', { runId, step: steps });
+              const names = [...sentTools].sort().join(', ') || 'none';
+              messages.push({ role: 'user', content: [{ type: 'text', text: `Your last message wrote a tool call as plain text, so nothing ran. Never write tool calls as text. To use a tool, call it with a real tool call. The only tools you have for this request are: ${names}. If none of them gives the answer, reply in plain words.` }] });
+              continue;
+            }
+            return await finish('completed', STOP.END_TURN, { finalSummary: stripTextToolCalls(said) || NO_ANSWER_TEXT });
+          }
+          return await finish('completed', STOP.END_TURN, { finalSummary: said || null });
         }
         if (reason === 'max_tokens') {
           // A cut-off tool_use cannot be run; plain text that was cut off may continue once.
-          if (toolUses.length || continuedAfterMaxTokens) return await finish('limit_reached', STOP.MAX_TOKENS, { finalSummary: texts.join('\n') || undefined });
+          if (toolUses.length || continuedAfterMaxTokens) return await finish('limit_reached', STOP.MAX_TOKENS, { finalSummary: stripTextToolCalls(texts.join('\n')) || undefined });
           continuedAfterMaxTokens = true;
           messages.push({ role: 'user', content: [{ type: 'text', text: 'Your last message was cut off. Continue briefly from where you stopped.' }] });
           continue;
         }
         if (reason === 'refusal') {
           await saveStep({ role: 'assistant', type: 'error', turn: steps, resultCode: 'MODEL_REFUSAL', isError: true, contentPreview: 'The model declined to continue.' });
-          return await finish('failed', STOP.REFUSAL, { error: { code: 'MODEL_REFUSAL', message: 'The model declined to continue this task.' }, finalSummary: texts.join('\n') || undefined });
+          return await finish('failed', STOP.REFUSAL, { error: { code: 'MODEL_REFUSAL', message: 'The model declined to continue this task.' }, finalSummary: stripTextToolCalls(texts.join('\n')) || undefined });
         }
         if (reason !== 'tool_use') {
           const unknown = String(reason || 'unknown').slice(0, 40);
@@ -517,7 +564,7 @@ export function createAgentRunner({
             role: 'user', type: 'tool_result', turn: steps, toolUseId: String(block.id).slice(0, 100), toolName: String(block.name).slice(0, 64),
             resultCode: result.code, isError: result.isError, contentPreview: trim(result.content), durationMs: Date.now() - started,
           });
-          if (!result.isError) collectOutputs(block.name, result.content, { proposalIds, draftIds, runId, projectId });
+          if (!result.isError) collectOutputs(block.name, result.content, { proposalIds, draftIds, suggestionIds, runId, projectId });
           // Alt-text vision: the named images themselves go back with read_page_seo's result (text first, then images).
           let toolContent = result.content;
           if (plan && vision && plan.focus === 'alt' && block.name === 'read_page_seo' && !result.isError) {
@@ -531,8 +578,8 @@ export function createAgentRunner({
           results.push({ type: 'tool_result', tool_use_id: block.id, content: toolContent, ...(result.isError ? { is_error: true } : {}) });
         }
         messages.push({ role: 'user', content: results });
-        if (proposalIds.length || draftIds.length) {
-          await Run.updateOne({ _id: oid(runId), 'lease.holder': holder }, { $addToSet: { proposalIds: { $each: proposalIds.map(oid) }, draftIds: { $each: draftIds.map(oid) } }, $set: { 'counters.steps': steps, 'counters.toolCalls': toolCalls } }).catch(() => {});
+        if (proposalIds.length || draftIds.length || suggestionIds.length) {
+          await Run.updateOne({ _id: oid(runId), 'lease.holder': holder }, { $addToSet: { proposalIds: { $each: proposalIds.map(oid) }, draftIds: { $each: draftIds.map(oid) } }, $set: { 'counters.steps': steps, 'counters.toolCalls': toolCalls, 'counters.suggestions': suggestionIds.length } }).catch(() => {});
         }
       }
     } catch (error) {
@@ -553,6 +600,7 @@ export function createAgentRunner({
         if (!acc.proposalIds.includes(parsed.changeId)) acc.proposalIds.push(parsed.changeId);
         emit('proposal', { _id: acc.runId, projectId: acc.projectId }, { changeId: parsed.changeId, tool, page: parsed.pageUrl, field: parsed.field });
       }
+      if (tool === 'suggest_change' && typeof parsed?.suggestionId === 'string' && /^[0-9a-f]{24}$/i.test(parsed.suggestionId) && !acc.suggestionIds.includes(parsed.suggestionId)) acc.suggestionIds.push(parsed.suggestionId);
       if (tool === 'draft_review_reply' && typeof parsed?.draftId === 'string' && /^[0-9a-f]{24}$/i.test(parsed.draftId) && !acc.draftIds.includes(parsed.draftId)) acc.draftIds.push(parsed.draftId);
     }
   }
@@ -567,7 +615,7 @@ export function createAgentRunner({
       const done = await Run.findOneAndUpdate(
         { _id: run._id, status: 'queued' },
         { $set: { status: 'cancelled', stopReason: STOP.CANCELLED, cancelRequested: true, finishedAt: at, expiresAt: runExpiry(at) } },
-        { new: true },
+        { returnDocument: 'after' },
       ).lean();
       if (done) { emit('status', done); return { outcome: 'cancelled', run: done }; }
       return cancel({ projectId, runId }); // it just started: cancel the running run instead
@@ -604,7 +652,7 @@ export function createAgentRunner({
       const done = await Run.findOneAndUpdate(filter, { $set: {
         status: 'interrupted', stopReason: STOP.INTERRUPTED, finishedAt: t, expiresAt: runExpiry(t), lease: { holder: null, until: null },
         error: { code: 'RUN_INTERRUPTED', message: 'The run was interrupted (server restart or crash) and did not finish. Its proposals so far are kept; start a new run to continue.' },
-      } }, { new: true }).lean();
+      } }, { returnDocument: 'after' }).lean();
       if (done) { count += 1; emit('status', done); log('warn', 'agent_run_interrupted', { runId: String(done._id), projectId: String(done.projectId) }); }
     }
     return count;

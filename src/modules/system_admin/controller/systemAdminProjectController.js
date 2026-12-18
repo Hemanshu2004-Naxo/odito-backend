@@ -175,6 +175,10 @@ const permanentlyDeleteProject = async (req, res) => {
       return res.status(400).json(ResponseUtil.error('Project must be in trash before it can be permanently deleted', 400));
     }
 
+    if (result.purgeIncomplete) {
+      return res.status(503).json(ResponseUtil.error('Some of this project\'s data could not be removed yet. It stays in the trash and the daily purge will retry.', 503));
+    }
+
     LoggerUtil.info('System Admin permanently deleted project', { adminId: req.user._id, projectId: id });
     return res.status(200).json(ResponseUtil.success(result, 'Project permanently deleted'));
   } catch (error) {

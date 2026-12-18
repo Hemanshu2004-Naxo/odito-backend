@@ -116,7 +116,7 @@ export async function recordPublished(doc, externalPostId, { now = new Date() } 
     const updated = await SocialPublication.findOneAndUpdate(
       { _id: doc._id, status: { $ne: 'published' } },
       { $set: { status: 'published', externalPostId, publishedAt: now, ...PUBLISHED_RESET } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!updated) {
       LoggerUtil.service('SocialPublishing', 'record_published', 'not_updated', { publicationId: String(doc._id) });
@@ -131,7 +131,7 @@ export async function recordPublished(doc, externalPostId, { now = new Date() } 
     const updated = await SocialPublication.findOneAndUpdate(
       { _id: doc._id, status: { $ne: 'published' } },
       { $set: { status: 'failed', failedAt: now, failureCode: 'DUPLICATE_EXTERNAL_POST', failureRetryable: false, failureReason: 'Meta returned a post that is already recorded for another Odito post, so this one was not marked published.', outcomeUnknown: false, publishingStartedAt: null, lockedBy: null } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     return { publication: updated, duplicate: true };
   }
@@ -156,7 +156,7 @@ export async function attachPermalink(doc, account) {
     const updated = await SocialPublication.findOneAndUpdate(
       { _id: doc._id, status: 'published', externalPostId: doc.externalPostId, permalink: null },
       { $set: { permalink } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     LoggerUtil.info('[SOCIAL_PERMALINK] Stored', { publicationId: String(doc._id), platform: doc.platform });
     return updated || doc;
@@ -230,7 +230,7 @@ export async function settleFailure(doc, error, { now = new Date(), config = get
   const updated = await SocialPublication.findOneAndUpdate(
     { _id: doc._id, status: 'publishing', lockedBy: doc.lockedBy },
     { $set: set },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!updated) {
     LoggerUtil.service('SocialPublishing', 'settle_failure', 'lock_lost', { publicationId: String(doc._id), code: error?.code });
@@ -259,7 +259,7 @@ export async function applyNotPublished(doc, guard, { now = new Date(), config =
   const updated = await SocialPublication.findOneAndUpdate(
     { _id: doc._id, ...guard },
     { $set: { ...set, outcomeUnknown: false, publishingStartedAt: null, lockedBy: null, reconcileCheckedAt: null } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   return { publication: updated, retryScheduled: !!updated && retry };
 }
@@ -287,7 +287,7 @@ export async function quarantineUnknown(doc, guard, reasonCode, { now = new Date
         nextRetryAt: null,
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   );
 }
 

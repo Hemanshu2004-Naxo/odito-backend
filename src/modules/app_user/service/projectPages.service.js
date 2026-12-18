@@ -1,6 +1,7 @@
 import { NotFoundError, AccessDeniedError } from '../../../utils/ErrorUtil.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import mongoose from 'mongoose';
+import { literalSearchCondition } from '../../../utils/regexSearch.js';
 
 /**
  * Project Pages Service
@@ -32,10 +33,11 @@ export class ProjectPagesService {
     const queryObj = { projectId: projectIdObj };
 
     // Add search filter
-    if (search) {
+    const searchCondition = literalSearchCondition(search);
+    if (searchCondition) {
       queryObj.$or = [
-        { url: { $regex: search, $options: 'i' } },
-        { title: { $regex: search, $options: 'i' } }
+        { url: searchCondition },
+        { title: searchCondition }
       ];
     }
 

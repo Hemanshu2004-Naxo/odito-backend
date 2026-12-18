@@ -5,6 +5,7 @@
  * its SSRF-safe fetcher, this side only refuses non-public URLs early.
  */
 import axios from 'axios';
+import { workerAuthHeaders } from '../../../middleware/workerAuth.js';
 import { checkPublicWebsiteUrl } from '../../../utils/publicWebsiteUrl.js';
 
 const REQUEST_TIMEOUT_MS = 90_000; // page (25 s) + up to 3 checks (25 s each) on the worker
@@ -32,7 +33,7 @@ export async function fetchPageStructure({ url, checkUrls = [], bypassCache = tr
   let res;
   try {
     res = await post(`${workerUrl}/api/page-structure-signals`, { url, check_urls: checks, bypass_cache: bypassCache },
-      { timeout: REQUEST_TIMEOUT_MS, headers: { 'Content-Type': 'application/json' } });
+      { timeout: REQUEST_TIMEOUT_MS, headers: { 'Content-Type': 'application/json', ...workerAuthHeaders() } });
   } catch (err) {
     throw new PageStructureError('WORKER_UNAVAILABLE', `Page analysis failed: ${err.message}`);
   }

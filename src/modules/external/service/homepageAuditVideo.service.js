@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import HomepageAudit from '../model/HomepageAudit.js';
 import Job from '../../jobs/model/Job.js';
 import { JOB_TYPES, JOB_TYPE_CONFIG } from '../../jobs/constants/jobTypes.js';
+import { videoLinks } from '../../../utils/signedAccess.js';
 
 /**
  * Homepage Audit Video Service
@@ -45,7 +46,7 @@ export class HomepageAuditVideoService {
       return {
         existing: true,
         status: 'RENDERED',
-        videoUrl: audit.video.videoUrl,
+        ...videoLinks(audit.video.videoUrl),
         jobId: audit.video.jobId
       };
     }
@@ -127,7 +128,7 @@ export class HomepageAuditVideoService {
     return {
       status: video.status || null,
       jobId: video.jobId || null,
-      videoUrl: video.videoUrl || null,
+      ...videoLinks(video.videoUrl),
       generatedAt: video.generatedAt || null
     };
   }

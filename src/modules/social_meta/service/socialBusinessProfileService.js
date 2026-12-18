@@ -328,7 +328,7 @@ async function upsertProfile(projectId, update) {
       return await SocialBusinessProfile.findOneAndUpdate(
         { project_id: projectId },
         update,
-        { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+        { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true },
       ).lean();
     } catch (error) {
       if (error?.code === 11000 && attempt === 0) continue;
@@ -387,7 +387,7 @@ export async function clearBrandLogo(projectId, userId) {
   const doc = await SocialBusinessProfile.findOneAndUpdate(
     { project_id: projectId },
     { $set: { 'brand.logo': { url: null, storageKey: null, mimeType: null, width: null, height: null, size: null, updatedAt: null }, updatedBy: userId } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   return doc ? { success: true, profile: toEditableProfile(doc), previousStorageKey: previous.brand.logo.storageKey || null } : projectMissing();
 }

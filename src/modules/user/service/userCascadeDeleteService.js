@@ -212,7 +212,7 @@ export async function deleteUserCascade(userId) {
   const claimedUser = await User.findOneAndUpdate(
     { _id: userIdObj, isActive: true },
     { $set: { isActive: false } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!claimedUser) {
     const error = new Error('Account deletion is already in progress, or the account no longer exists.');

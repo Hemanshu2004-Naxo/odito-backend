@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { literalSearchCondition } from '../../../utils/regexSearch.js';
 
 /**
  * Google Ads Keyword Model
@@ -179,7 +180,8 @@ googleAdsKeywordSchema.statics.getProjectKeywords = async function (projectId, c
   if (campaignId) query.campaign_id = campaignId;
   if (matchType) query.match_type = matchType;
   if (status) query.status = status;
-  if (search) query.keyword_text = { $regex: search, $options: 'i' };
+  const searchCondition = literalSearchCondition(search);
+  if (searchCondition) query.keyword_text = searchCondition;
   // Phase 2 (Enterprise Historical Sync): same optional interval-overlap
   // filter as GoogleAdsSearchTerm.getProjectSearchTerms - see that
   // function's doc comment for why this is "captured within range", not a

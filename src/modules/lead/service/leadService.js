@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import Lead, { LEAD_STATUSES, LEAD_PRIORITIES } from '../model/Lead.js';
 import { NotFoundError, ValidationError } from '../../../utils/ErrorUtil.js';
+import { escapeRegex } from '../../../utils/regexSearch.js';
 
 /**
  * Lead Service — business logic + MongoDB access for the Lead domain.
@@ -42,10 +43,6 @@ function pick(source, keys) {
     if (source[key] !== undefined) out[key] = source[key];
   }
   return out;
-}
-
-function escapeRegex(str) {
-  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function assertValidStatus(status) {
@@ -226,7 +223,7 @@ async function updateLead(leadId, { updates = {}, note, userId } = {}) {
   const lead = await Lead.findOneAndUpdate(
     { _id: lid, isDeleted: { $ne: true } },
     mongoUpdate,
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   );
   if (!lead) throw new NotFoundError('Lead not found');
   return lead;
@@ -239,7 +236,7 @@ async function deleteLead(leadId) {
   const lead = await Lead.findOneAndUpdate(
     { _id: lid, isDeleted: { $ne: true } },
     { $set: { isDeleted: true, deletedAt: new Date() } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!lead) throw new NotFoundError('Lead not found');
   return lead;

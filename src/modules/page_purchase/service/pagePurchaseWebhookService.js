@@ -50,7 +50,7 @@ export async function handlePagePurchaseCompleted(session, eventId) {
   const updated = await PagePurchase.findOneAndUpdate(
     { stripeSessionId: session.id, status: 'pending' },
     { $set: { status: newStatus, paymentIntentId: session.payment_intent || null, hostedInvoiceUrl, invoicePdfUrl } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   let firstTimeSettled = Boolean(updated);

@@ -49,8 +49,9 @@ class ContextExtractor {
         page_url: pageUrl,
       }),
       db.collection('seo_page_data').findOne({
+        // seo_page_data stores the address as `url` (unique index {projectId, url}).
         projectId: projectObjectId,
-        page_url: pageUrl,
+        url: pageUrl,
       }),
     ]);
 
@@ -126,8 +127,9 @@ class ContextExtractor {
         page_url: sampleUrls[0],
       }),
       db.collection('seo_page_data').findOne({
+        // seo_page_data stores the address as `url` (unique index {projectId, url}).
         projectId: projectObjectId,
-        page_url: sampleUrls[0],
+        url: sampleUrls[0],
       }),
     ]);
 
@@ -331,11 +333,15 @@ class ContextExtractor {
     // Fallback/enrich from seo_page_data (on-page analysis results)
     if (pageData) {
       if (context.wordCount === 0) {
-        context.wordCount = pageData.word_count || 0;
+        // The crawler writes it under content.word_count; word_count is the older/fixture shape.
+        context.wordCount = pageData.content?.word_count || pageData.word_count || 0;
       }
       // page_data may have title, h1, meta info useful for context
-      if (context.pageType === 'Unknown' && pageData.page_type) {
-        context.pageType = pageData.page_type;
+      // page_type is a string from the crawler; some writers/fixtures store
+      // { name } (same tolerance as IssueContextEngine / schemaVerification).
+      const pageTypeName = typeof pageData.page_type === 'string' ? pageData.page_type : pageData.page_type?.name;
+      if (context.pageType === 'Unknown' && typeof pageTypeName === 'string' && pageTypeName) {
+        context.pageType = pageTypeName;
       }
     }
 
@@ -351,6 +357,19 @@ class ContextExtractor {
       // Fallback word count from summary
       if (context.wordCount === 0) {
         context.wordCount = pageSummary.word_count || 0;
+      }
+    }
+
+    // seo_page_data carries the crawler's own detection (framework key such
+    // as 'wordpress' / 'nextjs' / 'wix', cms name such as 'WordPress'); use it
+    // when the summary-based detection above found nothing.
+    if (pageData) {
+      if (context.framework === 'unknown' && typeof pageData.framework === 'string'
+          && pageData.framework && pageData.framework !== 'generic') {
+        context.framework = pageData.framework.toLowerCase();
+      }
+      if (!context.cms && typeof pageData.cms === 'string' && pageData.cms) {
+        context.cms = pageData.cms.toLowerCase();
       }
     }
 

@@ -6,6 +6,7 @@ import PagePurchase from '../../page_purchase/model/PagePurchase.js';
 import CreditPurchase from '../../credit_purchase/model/CreditPurchase.js';
 import SystemAdminAuditLog from '../../subscription/model/SystemAdminAuditLog.js';
 import { summarizeQuota } from '../../../utils/creditService.js';
+import { literalSearchPattern } from '../../../utils/regexSearch.js';
 
 // roleId -> name. Duplicates the same tiny map already hand-kept in
 // authController.js (getRoleName) — that one is private to the auth module,
@@ -108,10 +109,11 @@ const listUsers = async ({ page, limit, search, role, subscriptionStatus, emailV
 
   if (search && String(search).trim()) {
     const term = String(search).trim();
+    const termRx = literalSearchPattern(term);
     query.$or = [
-      { firstName: { $regex: term, $options: 'i' } },
-      { lastName: { $regex: term, $options: 'i' } },
-      { email: { $regex: term, $options: 'i' } },
+      { firstName: { $regex: termRx, $options: 'i' } },
+      { lastName: { $regex: termRx, $options: 'i' } },
+      { email: { $regex: termRx, $options: 'i' } },
     ];
   }
 

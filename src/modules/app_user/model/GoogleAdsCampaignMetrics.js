@@ -138,6 +138,29 @@ googleAdsCampaignMetricsSchema.statics.getCampaignSeries = async function (proje
 };
 
 /**
+ * Bulk version of getCampaignSeries: ONE query for every requested campaign instead of one per campaign.
+ * Rows come back in the same per-campaign order getCampaignSeries uses (date ascending), served by the
+ * { project_id, campaign_id, date } unique index.
+ * @param {string[]} fields - projection; pass only what the caller reads (campaign_id is always added).
+ * @returns {Promise<Map<string, object[]>>} campaign_id -> rows; a campaign with no rows has no entry.
+ */
+googleAdsCampaignMetricsSchema.statics.getBulkCampaignSeries = async function (projectId, campaignIds, startDate, endDate, fields = []) {
+  const map = new Map();
+  if (!campaignIds.length) return map;
+  const projection = fields.length ? { _id: 0, campaign_id: 1, ...Object.fromEntries(fields.map((f) => [f, 1])) } : undefined;
+  const rows = await this.find({
+    project_id: new mongoose.Types.ObjectId(projectId),
+    campaign_id: { $in: campaignIds },
+    date: { $gte: startDate, $lte: endDate }
+  }, projection).sort({ campaign_id: 1, date: 1 }).lean();
+  for (const row of rows) {
+    if (!map.has(row.campaign_id)) map.set(row.campaign_id, []);
+    map.get(row.campaign_id).push(row);
+  }
+  return map;
+};
+
+/**
  * Single-campaign totals for a date range — same sum-then-derive-rates
  * approach as getAccountAggregate, scoped to one campaign_id. Backs the
  * Campaign Details endpoint's metrics summary.
@@ -294,6 +317,44 @@ googleAdsCampaignMetricsSchema.statics.getAccountAggregate = async function (pro
     costPerConversion: totals.conversions > 0 ? totals.cost / totals.conversions : 0,
     roas: totals.cost > 0 ? totals.conversions_value / totals.cost : 0
   };
+};
+
+/**
+ * getAccountAggregate for many date ranges in ONE aggregation (was one aggregation per range): the outer $match reads
+ * the whole span once through the { project_id, google_ads_customer_id, date } index, then one $facet branch per range
+ * applies the same row-level $sum as getAccountAggregate. Returns, in `ranges` order, the getAccountAggregate shape
+ * without campaignCount (no caller of this needs it).
+ * @param {{ startDate: Date, endDate: Date }[]} ranges
+ */
+googleAdsCampaignMetricsSchema.statics.getAccountAggregatesForRanges = async function (projectId, customerId, ranges) {
+  if (!ranges.length) return [];
+  const minStart = new Date(Math.min(...ranges.map((r) => r.startDate.getTime())));
+  const maxEnd = new Date(Math.max(...ranges.map((r) => r.endDate.getTime())));
+  const sums = {
+    impressions: { $sum: '$impressions' }, clicks: { $sum: '$clicks' }, cost_micros: { $sum: '$cost_micros' },
+    cost: { $sum: '$cost' }, conversions: { $sum: '$conversions' }, conversions_value: { $sum: '$conversions_value' }
+  };
+  const [facets] = await this.aggregate([
+    { $match: { project_id: new mongoose.Types.ObjectId(projectId), google_ads_customer_id: customerId, date: { $gte: minStart, $lte: maxEnd } } },
+    { $project: { _id: 0, date: 1, impressions: 1, clicks: 1, cost_micros: 1, cost: 1, conversions: 1, conversions_value: 1 } },
+    { $facet: Object.fromEntries(ranges.map((r, i) => [`r${i}`, [{ $match: { date: { $gte: r.startDate, $lte: r.endDate } } }, { $group: { _id: null, ...sums } }]])) }
+  ]);
+  return ranges.map((_, i) => {
+    const totals = facets?.[`r${i}`]?.[0] || { impressions: 0, clicks: 0, cost_micros: 0, cost: 0, conversions: 0, conversions_value: 0 };
+    return {
+      impressions: totals.impressions,
+      clicks: totals.clicks,
+      costMicros: totals.cost_micros,
+      cost: totals.cost,
+      conversions: totals.conversions,
+      conversionsValue: totals.conversions_value,
+      ctr: totals.impressions > 0 ? (totals.clicks / totals.impressions) * 100 : 0,
+      avgCpc: totals.clicks > 0 ? totals.cost / totals.clicks : 0,
+      conversionRate: totals.clicks > 0 ? (totals.conversions / totals.clicks) * 100 : 0,
+      costPerConversion: totals.conversions > 0 ? totals.cost / totals.conversions : 0,
+      roas: totals.cost > 0 ? totals.conversions_value / totals.cost : 0
+    };
+  });
 };
 
 /**

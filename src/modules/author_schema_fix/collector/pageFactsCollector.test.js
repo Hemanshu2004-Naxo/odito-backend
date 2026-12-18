@@ -105,3 +105,9 @@ test('no edit rights (403) or a revoked login (401) asks the user to reconnect',
   await assert.rejects(collectPageFacts({ connection: {}, postId: 1 }, { bridge: { ...fakeBridge(), readPageFacts: async () => { throw other; } } }),
     (e) => e === other);
 });
+
+test('a reading without microdata/RDFa detection (outdated Python worker) is refused, never planned with a gap', () => {
+  const old = { ...rendered, signals: { ...rendered.signals } };
+  delete old.signals.inline_schema;
+  assert.throws(() => mergeFacts({ wordpress, rendered: old }), (e) => e instanceof PageFactsError && e.code === 'ANALYZER_OUTDATED');
+});

@@ -1,0 +1,183 @@
+/**
+ * Author & Schema Auto-Fix in the AI Agent ("Fix with AI" on the On-Page list). The agent only orchestrates and
+ * explains: these tools start the existing preview (fixPlanService through fixTasks.startTaskPreview) and read the
+ * existing plan. Approve, apply, check again and roll back are the owner's clicks on the fix card in the chat, which
+ * call the existing /tasks/:taskId/author-schema-fix routes. No tool here writes to WordPress.
+ *
+ * Which pages: only the pages this chat was opened for (AgentRun.authorFix, written by the server at handoff). The model
+ * names a page by URL; a URL outside that list is refused. Task ids never come from the model.
+ */
+
+import { ToolRefusal } from '../refusal.js';
+
+const S = (maxLength, extra = {}) => ({ type: 'string', maxLength, ...extra });
+const obj = (properties, required = []) => ({ type: 'object', additionalProperties: false, properties, required });
+
+const ISSUE_LABELS = Object.freeze({
+  invalid_schema_type: 'Invalid schema type', article_schema: 'Article schema', author_name_bio: 'Author name and bio',
+  person_schema_linked: 'Author expertise in schema', author_photo: 'Author photo', multiple_h1_tags: 'Multiple H1 headings',
+  heading_hierarchy_skipped: 'Skipped heading levels',
+});
+const FIELD_WORDS = Object.freeze({
+  display_name: 'real name', description: 'short bio', odito_job_title: 'job title', odito_knows_about: 'topics',
+  odito_same_as: 'profile links', odito_works_for_site: 'whether they work for this site', odito_avatar_id: 'photo', avatar: 'photo',
+});
+
+const norm = (u) => String(u || '').trim().replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase();
+const clip = (s, n = 300) => (typeof s === 'string' ? (s.length > n ? `${s.slice(0, n - 1)}…` : s) : null);
+
+const refuse = (code, message) => new ToolRefusal(code, message);
+/** A fix-service refusal (PAGE_NOT_ON_SITE, POST_NOT_FOUND, a job already running, a reconnect...) as the model sees it. */
+const asRefusal = (error) => (typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{2,40}$/.test(error.code)
+  ? refuse(error.code, String(error.message || '').slice(0, 300)) : error);
+
+/**
+ * The compact view of a plan the model explains, one level deep like every tool result. Reasons, steps, schema notes,
+ * result messages and errors may quote site data (author names, headings): they are joined strings, wrapped as site text.
+ */
+export function summarizePlan(plan) {
+  if (!plan) return { status: 'none', page_status: 'pending', page_status_reason: null, change_count: 0, issues: [], results: [] };
+  const issues = (plan.issues || []).map((i) => {
+    const ops = i.ops || [];
+    const needs = [...new Set(ops.filter((o) => o.op === 'author_meta.request').flatMap((o) => o.fields || []).map((f) => FIELD_WORDS[f] || f))];
+    return {
+      issue: ISSUE_LABELS[i.key] || i.key,
+      status: i.status,
+      reasons: clip((i.reasons || []).slice(0, 3).join(' | '), 600),
+      needs_from_owner: needs,
+      manual_steps: clip(ops.filter((o) => o.op === 'manual.instruction').slice(0, 3).map((o) => o.text).join(' | '), 900),
+      offers_author_box: ops.some((o) => o.op === 'author_box.enable_offer'),
+      heading_changes: ops.filter((o) => ['heading.retag', 'builder.heading_level'].includes(o.op)).length,
+      schema_changes: clip(ops.filter((o) => ['jsonld.set_type', 'jsonld.remove_node', 'schema_evidence.update'].includes(o.op))
+        .map((o) => o.reason || o.op).join(' | '), 600),
+    };
+  });
+  return {
+    status: plan.status,
+    // The page's one status (fixPlanService.pageStatusOf): the same value the fix card's badge shows.
+    page_status: plan.pageStatus || 'pending',
+    page_status_reason: clip(plan.pageStatusReason, 300),
+    change_count: plan.changeCount || 0,
+    approval_required: !!plan.approval?.required,
+    approval_reasons: (plan.approval?.reasons || []).slice(0, 3).map((r) => clip(r)),
+    heading_changes_total: plan.outline?.changes || 0,
+    issues,
+    results: (plan.results || []).map((r) => ({ issue: ISSUE_LABELS[r.issueKey] || r.issueKey, status: r.status, message: clip(r.message, 300), rolled_back_automatically: !!r.autoRolledBack })),
+    step: plan.job ? { kind: plan.job.kind, state: plan.job.state } : null,
+    step_error: plan.job?.error ? clip(plan.job.error.message, 300) : null,
+  };
+}
+
+const OUTPUT_FIELDS = ['page_url', 'issue', 'pages_in_this_fix', 'pages', 'pages_summary', 'note', 'status', 'page_status', 'page_status_reason', 'change_count', 'approval_required', 'approval_reasons', 'heading_changes_total', 'issues', 'results', 'step', 'step_error'];
+const SITE_TEXT = ['page_status_reason', 'issues[].reasons', 'issues[].manual_steps', 'issues[].schema_changes', 'results[].message', 'approval_reasons[]', 'step_error'];
+
+export function createAuthorFixTools(deps = {}) {
+  const d = {
+    loadFix: deps.loadFix || (async (ctx) => {
+      const { default: AgentRun } = await import('../../model/AgentRun.js');
+      const run = await AgentRun.findById(ctx.runId, { authorFix: 1, conversationId: 1, projectId: 1 }).lean();
+      if (run?.authorFix?.pages?.length) return run.authorFix;
+      if (!run) return null;
+      const earlier = await AgentRun.findOne({ projectId: run.projectId, conversationId: run.conversationId ?? run._id, 'authorFix.pages.0': { $exists: true } }, { authorFix: 1 }).sort({ createdAt: -1 }).lean();
+      return earlier?.authorFix || null;
+    }),
+    loadTask: deps.loadTask || (async (ctx, taskId) => {
+      const { default: Task } = await import('../../../tasks/model/Task.js');
+      return Task.findOne({ _id: taskId, projectId: ctx.projectId, isDeleted: { $ne: true } });
+    }),
+    startPreview: deps.startPreview || (async (task, ctx) => (await import('../../../author_schema_fix/service/fixTasks.js')).startTaskPreview(task, { userId: ctx.userId })),
+    latestPlan: deps.latestPlan || (async (task) => (await import('../../../author_schema_fix/service/fixPlanService.js')).latestPlan({ projectId: task.projectId, taskId: task._id })),
+    previewWaitMs: deps.previewWaitMs ?? 150_000,
+  };
+  // Batched reads for the page overview (one query each instead of two per page). A caller that injects its own
+  // per-page loadTask / latestPlan (tests) keeps the per-page path, so the injected behaviour is what runs.
+  const loadTasks = deps.loadTasks || (deps.loadTask ? null : async (ctx, taskIds) => {
+    const { default: Task } = await import('../../../tasks/model/Task.js');
+    const tasks = await Task.find({ _id: { $in: taskIds }, projectId: ctx.projectId, isDeleted: { $ne: true } }).select('_id projectId').lean();
+    return new Map(tasks.map((t) => [String(t._id), t]));
+  });
+  const pageStatuses = deps.pageStatuses || (deps.latestPlan ? null : async (projectId, taskIds) => (await import('../../../author_schema_fix/service/fixPlanService.js')).latestPageStatuses({ projectId, taskIds }));
+
+  /**
+   * Every page of this fix with its status, from the same plans the fix cards read: the model counts "pages left"
+   * from this, never from memory. pages: "url: status" lines; pages_summary: the counts per status.
+   */
+  async function overviewOf(ctx, fix) {
+    const lines = [];
+    const counts = {};
+    const taskIds = [...new Set(fix.pages.map((p) => String(p.taskId)))];
+    const taskById = loadTasks && taskIds.length ? await loadTasks(ctx, taskIds) : null;
+    const found = taskById ? [...taskById.values()] : [];
+    const statusById = taskById && pageStatuses ? (found.length ? await pageStatuses(found[0].projectId, found.map((t) => t._id)) : new Map()) : null;
+    for (const p of fix.pages) {
+      let status;
+      if (statusById) {
+        const task = taskById.get(String(p.taskId));
+        status = task ? statusById.get(String(task._id)) || 'pending' : 'pending';
+      } else {
+        // eslint-disable-next-line no-await-in-loop
+        const task = taskById ? (taskById.get(String(p.taskId)) ?? null) : await d.loadTask(ctx, p.taskId);
+        // eslint-disable-next-line no-await-in-loop
+        status = task ? (await d.latestPlan(task))?.pageStatus || 'pending' : 'pending';
+      }
+      counts[status] = (counts[status] || 0) + 1;
+      lines.push(`${p.url}: ${status}`);
+    }
+    return { pages: lines.join(' | '), pages_summary: Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(', ') };
+  }
+
+  async function pageOf(ctx, pageUrl) {
+    const fix = await d.loadFix(ctx);
+    if (!fix?.pages?.length) throw refuse('NOT_AN_AUTHOR_FIX_CHAT', 'This chat was not opened from "Fix with AI" on an author & schema issue, so there is no fix to preview here.');
+    const page = pageUrl ? fix.pages.find((p) => norm(p.url) === norm(pageUrl)) : fix.pages[0];
+    if (!page) throw refuse('PAGE_NOT_IN_THIS_FIX', `Only these pages are part of this fix: ${fix.pages.map((p) => p.url).join(', ')}`);
+    const task = await d.loadTask(ctx, page.taskId);
+    if (!task) throw refuse('TASK_NOT_FOUND', 'The fix task for this page no longer exists. Open the issue again from the On-Page list.');
+    return { fix, page, task };
+  }
+
+  const preview = {
+    name: 'author_fix_preview',
+    description: 'Starts the Author & Schema fix preview for one page of this chat: Odito uses the page data it already has (it crawls only a page it has never crawled), reads its WordPress facts and plans the exact changes (heading levels, schema, author fields). It waits for the plan (about a minute) and returns a short summary to explain. It never changes the site: the owner approves and applies in the fix card. page_status is the page\'s one status, the same the fix card shows: ready = concrete changes wait for approval; no_changes = nothing to change (say so, never "ready to apply"); needs_input = the owner must add author details first; manual = only a manual step in WordPress or the theme fixes it (give the steps; Odito changes nothing). pages lists every page of this fix with its status: count the pages left (pending) from it. Pass page_url, or leave it out for the first page.',
+    kind: 'read',
+    risk: 'low',
+    requires: ['wordpress'],
+    inputSchema: obj({ page_url: S(2048, { description: 'One of the pages this chat is about' }) }),
+    outputFields: OUTPUT_FIELDS,
+    siteTextFields: SITE_TEXT,
+    maxResultChars: 8000,
+    async handler(ctx, input) {
+      const { fix, page, task } = await pageOf(ctx, input.page_url);
+      let run;
+      try { ({ run } = await d.startPreview(task, ctx)); } catch (error) { throw asRefusal(error); }
+      let timedOut = false;
+      await Promise.race([
+        Promise.resolve().then(run),
+        new Promise((resolve) => { setTimeout(() => { timedOut = true; resolve(); }, d.previewWaitMs).unref?.(); }),
+      ]);
+      const plan = summarizePlan(await d.latestPlan(task));
+      const note = timedOut && plan.status === 'planning' ? 'The plan is still being made. The fix card shows it when it is ready.' : null;
+      return { page_url: page.url, issue: ISSUE_LABELS[fix.issueCode] || fix.issueCode, pages_in_this_fix: fix.pages.length, ...(await overviewOf(ctx, fix)), note, ...plan };
+    },
+  };
+
+  const status = {
+    name: 'author_fix_status',
+    description: 'Reads where the Author & Schema fix of one page of this chat stands: the newest plan, what the owner approved and applied (apply confirms each change by reading the live page back; no crawl runs afterwards) and any rollback. Use it when the owner says they approved, saved the author profile or rolled back. It never changes anything and never starts a crawl. page_status and pages mean the same as in author_fix_preview.',
+    kind: 'read',
+    risk: 'low',
+    requires: ['wordpress'],
+    inputSchema: obj({ page_url: S(2048, { description: 'One of the pages this chat is about' }) }),
+    outputFields: OUTPUT_FIELDS,
+    siteTextFields: SITE_TEXT,
+    maxResultChars: 8000,
+    async handler(ctx, input) {
+      const { fix, page, task } = await pageOf(ctx, input.page_url);
+      return { page_url: page.url, issue: ISSUE_LABELS[fix.issueCode] || fix.issueCode, pages_in_this_fix: fix.pages.length, ...(await overviewOf(ctx, fix)), note: null, ...summarizePlan(await d.latestPlan(task)) };
+    },
+  };
+
+  return [preview, status];
+}
+
+export default createAuthorFixTools;

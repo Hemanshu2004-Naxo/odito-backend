@@ -72,7 +72,7 @@ describe('questions are never blocked (run 6b10050858567b18ca5bd954 was blocked 
     ['show me my backlinks', 'data', null],
     ['What is the meta title of /about?', 'title', null],
     ['Which images have no alt text?', 'alt', null],
-    ['hello', 'general', null],
+    ['hello', 'chat', null],
     ['Run a full SEO audit of my website', 'general', null],
     ['ok now my search console data', 'data', 'searchConsole'],
     ['how are my google reviews', 'reviews', null],
@@ -165,6 +165,28 @@ describe('costPlan: model, thinking, caps and tools per task type', () => {
     assert.equal(costControlsConfig({ DAILY_CLAUDE_BUDGET_USD: '0' }).dailyBudgetUsd, 0);
     assert.equal(costControlsConfig({ DAILY_CLAUDE_BUDGET_USD: 'lots' }).dailyBudgetUsd, 2);
     assert.equal(costControlsConfig({ AGENT_COST_CONTROLS_ENABLED: 'false' }).enabled, false);
+  });
+  test('small talk ("Hi", "Hlii", "thanks") is a one-call chat: simple, no tools, writes nothing, never blocked', () => {
+    for (const q of ['Hi', 'hii', 'Hlii', 'Hiii!', 'hello', 'Helo odito', 'hey there', 'Good morning!', 'Thanks', 'thank you so much 🙏', 'ok thanks', 'bye', 'Hi, how are you?', 'what can you do?', 'Who are you']) {
+      const p = costPlan(custom(q), {});
+      assert.deepEqual([p.focus, p.taskType, p.writes, p.tools], ['chat', 'simple', false, []], q);
+      assert.equal(precheck(p, { connections: {} }), null, q);
+    }
+    // A real topic, or an answer to the agent's own question ("Shall I do the next one?"), is never small talk.
+    for (const q of ['Hi, fix the alt text on /about', 'hello how is my traffic', 'hey which pages lost clicks', 'ok', 'yes', 'Yes please', 'next', 'help']) {
+      assert.notEqual(classifyTask(custom(q)).focus, 'chat', q);
+    }
+  });
+  test('On-Page "Fix with AI": the step-by-step line is not a data question; field issues stay simple field fixes', () => {
+    const STEP = 'Start with the first one only. Then tell me how many are left and ask me before doing the next one.';
+    const ask = (title) => custom(`Please help me fix this On-Page issue on my site: "${title}".\n\nPages:\n• /a\n• /b\n• and 3 more\n\nLook at each page first, then suggest the fix so I can approve it before anything changes. ${STEP}`);
+    assert.deepEqual(['focus', 'oneItem'].map((k) => costPlan(ask('Page Title Too Short'), {})[k]), ['title', true]);
+    const h = costPlan(ask('Heading hierarchy errors detected'), {});
+    assert.deepEqual([h.focus, h.tools, h.oneItem], ['general', null, true]);
+    // BreadcrumbList is ONE site-wide fix: its own tools, never one page at a time (even when the text says so).
+    const b = costPlan(ask('BreadcrumbList Schema Missing'), {});
+    assert.deepEqual([b.focus, b.tools, b.oneItem, b.writes], ['breadcrumb', ['read_issues', 'breadcrumb_fix_preview', 'propose_breadcrumb_schema'], false, true]);
+    assert.equal(classifyTask(custom('How many pages have no H1?')).focus, 'data', 'a real "how many" question is still data');
   });
   test('every focus lists only real tool names', () => {
     const names = new Set(TOOL_DEFINITIONS.map((d) => d.name));

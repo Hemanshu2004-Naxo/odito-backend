@@ -1,4 +1,4 @@
-import axios from 'axios';
+import { safeFetch } from '../modules/ai-investigation/net/ssrfGuard.js';
 import * as cheerio from 'cheerio';
 import SeoProject from '../modules/app_user/model/SeoProject.js';
 import GoogleConnection from '../modules/app_user/model/GoogleConnection.js';
@@ -30,6 +30,7 @@ import BusinessProfileMedia from '../modules/app_user/model/BusinessProfileMedia
  */
 
 const FETCH_TIMEOUT_MS = 8000;
+const MAX_HTML_BYTES = 10 * 1024 * 1024;
 // Deliberately much shorter than FETCH_TIMEOUT_MS - this only HEADs a
 // candidate URL to read its content-type, not download a page. A slow/dead
 // candidate blocking for the full 8s (multiplied across several candidates,
@@ -85,7 +86,8 @@ function parseIconSize(sizesAttr) {
 async function isLikelyImage(url) {
   if (!url) return false;
   try {
-    const res = await axios.head(url, { timeout: VALIDATE_TIMEOUT_MS, headers: REQUEST_HEADERS, maxRedirects: 5 });
+    const res = await safeFetch(url, { method: 'HEAD', timeoutMs: VALIDATE_TIMEOUT_MS, headers: { ...REQUEST_HEADERS, 'Accept-Encoding': 'identity' }, maxRedirects: 5 });
+    if (res.status < 200 || res.status >= 300) return false;
     const contentType = res.headers['content-type'] || '';
     return contentType.toLowerCase().startsWith('image/');
   } catch {
@@ -206,13 +208,15 @@ export async function extractWebsiteBrandAssets(url) {
 
   try {
     const normalizedUrl = normalizeUrl(url);
-    const response = await axios.get(normalizedUrl, {
-      timeout: FETCH_TIMEOUT_MS,
+    const response = await safeFetch(normalizedUrl, {
+      timeoutMs: FETCH_TIMEOUT_MS,
+      maxBytes: MAX_HTML_BYTES,
       headers: REQUEST_HEADERS,
       maxRedirects: 5
     });
+    if (response.status < 200 || response.status >= 300) throw new Error(`Request failed with status code ${response.status}`);
 
-    const $ = cheerio.load(response.data);
+    const $ = cheerio.load(response.body);
     const { logoUrl, source: logoSource } = await extractWebsiteLogo($, normalizedUrl);
     const { faviconUrl, source: faviconSource } = await extractWebsiteFavicon($, normalizedUrl);
 

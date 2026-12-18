@@ -206,7 +206,7 @@ async function claimExisting(rec, pub, set) {
   const claimed = await SocialDesignGeneration.findOneAndUpdate(
     { _id: rec._id, active: false },
     { $set: { ...set, status: 'generating', active: true, baseDesignVersion: pub.designVersion, baseApprovalState: pub.approvalState, contentVersion: pub.contentVersion, 'generation.startedAt': new Date(), 'generation.finishedAt': null, 'generation.lockedBy': lockedBy, 'generation.stage': null, failure: { code: null, message: null, at: null } } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean().catch((error) => { if (error?.code === 11000) return null; throw error; });
   return claimed ? { rec: claimed, lockedBy } : null;
 }
@@ -297,7 +297,7 @@ export async function runConceptCompare(generationId, lockedBy) {
     const ok = results.filter((r) => r.ok).length;
     const status = ok ? 'ready' : 'failed';
     const failure = ok ? { code: null, message: null, at: null } : { ...(results[0]?.failure || { code: 'GENERATION_FAILED', message: DESIGN_FAILURE_MESSAGES.GENERATION_FAILED }), at: new Date() };
-    const saved = await SocialDesignGeneration.findOneAndUpdate(lock, { $set: { status, active: false, failure, 'generation.stage': null, 'generation.finishedAt': new Date(), 'generation.durationMs': Date.now() - started } }, { new: true }).lean();
+    const saved = await SocialDesignGeneration.findOneAndUpdate(lock, { $set: { status, active: false, failure, 'generation.stage': null, 'generation.finishedAt': new Date(), 'generation.durationMs': Date.now() - started } }, { returnDocument: 'after' }).lean();
     if (!saved) { for (const url of stored) await mediaStorageService.deleteByUrl(url); return null; } // eslint-disable-line no-await-in-loop
     LoggerUtil.info(`${EVENT} compare_completed`, { event: 'compare_completed', ...ids, ready: ok, durationMs: Date.now() - started, costUsd: saved.cost?.usd ?? null });
     return saved;
@@ -522,7 +522,7 @@ export async function startConceptCarousel(projectId, userId, input = {}, { back
       const brief = await generateCreativeBrief({ ...pin, count: 1, brand, format: 'single_image', direction: [pin.direction, 'This is the HOOK concept of a carousel: the cover slide that makes people swipe.'].filter(Boolean).join('\n') });
       await recordCalls(lock, ids, brief.calls.map((c) => ({ kind: 'text', ...c })));
       const concept = brief.concepts[0];
-      const picked = await SocialDesignGeneration.findOneAndUpdate(lock, { $set: { 'candidates.0.status': 'ready', 'candidates.0.concept': concept, 'candidates.0.label': `${STYLE_LABELS[concept.visual_style] || concept.visual_style} · ${concept.layout.replace(/_/g, ' ')}` } }, { new: true }).lean();
+      const picked = await SocialDesignGeneration.findOneAndUpdate(lock, { $set: { 'candidates.0.status': 'ready', 'candidates.0.concept': concept, 'candidates.0.label': `${STYLE_LABELS[concept.visual_style] || concept.visual_style} · ${concept.layout.replace(/_/g, ' ')}` } }, { returnDocument: 'after' }).lean();
       if (!picked) return null;
       await SocialDesignGeneration.updateOne(lock, { $set: { 'studio.pickedCandidateId': picked.candidates[0]._id } });
     } catch (error) {
@@ -669,7 +669,7 @@ export async function runConceptRender(generationId, lockedBy, userId = null) {
     if (!after || after.contentVersion !== rec.contentVersion) throw Object.assign(new Error('content changed'), { code: 'DESIGN_STALE' });
     const attach = await attachMedia(rec, after, userId, mediaUrls, format, model);
     if (!attach.success) throw Object.assign(new Error('attach'), { code: 'DESIGN_STALE', reason: attach.error?.code });
-    const saved = await SocialDesignGeneration.findOneAndUpdate(lock, { $set: { status: 'ready', active: false, model, 'result.designVersion': attach.designVersion, 'generation.stage': null, 'generation.finishedAt': new Date(), 'generation.durationMs': Date.now() - started, failure: { code: null, message: null, at: null } } }, { new: true }).lean();
+    const saved = await SocialDesignGeneration.findOneAndUpdate(lock, { $set: { status: 'ready', active: false, model, 'result.designVersion': attach.designVersion, 'generation.stage': null, 'generation.finishedAt': new Date(), 'generation.durationMs': Date.now() - started, failure: { code: null, message: null, at: null } } }, { returnDocument: 'after' }).lean();
     // the post's previous design files are kept (as every other design path does): only files this run made are ever removed by it
     LoggerUtil.info(`${EVENT} render_completed`, { event: 'render_completed', ...ids, format, slides: mediaUrls.length, designVersion: attach.designVersion, durationMs: Date.now() - started, costUsd: saved?.cost?.usd ?? null, needsAttention: (saved?.slides || []).filter((s) => s.qc?.needsAttention).length });
     return saved;

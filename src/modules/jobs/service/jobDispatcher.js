@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { workerAuthHeaders } from '../../../middleware/workerAuth.js';
 
 import { JobService } from '../service/jobService.js';
 
@@ -193,7 +194,7 @@ class JobDispatcher {
       const response = await axios.post(dispatchUrl, dispatchPayload, {
         timeout: 30000,  // Reduced to 30s - only wait for job acceptance
         headers: {
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json', ...workerAuthHeaders()
         }
       });
 
@@ -280,7 +281,10 @@ class JobDispatcher {
 
           canonicalUrls: job.input_data.canonical_urls || [],
 
-          sourceJobId: job.input_data.source_job_id
+          sourceJobId: job.input_data.source_job_id,
+
+          // verification scrapes bypass page/CDN caches in the worker
+          mode: job.input_data.mode || null
 
         }, {
 
@@ -288,7 +292,7 @@ class JobDispatcher {
 
           headers: {
 
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json', ...workerAuthHeaders()
 
           }
 
@@ -405,7 +409,7 @@ class JobDispatcher {
 
         headers: {
 
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json', ...workerAuthHeaders()
 
         }
 
@@ -490,7 +494,7 @@ class JobDispatcher {
 
         headers: {
 
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json', ...workerAuthHeaders()
 
         }
 
@@ -605,7 +609,7 @@ class JobDispatcher {
 
         headers: {
 
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json', ...workerAuthHeaders()
 
         }
 
@@ -726,7 +730,7 @@ class JobDispatcher {
 
         headers: {
 
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json', ...workerAuthHeaders()
 
         }
 
@@ -842,7 +846,10 @@ class JobDispatcher {
 
         urls: job.input_data.urls || [],
 
-        canonicalUrls: job.input_data.canonical_urls || []
+        canonicalUrls: job.input_data.canonical_urls || [],
+
+        // verification scrapes bypass page/CDN caches in the worker
+        mode: job.input_data.mode || null
 
       }, {
 
@@ -850,7 +857,7 @@ class JobDispatcher {
 
         headers: {
 
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json', ...workerAuthHeaders()
 
         }
 
@@ -953,7 +960,7 @@ class JobDispatcher {
 
         headers: {
 
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json', ...workerAuthHeaders()
 
         }
 
@@ -1058,7 +1065,7 @@ class JobDispatcher {
 
         headers: {
 
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json', ...workerAuthHeaders()
 
         }
 
@@ -1174,7 +1181,7 @@ class JobDispatcher {
 
         headers: {
 
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json', ...workerAuthHeaders()
 
         }
 
@@ -1283,7 +1290,7 @@ class JobDispatcher {
 
         headers: {
 
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json', ...workerAuthHeaders()
 
         }
 
@@ -1431,7 +1438,7 @@ class JobDispatcher {
 
         headers: {
 
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json', ...workerAuthHeaders()
 
         }
 
@@ -1532,7 +1539,7 @@ class JobDispatcher {
 
       const response = await axios.post(`${this.videoWorkerURL}/jobs/video-generation`, videoPayload, {
         timeout: 300000,
-        headers: { 'Content-Type': 'application/json' }
+        headers: { 'Content-Type': 'application/json', ...workerAuthHeaders() }
       });
 
       console.log(`[HOMEPAGE_VIDEO_DISPATCH] Job dispatched successfully | jobId=${job._id} | workerResponse=${response.status}`);
@@ -1579,7 +1586,7 @@ class JobDispatcher {
       }, {
         // 180s — see the identical note in dispatchPageAnalysisJob above.
         timeout: 180000,
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...workerAuthHeaders() },
       });
 
       console.log(`✅ [DISPATCH] URL_QUALIFICATION accepted | jobId=${job._id}`);
@@ -1616,7 +1623,7 @@ class JobDispatcher {
         sourceJobId: job.input_data?.source_job_id
       }, {
         timeout: 180000,
-        headers: { 'Content-Type': 'application/json' }
+        headers: { 'Content-Type': 'application/json', ...workerAuthHeaders() }
       });
 
       return { success: true, jobId: job._id };
@@ -1647,7 +1654,7 @@ class JobDispatcher {
         sourceJobId: job.input_data?.source_job_id
       }, {
         timeout: 180000,
-        headers: { 'Content-Type': 'application/json' }
+        headers: { 'Content-Type': 'application/json', ...workerAuthHeaders() }
       });
 
       return { success: true, jobId: job._id };

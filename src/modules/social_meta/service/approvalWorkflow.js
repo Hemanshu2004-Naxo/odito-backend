@@ -207,7 +207,7 @@ export async function updateApprovalSettings(projectId, userId, { contentApprova
   await SocialApprovalSettings.findOneAndUpdate(
     { project_id: toObjectId(projectId) },
     { $set: set, $setOnInsert: { project_id: toObjectId(projectId) } },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   );
   return { success: true, settings: await getApprovalSettings(projectId) };
 }
@@ -242,7 +242,7 @@ async function guarded(projectId, publicationId, action, { filter, update, expec
   const updated = await SocialPublication.findOneAndUpdate(
     { _id: publicationId, project_id: toObjectId(projectId), status: { $in: APPROVABLE_STATUSES }, ...filter },
     update,
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!updated) return explainNoMatch(projectId, publicationId, action, { expectedStates, versionField, version });
   // Structured log only — there is no audit-log or notification system for

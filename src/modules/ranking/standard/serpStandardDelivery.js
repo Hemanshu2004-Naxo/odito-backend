@@ -47,8 +47,17 @@ const ROW_WAIT_MS = 5 * 60_000;
 
 export async function deliverStandardTask(task, { emit = emitRankUpdate, now = () => Date.now() } = {}) {
   const scan = deviceScanFromTask(task);
-  for (const sub of task.subscribers ?? []) {
-    const doc = await SeoRankingCurrent.findOne({ project_id: sub.projectId }).select('domain keywords.keyword').lean();
+  const subscribers = task.subscribers ?? [];
+  // One read for every subscriber's ranking row (was one findOne per subscriber). Only `domain` and the keyword
+  // names are read; a merge below never changes either, so reading them up front gives the same answers.
+  const projectIds = [...new Set(subscribers.map((s) => String(s.projectId)))].map((id) => new mongoose.Types.ObjectId(id));
+  const rowDocs = projectIds.length
+    ? await SeoRankingCurrent.find({ project_id: { $in: projectIds } }).select('project_id domain keywords.keyword').lean()
+    : [];
+  const rowByProject = new Map();
+  for (const d of rowDocs) if (!rowByProject.has(String(d.project_id))) rowByProject.set(String(d.project_id), d);
+  for (const sub of subscribers) {
+    const doc = rowByProject.get(String(sub.projectId)) ?? null;
     const stored = doc?.keywords?.find((k) => String(k.keyword).toLowerCase().trim() === String(sub.keyword).toLowerCase().trim());
     if (!stored) {
       // Add keyword writes the row after its scan returns; a fast task can end first. Retry the delivery for a while, then drop it.

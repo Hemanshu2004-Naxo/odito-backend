@@ -120,7 +120,7 @@ export async function validateCampaignForPublishing({ draftId, userId, projectId
         durationMs,
       },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true },
   );
 
   LoggerUtil.info('AI campaign validation completed', {

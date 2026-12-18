@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { literalSearchCondition } from '../../../utils/regexSearch.js';
 
 /**
  * Google Ads Geographic Performance Model
@@ -109,7 +110,8 @@ googleAdsGeoPerformanceSchema.statics.getProjectGeoPerformance = async function 
   const { page = 1, limit = 25, search = null, sortBy = 'cost', sortOrder = -1 } = options;
 
   const query = { project_id: new mongoose.Types.ObjectId(projectId), google_ads_customer_id: customerId, geo_level: geoLevel };
-  if (search) query.name = { $regex: search, $options: 'i' };
+  const searchCondition = literalSearchCondition(search);
+  if (searchCondition) query.name = searchCondition;
 
   const sortableFields = ['cost', 'clicks', 'impressions', 'conversions', 'ctr', 'roas'];
   const sortField = sortableFields.includes(sortBy) ? `metrics.${sortBy}` : 'metrics.cost';

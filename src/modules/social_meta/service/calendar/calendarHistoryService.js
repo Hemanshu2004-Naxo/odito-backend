@@ -98,7 +98,7 @@ export async function restoreCalendarVersion(projectId, calendarId) {
   }
 
   const previous = await SocialContentCalendar.findOne({ project_id: pid, status: 'ready' }).sort({ version: -1 }).lean();
-  const promoted = await SocialContentCalendar.findOneAndUpdate({ _id: target._id, project_id: pid, status: 'archived' }, { $set: { status: 'ready' } }, { new: true }).lean();
+  const promoted = await SocialContentCalendar.findOneAndUpdate({ _id: target._id, project_id: pid, status: 'archived' }, { $set: { status: 'ready' } }, { returnDocument: 'after' }).lean();
   if (!promoted) return fail('CONFLICT', 'That version changed at the same moment. Please try again.');
   if (previous) {
     const archived = await SocialContentCalendar.updateOne({ _id: previous._id, project_id: pid, status: 'ready' }, { $set: { status: 'archived' } });

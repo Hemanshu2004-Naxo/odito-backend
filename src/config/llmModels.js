@@ -32,6 +32,7 @@ export const DEFAULT_MODELS = Object.freeze({
   socialStrategy: 'claude-haiku-5-5',
   socialConcept: 'claude-haiku-5-5',
   googleAio: 'claude-haiku-5-5',
+  authorSchemaFix: 'claude-haiku-5-5', // Author & Schema Auto-Fix judgments (author name kind, knowsAbout suggestions)
 });
 
 export const isAllowedModel = (model) => ALLOWED_MODEL_PATTERN.test(String(model || ''));

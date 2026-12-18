@@ -288,7 +288,7 @@ describe('F4-018: VerificationBatch status-transition validation (live Mongo, au
     const capture = captureConsoleError();
     let updated;
     try {
-      updated = await VerificationBatch.findOneAndUpdate({ batchId }, { $set: { status: BATCH_STATUS.RUNNING } }, { new: true });
+      updated = await VerificationBatch.findOneAndUpdate({ batchId }, { $set: { status: BATCH_STATUS.RUNNING } }, { returnDocument: 'after' });
     } finally {
       capture.restore();
     }
@@ -343,7 +343,7 @@ describe('F4-018: VerificationBatch status-transition validation (live Mongo, au
     const capture = captureConsoleError();
     let updated;
     try {
-      updated = await VerificationBatch.findOneAndUpdate({ batchId }, { $set: { completedUrls: 1 } }, { new: true });
+      updated = await VerificationBatch.findOneAndUpdate({ batchId }, { $set: { completedUrls: 1 } }, { returnDocument: 'after' });
     } finally {
       capture.restore();
     }

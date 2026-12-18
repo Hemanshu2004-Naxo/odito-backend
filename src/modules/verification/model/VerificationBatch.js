@@ -110,7 +110,7 @@ const VALID_BATCH_TRANSITIONS = {
   [BATCH_STATUS.FAILED]: [],
 };
 
-verificationBatchSchema.pre('save', function (next) {
+verificationBatchSchema.pre('save', function () {
   if (!this.isNew && this.isModified('status')) {
     const previousStatus = this._doc.status;
     const allowedTransitions = VALID_BATCH_TRANSITIONS[previousStatus] || [];
@@ -121,7 +121,6 @@ verificationBatchSchema.pre('save', function (next) {
     }
   }
 
-  next();
 });
 
 // Every real status write in this codebase (the barrier, finalize, and
@@ -130,12 +129,12 @@ verificationBatchSchema.pre('save', function (next) {
 // for those. This is the hook that actually observes production
 // transitions; kept separate (rather than replacing the save hook) so a
 // direct .save() call is still checked too.
-verificationBatchSchema.pre('findOneAndUpdate', async function (next) {
+verificationBatchSchema.pre('findOneAndUpdate', async function () {
   const update = this.getUpdate() || {};
   const nextStatus = update.$set?.status ?? update.status;
 
   if (!nextStatus) {
-    return next();
+    return;
   }
 
   try {
@@ -151,7 +150,6 @@ verificationBatchSchema.pre('findOneAndUpdate', async function (next) {
     console.error(`[BATCH_VALIDATION] transition check failed (non-fatal): ${error.message}`);
   }
 
-  next();
 });
 
 // ── Indexes ──────────────────────────────────────────────────────────────
@@ -192,7 +190,7 @@ verificationBatchSchema.statics.findBatch = function (batchId) {
 
 /** Apply a partial update to a batch by batchId, returning the updated document. */
 verificationBatchSchema.statics.updateBatch = function (batchId, updates) {
-  return this.findOneAndUpdate({ batchId }, { $set: updates }, { new: true });
+  return this.findOneAndUpdate({ batchId }, { $set: updates }, { returnDocument: 'after' });
 };
 
 /** The project's current non-terminal batch, if any (PENDING/RUNNING/AGGREGATING). */

@@ -1,221 +1,16 @@
-import User from '../../user/model/User.js';
-import SeoProject from '../../app_user/model/SeoProject.js';
-import { JobService } from '../../jobs/service/jobService.js';
-import { JOB_TYPES } from '../../jobs/constants/jobTypes.js';
-import mongoose from 'mongoose';
+import { workerAuthHeaders } from '../../../middleware/workerAuth.js';
 import axios from 'axios';
 import { getEnvVar } from '../../../config/env.js';
 import { searchBusinesses, getPlaceDetails } from '../../../services/googlePlacesService.js';
 import { getGrade } from '../../homepageAuditPdf/constants/homepageAuditConstants.js';
-import { deductCredits, refundCredits } from '../../../utils/creditService.js';
+import { quickAuditKey } from '../../../utils/signedAccess.js';
 
 class ExternalService {
   constructor() {
-    this.jobService = new JobService();
     this.pythonWorkerUrl = getEnvVar('PYTHON_WORKER_URL');
     // Simple in-memory cache (10 minute TTL)
     this.cache = new Map();
     this.cacheTTL = 10 * 60 * 1000; // 10 minutes
-  }
-
-  /**
-   * Handle external onboarding from email-only input
-   */
-  async onboardFromEmail(email, website = null) {
-    try {
-      console.log(`[EXTERNAL] Starting onboarding for email: ${email}, website: ${website}`);
-
-      // 1. Find or create user
-      const user = await this.findOrCreateUser(email);
-      console.log(`[EXTERNAL] User ${user.isNew ? 'created' : 'found'}: ${user._id}`);
-
-      // 2. Same project-credit rule as the authenticated creation endpoint
-      // (seoProjectController.js): 1 credit = 1 project, atomic deduction via
-      // the shared creditService, refunded if project creation itself fails.
-      // Reuses the exact same service functions — no duplicated credit logic.
-      try {
-        await deductCredits(user._id, 1);
-      } catch (creditError) {
-        if (creditError.code === 'INSUFFICIENT_CREDITS') {
-          return {
-            success: false,
-            code: 'INSUFFICIENT_CREDITS',
-            message: 'No credits remaining for this account.'
-          };
-        }
-        throw creditError;
-      }
-
-      // 3. Create default project
-      let project;
-      try {
-        project = await this.createDefaultProject(user._id, email, website);
-      } catch (projectError) {
-        // Project creation failed after the credit was already spent —
-        // refund it. A later failure (e.g. job dispatch, below) does NOT
-        // refund: the credit pays for the project existing, not for the
-        // audit pipeline starting, matching every other creation path.
-        await refundCredits(user._id, 1);
-        throw projectError;
-      }
-      console.log(`[EXTERNAL] Project created: ${project._id} with URL: ${project.main_url}`);
-
-      // 4. Create and dispatch LINK_DISCOVERY job
-      const job = await this.createAndDispatchLinkDiscoveryJob(user._id, project._id, project);
-      console.log(`[EXTERNAL] LINK_DISCOVERY job created: ${job._id}`);
-
-      return {
-        success: true,
-        message: 'External onboarding completed successfully',
-        data: {
-          userId: user._id,
-          projectId: project._id,
-          jobId: job._id,
-          status: 'onboarded',
-          message: 'External user onboarded and job dispatched successfully'
-        }
-      };
-
-    } catch (error) {
-      console.error('[EXTERNAL] Onboarding failed:', error);
-      return {
-        success: false,
-        message: 'External onboarding failed',
-        error: error.message
-      };
-    }
-  }
-
-  /**
-   * Find existing user or create new one for external onboarding
-   */
-  async findOrCreateUser(email) {
-    // Check if user exists
-    let user = await User.findOne({ email: email.toLowerCase() });
-
-    if (user) {
-      user.isNew = false;
-      return user;
-    }
-
-    // Create new user with minimal required fields
-    const [firstName, lastName] = email.split('@')[0].split(/[._-]/).slice(0, 2);
-    
-    user = new User({
-      firstName: firstName || 'User',
-      lastName: lastName || 'External',
-      email: email.toLowerCase(),
-      password: 'EXTERNAL_USER_NO_PASSWORD', // Placeholder password
-      roleId: 5, // Regular user
-      isEmailVerified: true, // Auto-verify for external users
-      oauthProvider: 'external' // Mark as external user
-    });
-
-    user.isNew = true;
-    await user.save();
-    return user;
-  }
-
-  /**
-   * Create project with default values for external onboarding
-   */
-  async createDefaultProject(userId, email, website = null) {
-    const domain = email.split('@')[1];
-    const defaultUrl = website || `https://www.${domain}`;
-
-    const project = new SeoProject({
-      user_id: userId,
-      project_name: `External Project - ${domain.replace(/[.-]/g, '')}`,
-      main_url: defaultUrl,
-      business_type: 'Unknown Business',
-      industry: null,
-      location: 'India',
-      country: 'IN',
-      language: 'en',
-      // seo_scope has no neutral default at the schema level (its `default:
-      // null` is not itself a valid enum value, so the field must always be
-      // set explicitly on creation) — 'national' since external onboarding
-      // has no local-business context to infer from.
-      seo_scope: 'national',
-      keywords: [domain.replace(/[.-]/g, '')], // Use cleaned domain as initial keyword
-      description: `External onboarding project for ${email}`,
-      status: 'active',
-      scrape_frequency: 'manual',
-      source: 'external'
-    });
-
-    await project.save();
-    return project;
-  }
-
-  /**
-   * Create and dispatch LINK_DISCOVERY job
-   */
-  async createAndDispatchLinkDiscoveryJob(userId, projectId) {
-    // Get project details for job input
-    const project = await SeoProject.findById(projectId);
-    
-    if (!project) {
-      throw new Error('Project not found');
-    }
-
-    // Create LINK_DISCOVERY job
-    const job = await this.jobService.createJob({
-      user_id: userId,
-      seo_project_id: projectId,
-      jobType: JOB_TYPES.LINK_DISCOVERY,
-      input_data: {
-        main_url: project.main_url
-      },
-      priority: 5
-    });
-
-    // Dispatch job to Python worker via HTTP (using dynamic import to avoid circular dependency)
-    console.log(`[EXTERNAL] Dispatching LINK_DISCOVERY job: ${job._id}`);
-    
-    try {
-      // Dynamic import to avoid circular dependency (JobDispatcher is default export)
-      const JobDispatcher = (await import('../../jobs/service/jobDispatcher.js')).default;
-      const jobDispatcher = new JobDispatcher();
-      
-      console.log(`[EXTERNAL] JobDispatcher instantiated, calling dispatchLinkDiscoveryJob`);
-      console.log(`[EXTERNAL] Job details:`, {
-        jobId: job._id,
-        jobType: job.jobType,
-        projectId: job.project_id,
-        main_url: job.input_data.main_url
-      });
-      
-      const dispatchResult = await jobDispatcher.dispatchLinkDiscoveryJob(job);
-      
-      console.log(`[EXTERNAL] Dispatch result:`, dispatchResult);
-      
-      if (!dispatchResult.success) {
-        throw new Error(`Failed to dispatch job to worker: ${dispatchResult.error}`);
-      }
-
-      console.log(`[EXTERNAL] Job dispatched successfully: ${job._id}`);
-      return job;
-      
-    } catch (dispatchError) {
-      console.error(`[EXTERNAL] Dispatch failed for job ${job._id}:`, {
-        error: dispatchError.message,
-        stack: dispatchError.stack,
-        jobDetails: {
-          jobId: job._id,
-          jobType: job.jobType,
-          projectId: job.project_id
-        }
-      });
-      
-      // Mark job as failed since dispatch didn't work
-      await this.jobService.updateJobStatus(job._id, 'FAILED', {
-        completed_at: new Date(),
-        error_message: `Dispatch failed: ${dispatchError.message}`
-      });
-      
-      throw new Error(`Job dispatch failed: ${dispatchError.message}`);
-    }
   }
 
   /**
@@ -238,7 +33,7 @@ class ExternalService {
       const cached = this.getFromCache(cacheKey);
       if (cached) {
         console.log('[EXTERNAL] Cache hit for:', url);
-        return cached;
+        return this.saveVisitorAudit(cached.normalizedUrl, cached.result, userId);
       }
 
       // Normalize URL
@@ -315,32 +110,42 @@ class ExternalService {
         has_cta: !!optimizedData.cta
       });
 
-      // Persist snapshot to MongoDB — capture _id so frontend can update it after async tasks
-      try {
-        const HomepageAudit = (await import('../model/HomepageAudit.js')).default;
-        const saved = await HomepageAudit.create({
-          url: normalizedUrl,
-          snapshot: optimizedData,
-          score: optimizedData.score || null,
-          user_id: userId || null
-        });
-        result.data._audit_id = saved._id.toString();
-        console.log('[EXTERNAL] Homepage audit snapshot saved:', saved._id);
-      } catch (saveError) {
-        console.error('[EXTERNAL] Failed to save homepage audit snapshot:', saveError.message);
-      }
-
       // Cache the result
-      this.setCache(cacheKey, result);
+      this.setCache(cacheKey, { normalizedUrl, result });
 
       console.log('[EXTERNAL] Homepage audit completed for:', normalizedUrl);
-      return result;
+      return this.saveVisitorAudit(normalizedUrl, result, userId);
 
     } catch (error) {
       console.error('[EXTERNAL] Homepage audit failed:', error);
 
       return this.handleAuditError(error);
     }
+  }
+
+  /**
+   * Save this visitor's own copy of the audit, and return the result with its id and secret key. The page sends both back to add
+   * PageSpeed, accessibility and business data, and to open the video or PDF. The shared cache never holds either, so two visitors
+   * checking the same website cannot read or change each other's audit. Best effort: without a saved copy the audit still shows.
+   */
+  async saveVisitorAudit(normalizedUrl, result, userId = null) {
+    const data = { ...result.data };
+    try {
+      const HomepageAudit = (await import('../model/HomepageAudit.js')).default;
+      const saved = await HomepageAudit.create({
+        url: normalizedUrl,
+        snapshot: result.data,
+        score: result.data.score || null,
+        user_id: userId || null
+      });
+      const auditId = saved._id.toString();
+      data._audit_key = quickAuditKey(auditId);
+      data._audit_id = auditId;
+      console.log('[EXTERNAL] Homepage audit snapshot saved:', auditId);
+    } catch (saveError) {
+      console.error('[EXTERNAL] Failed to save homepage audit snapshot:', saveError.message);
+    }
+    return { ...result, data };
   }
 
   /**
@@ -377,7 +182,7 @@ class ExternalService {
           {
             timeout: 35000, // 35 seconds (must be higher than Python's 30s)
             headers: {
-              'Content-Type': 'application/json'
+              'Content-Type': 'application/json', ...workerAuthHeaders()
             }
           }
         );
@@ -557,7 +362,7 @@ class ExternalService {
       const response = await axios.post(
         `${this.pythonWorkerUrl}/api/homepage-pagespeed`,
         { url: workerUrl },
-        { timeout: 120000, headers: { 'Content-Type': 'application/json' } }
+        { timeout: 120000, headers: { 'Content-Type': 'application/json', ...workerAuthHeaders() } }
       );
 
       const metrics = response.data?.data;

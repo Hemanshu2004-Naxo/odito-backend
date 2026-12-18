@@ -5,6 +5,7 @@ import CreditPurchase from '../../credit_purchase/model/CreditPurchase.js';
 import { getPlan, getActivePlans } from '../../../config/plans.js';
 import { summarizeQuota } from '../../../utils/creditService.js';
 import { fetchSubscriptionRenewalInfo } from '../../../services/stripeService.js';
+import { literalSearchPattern } from '../../../utils/regexSearch.js';
 
 // Kept in sync with User.js's subscription.status enum by hand — same
 // convention adminSubscriptionController.js/systemAdminUserService.js
@@ -159,10 +160,11 @@ const listSubscriptions = async ({ page, limit, search, plan, status, hasStripeC
 
   if (search && String(search).trim()) {
     const term = String(search).trim();
+    const termRx = literalSearchPattern(term);
     query.$or = [
-      { firstName: { $regex: term, $options: 'i' } },
-      { lastName: { $regex: term, $options: 'i' } },
-      { email: { $regex: term, $options: 'i' } },
+      { firstName: { $regex: termRx, $options: 'i' } },
+      { lastName: { $regex: termRx, $options: 'i' } },
+      { email: { $regex: termRx, $options: 'i' } },
     ];
   }
 

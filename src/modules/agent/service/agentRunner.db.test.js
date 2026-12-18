@@ -362,11 +362,11 @@ describe('start checks', () => {
     await AgentRun.updateMany({ projectId: { $in: [h.projectId, g.projectId] } }, { $set: { status: 'cancelled' } });
     held = [];
   });
-  test('rate limit, daily token cap, plan allowance, task validation, missing provider', async (t) => {
+  test('no hourly start limit; daily token cap, plan allowance, task validation, missing provider', async (t) => {
     if (skip(t)) return;
-    const h = createHarness({ schedule: () => {}, config: { runStartsPerUserPerHour: 1, maxConcurrentPerProject: 10 } });
-    await h.start();
-    await assert.rejects(h.start(), (e) => e.code === 'RUN_RATE_LIMITED');
+    const h = createHarness({ schedule: () => {}, config: { maxConcurrentPerProject: 50, maxConcurrentGlobal: 50 } });
+    for (let i = 0; i < 12; i += 1) await h.start(); // more than the old 10-per-hour limit
+    await AgentRun.updateMany({ projectId: h.projectId }, { $set: { status: 'cancelled' } });
     const capped = createHarness({ schedule: () => {}, config: { dailyTokenCapPerUser: 1000 } });
     await capped.counters.record({ projectId: capped.projectId, userId: capped.userId, delta: { inputTokens: 1000 } });
     await assert.rejects(capped.start(), (e) => e.code === 'DAILY_TOKEN_CAP_REACHED');

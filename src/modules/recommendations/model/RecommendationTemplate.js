@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import cache from '../../../utils/cache.js';
 
 /**
  * RecommendationTemplate Model
@@ -87,6 +88,22 @@ recommendationTemplateSchema.statics.findBestMatch = async function (ruleId, pag
 
   return template;
 };
+
+// ── Read-cache invalidation ───────────────────────────────────────────────────
+// templateService caches template lookups (src/utils/cache.js, 10 min). Nothing in this repo writes templates today (they are
+// seeded straight into Mongo, so the TTL is what bounds staleness for those), but any write made through this model clears the
+// whole template cache right after it succeeds. Mongoose 7 has no bulkWrite hook: a bulkWrite caller must call
+// clearTemplateCache() itself.
+const TEMPLATE_CACHE_PREFIX = 'v1:recommendation-template';
+export const clearTemplateCache = () => cache.delPrefix(TEMPLATE_CACHE_PREFIX);
+recommendationTemplateSchema.post('save', clearTemplateCache);
+recommendationTemplateSchema.post('insertMany', clearTemplateCache);
+recommendationTemplateSchema.post(
+  ['updateOne', 'updateMany', 'findOneAndUpdate', 'findOneAndReplace', 'replaceOne', 'findOneAndDelete', 'deleteOne', 'deleteMany'],
+  { document: false, query: true },
+  clearTemplateCache,
+);
+recommendationTemplateSchema.post('deleteOne', { document: true, query: false }, clearTemplateCache);
 
 const RecommendationTemplate = mongoose.model('RecommendationTemplate', recommendationTemplateSchema);
 

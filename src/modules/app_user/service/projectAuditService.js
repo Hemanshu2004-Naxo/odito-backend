@@ -365,7 +365,7 @@ export async function startProjectAudit(projectId, options = {}) {
       current_run_id: runId,
       current_run_source: source
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!claimedProject) {

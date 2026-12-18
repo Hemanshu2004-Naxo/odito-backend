@@ -1,7 +1,7 @@
 import { schedule } from 'node-cron';
 import mongoose from 'mongoose';
 import { weeklyConfig } from '../config.js';
-import { settingsFor } from '../model/WeeklyTaskSettings.js';
+import { settingsFor, settingsForMany } from '../model/WeeklyTaskSettings.js';
 import { resolveTimezone, weekPeriod, slotFor } from '../service/week.js';
 import { getGenerator } from '../service/generator.js';
 import { createPreRefresh } from '../service/preRefresh.js';
@@ -45,13 +45,49 @@ export async function runOnce({ now = new Date(), config = weeklyConfig(), db = 
   const ownerIds = [...new Set(projects.map((p) => p.user_id && String(p.user_id)).filter(Boolean))].map((x) => new mongoose.Types.ObjectId(x));
   const owners = new Map((await d.collection('users').find({ _id: { $in: ownerIds } }, { projection: { timezone: 1, 'subscription.status': 1 } }).toArray()).map((u) => [String(u._id), u]));
 
+  // Batched reads (were one settings + one connections or plan query per project). A failed batch read falls back to
+  // the per-project read, so one bad read still fails only its own project, as before.
+  const eligible = projects.filter((p) => owners.get(String(p.user_id))?.subscription?.status === 'active');
+  let settingsById = null;
+  try { settingsById = await settingsForMany(eligible.map((p) => p._id)); } catch (error) { LoggerUtil.warn(`${SERVICE}: batch settings read failed, reading per project`, { error: error.message }); }
+  const due = new Map(); // String(projectId) -> { mode, weekKey }
+  for (const p of eligible) {
+    try { // same decision as the loop below; an error here is left for that loop to report against its project
+      const settings = settingsById?.get(String(p._id));
+      if (!settings || settings.enabled === false) continue;
+      const tz = resolveTimezone({ projectTimezone: settings.timezone, ownerTimezone: owners.get(String(p.user_id)).timezone, envDefault: config.defaultTimezone });
+      const period = weekPeriod(now, tz);
+      const slot = slotFor(period, tz, settings.dayOfWeek, settings.localTime);
+      if (now < new Date(slot.getTime() - config.scheduler.refreshLeadMs)) continue;
+      if (now < slot) { if (settings.refresh?.weekKey !== period.weekKey) due.set(String(p._id), { mode: 'refresh', weekKey: period.weekKey }); } else due.set(String(p._id), { mode: 'generate', weekKey: period.weekKey });
+    } catch { /* reported by the main loop */ }
+  }
+  const dueIds = (mode) => projects.filter((p) => due.get(String(p._id))?.mode === mode).map((p) => p._id);
+  let connsById = null;
+  let planById = null;
+  try {
+    const ids = dueIds('refresh');
+    connsById = new Map(ids.map((id) => [String(id), []]));
+    if (ids.length) for (const c of await d.collection('googleconnections').find({ project_id: { $in: ids }, status: 'active' }, { projection: { project_id: 1, purpose: 1, business_location_id: 1 } }).toArray()) connsById.get(String(c.project_id))?.push(c);
+  } catch (error) { connsById = null; LoggerUtil.warn(`${SERVICE}: batch connections read failed, reading per project`, { error: error.message }); }
+  try {
+    const ids = dueIds('generate');
+    planById = new Map();
+    if (ids.length) {
+      const weekKeys = [...new Set(ids.map((id) => due.get(String(id)).weekKey))];
+      for (const pl of await d.collection('weekly_plans').find({ projectId: { $in: ids }, weekKey: { $in: weekKeys } }, { projection: { projectId: 1, weekKey: 1, status: 1 } }).toArray()) {
+        if (pl.weekKey === due.get(String(pl.projectId))?.weekKey && !planById.has(String(pl.projectId))) planById.set(String(pl.projectId), pl);
+      }
+    }
+  } catch (error) { planById = null; LoggerUtil.warn(`${SERVICE}: batch plan read failed, reading per project`, { error: error.message }); }
+
   for (const p of projects) {
     summary.projects += 1;
     const projectId = String(p._id);
     try {
       const owner = owners.get(String(p.user_id));
       if (!owner || owner.subscription?.status !== 'active') { summary.skipped += 1; continue; }
-      const settings = await settingsFor(p._id);
+      const settings = settingsById?.get(projectId) ?? await settingsFor(p._id);
       if (settings.enabled === false) { summary.skipped += 1; continue; }
       const tz = resolveTimezone({ projectTimezone: settings.timezone, ownerTimezone: owner.timezone, envDefault: config.defaultTimezone });
       const period = weekPeriod(now, tz);
@@ -60,7 +96,7 @@ export async function runOnce({ now = new Date(), config = weeklyConfig(), db = 
 
       if (now < slot) {
         if (settings.refresh?.weekKey === period.weekKey) continue;
-        const conns = await d.collection('googleconnections').find({ project_id: p._id, status: 'active' }, { projection: { purpose: 1, business_location_id: 1 } }).toArray();
+        const conns = connsById?.get(projectId) ?? await d.collection('googleconnections').find({ project_id: p._id, status: 'active' }, { projection: { purpose: 1, business_location_id: 1 } }).toArray();
         const r = await refresher.refreshProject({
           projectId, userId: String(p.user_id), weekKey: period.weekKey, settings,
           connections: { gbp: conns.some((c) => c.purpose === 'business_profile' && c.business_location_id), searchConsole: conns.some((c) => c.purpose === 'search_console') },
@@ -69,7 +105,10 @@ export async function runOnce({ now = new Date(), config = weeklyConfig(), db = 
         continue;
       }
 
-      const existing = await d.collection('weekly_plans').findOne({ projectId: p._id, weekKey: period.weekKey }, { projection: { status: 1 } });
+      // A plan made after the batch read (e.g. by hand mid-tick) is still caught: generatePlan's (projectId, weekKey) claim returns created: false.
+      const existing = planById && due.get(projectId)?.weekKey === period.weekKey
+        ? (planById.get(projectId) ?? null)
+        : await d.collection('weekly_plans').findOne({ projectId: p._id, weekKey: period.weekKey }, { projection: { status: 1 } });
       if (existing && existing.status !== 'failed') continue;
       const out = await gen.generatePlan({ projectId, trigger: 'scheduled', userId: null });
       if (!out.created) continue;

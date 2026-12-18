@@ -152,7 +152,7 @@ describe('googleAccountConnectionService — independent per-service Google conn
     await GoogleConnection.findOneAndUpdate(
       { user_id: userA, project_id: projectA._id, purpose: 'google_ads' },
       { $set: { google_email: 'accounte@example.com', google_name: 'accountE', status: 'active', refresh_token: 'fake-refresh-token-google_ads-2' } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     const connections = await getProjectGoogleServiceConnections(userA, projectA._id);

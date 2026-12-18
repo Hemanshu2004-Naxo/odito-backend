@@ -124,6 +124,7 @@ function classifyBridgeResponse(status, data) {
       target_changed: 'The image is no longer the one that was reviewed, so nothing was written. Refresh and try again.',
       ambiguous_meta: 'WordPress holds more than one alt-text record for this image, so it cannot be changed safely.',
       contention: 'This setting is being changed by someone else right now, so nothing was written. Try again in a moment.',
+      profile_changed: 'This author profile was changed in WordPress after you opened the form, so nothing was saved. Reload the form to see the current profile.',
     }[reason] || 'The live value on WordPress changed since this fix was reviewed. Refresh and try again.';
     const conflict = new WordPressConnectionError('CONFLICT', text, 409);
     conflict.reason = reason;
@@ -171,7 +172,7 @@ async function getBridgeStatus(connection) {
   });
 
   if (result.status === 404) {
-    return { installed: false, provider: 'none', providers: [], bridgeVersion: null, siteSchemaSupported: false, faqSchemaSupported: false, ratingSchemaSupported: false, organizationTypeSupported: false, organizationAddressSupported: false, mediaAltSupported: false, conditionalWritesSupported: false, pageFactsSupported: false };
+    return { installed: false, provider: 'none', providers: [], bridgeVersion: null, siteSchemaSupported: false, faqSchemaSupported: false, ratingSchemaSupported: false, organizationTypeSupported: false, organizationAddressSupported: false, mediaAltSupported: false, conditionalWritesSupported: false, pageFactsSupported: false, authorSchemaFixSupported: false, authorProfileSupported: false, rankMathPageSchemaNodesSupported: false };
   }
   if (result.status === 401) {
     throw new WordPressConnectionError('INVALID_CREDENTIALS', 'Invalid WordPress username or Application Password.', 401);
@@ -201,12 +202,20 @@ async function getBridgeStatus(connection) {
     organizationTypeSupported: Boolean(data.supports?.organization_type),
     // Bridge 1.6.0+: the structured Local SEO address can be read and written (compare-and-set, clear for rollback).
     organizationAddressSupported: Boolean(data.supports?.organization_address),
+    // Bridge 1.12.0+: Rank Math's Person / Company switch and its Local SEO module can be set (compare-and-set) and put back.
+    organizationKindSupported: Boolean(data.supports?.organization_kind),
     // Bridge 1.5.0+: conditional (compare-and-set) alt-text write for one attachment.
     mediaAltSupported: Boolean(data.supports?.media_alt),
     // Bridge 1.5.0+: Organization writes are one conditional UPDATE, not a read followed by a write.
     conditionalWritesSupported: Boolean(data.supports?.conditional_writes),
     // Bridge 1.8.0+: GET /page-facts/{postId} for the Author & Schema Auto-Fix.
     pageFactsSupported: Boolean(data.supports?.page_facts),
+    // Bridge 1.9.0+: the Author & Schema Auto-Fix writes (schema overrides, Person fields, heading levels, cache purge).
+    authorSchemaFixSupported: Boolean(data.supports?.author_schema_fix),
+    // Bridge 1.10.0+: the author profile form (GET/PUT /author-profile) and the opt-in author box (PUT /author-box).
+    authorProfileSupported: Boolean(data.supports?.author_profile),
+    // Bridge 1.10.1+: overrides reach Rank Math's own page schemas (removing an Article from a service page).
+    rankMathPageSchemaNodesSupported: Boolean(data.supports?.rank_math_page_schema_nodes),
   };
 }
 
@@ -498,9 +507,144 @@ async function swapMediaAlt(connection, attachmentId, { value, expected, expecte
   };
 }
 
+// ── Bridge 1.9.0: Author & Schema Auto-Fix writes (class-author-fix-rest.php) ─────────────────────
+// Every write is a compare-and-set on the Bridge: a 409 odito_conflict (CONFLICT, with `reason`) means nothing
+// was written. Responses carry `operation` ({id, alreadyApplied, atomic}) and the caches the Bridge purged.
+
+const issueKeyOk = (k) => typeof k === 'string' && /^[a-z0-9_]{1,64}$/.test(k);
+function assertIssueKey(k) { if (!issueKeyOk(k)) throw new WordPressConnectionError('VALIDATION_FAILED', 'Invalid issue key.', 400); }
+
+/** Stored issue entries (+ hashes) of a post, its authors' Person docs (+ per-field hashes) and its content hash. */
+async function readSchemaOverrides(connection, postId) {
+  return bridgeRequest(connection, { method: 'GET', path: `/wp-json/odito/v1/schema-overrides/${Number(postId)}` });
+}
+
+/** Sets one issue's schema ops for a post, only when the stored entry hashes to `expectedEntryHash` ('' = absent). */
+async function putSchemaOverride(connection, postId, { issueKey, ops, expectedEntryHash = '', operationId }) {
+  assertIssueKey(issueKey);
+  return bridgeRequest(connection, {
+    method: 'PUT', path: `/wp-json/odito/v1/schema-overrides/${Number(postId)}`,
+    data: { issue_key: issueKey, ops, expected_entry_hash: expectedEntryHash, ...(operationId ? { operation_id: operationId } : {}) },
+  });
+}
+
+/** Removes one issue's schema ops (rollback), only when the stored entry still hashes to `expectedEntryHash`. */
+async function deleteSchemaOverride(connection, postId, { issueKey, expectedEntryHash, operationId }) {
+  assertIssueKey(issueKey);
+  const q = new URLSearchParams({ expected_entry_hash: String(expectedEntryHash || ''), ...(operationId ? { operation_id: operationId } : {}) });
+  return bridgeRequest(connection, { method: 'DELETE', path: `/wp-json/odito/v1/schema-overrides/${Number(postId)}/${issueKey}?${q}` });
+}
+
+/** Sets / unsets Person fields of one author of the post. `expected` = {field: current hash ('' = absent)} for every touched field. */
+async function putPersonOverride(connection, postId, userId, { nodeId, create = false, set = {}, unset = [], expected = {}, operationId }) {
+  return bridgeRequest(connection, {
+    method: 'PUT', path: `/wp-json/odito/v1/person-overrides/${Number(postId)}/${Number(userId)}`,
+    data: { node_id: nodeId, create, set, unset, expected, ...(operationId ? { operation_id: operationId } : {}) },
+  });
+}
+
+/** Changes heading levels of one post (one adapter, one issue); conditional on the content hash read with the facts. */
+async function putContentHeadings(connection, postId, { adapter, ops, expectedContentHash, issueKey, operationId }) {
+  assertIssueKey(issueKey);
+  return bridgeRequest(connection, {
+    method: 'PUT', path: `/wp-json/odito/v1/content-headings/${Number(postId)}`,
+    data: { adapter, ops, expected_content_hash: expectedContentHash, issue_key: issueKey, ...(operationId ? { operation_id: operationId } : {}) },
+  });
+}
+
+/** Exact undo of a heading write: restores the revision saved before it, while the post still holds what Odito wrote. */
+async function restoreContentHeadings(connection, postId, { revisionId, expectedContentHash, operationId }) {
+  return bridgeRequest(connection, {
+    method: 'POST', path: `/wp-json/odito/v1/content-headings/${Number(postId)}/restore`,
+    data: { revision_id: Number(revisionId), expected_content_hash: expectedContentHash, ...(operationId ? { operation_id: operationId } : {}) },
+  });
+}
+
+/** The post's authors' profiles (values the form edits, profile_hash, photo, author box) + the post's categories. */
+async function readAuthorProfiles(connection, postId) {
+  return bridgeRequest(connection, { method: 'GET', path: `/wp-json/odito/v1/author-profile/${Number(postId)}` });
+}
+
+/**
+ * Saves author profile fields of one author of the post. `expectedHash` = the profile_hash the form was loaded with
+ * (409 CONFLICT reason profile_changed when WordPress holds something else now). A value the Bridge refuses answers
+ * INVALID_VALUE 422 with `field` (the form field to show the message on).
+ */
+async function putAuthorProfile(connection, postId, userId, { fields, expectedHash = '' }) {
+  const result = await wordPressService.wpRequest(connection, {
+    method: 'PUT', path: `/wp-json/odito/v1/author-profile/${Number(postId)}/${Number(userId)}`,
+    data: { fields, expected_hash: expectedHash || '' }, skipErrorClassification: true,
+  });
+  if (result.status === 400 && result.data?.code === 'odito_invalid_value') {
+    const error = new WordPressConnectionError('INVALID_VALUE', typeof result.data.message === 'string' ? result.data.message.slice(0, 300) : 'WordPress refused this value.', 422);
+    const field = result.data?.data?.field;
+    if (typeof field === 'string' && /^[a-z_]{1,40}$/.test(field)) error.field = field;
+    throw error;
+  }
+  const error = classifyBridgeResponse(result.status, result.data);
+  if (error) throw error;
+  return result.data;
+}
+
+/** Turns the opt-in Odito author box on or off for one author of the post. */
+async function putAuthorBox(connection, postId, userId, { enabled }) {
+  const result = await wordPressService.wpRequest(connection, {
+    method: 'PUT', path: `/wp-json/odito/v1/author-box/${Number(postId)}/${Number(userId)}`,
+    data: { enabled: Boolean(enabled) }, skipErrorClassification: true,
+  });
+  if (result.status === 400 && result.data?.code === 'odito_invalid_value') {
+    const error = new WordPressConnectionError('INVALID_VALUE', typeof result.data.message === 'string' ? result.data.message.slice(0, 300) : 'WordPress refused this change.', 422);
+    error.field = 'author_box';
+    throw error;
+  }
+  const error = classifyBridgeResponse(result.status, result.data);
+  if (error) throw error;
+  return result.data;
+}
+
+// ── Bridge 1.11.0: Odito's own site-wide BreadcrumbList (class-breadcrumbs.php) ─────────────────────
+
+/** {enabled, provider, seo_plugin_breadcrumbs: {rank_math?: bool, yoast?: true, aioseo?: null}}. */
+async function readBreadcrumbOutput(connection) {
+  return bridgeRequest(connection, { method: 'GET', path: '/wp-json/odito/v1/breadcrumbs' });
+}
+
+/** Turns the switch on/off only while it is still `expected` (409 CONFLICT otherwise); purges the given posts' caches. */
+async function setBreadcrumbOutput(connection, { enabled, expected = null, purgePostIds = [] }) {
+  if (typeof enabled !== 'boolean') throw new WordPressConnectionError('VALIDATION_FAILED', 'enabled must be a boolean.', 400);
+  return bridgeRequest(connection, {
+    method: 'PUT', path: '/wp-json/odito/v1/breadcrumbs',
+    data: { enabled, expected, purge_post_ids: (purgePostIds || []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 50) },
+  });
+}
+
+/** The trail the Bridge outputs for each URL: {enabled, provider, pages: [{url, kind, post_id, trail: [{name, url}]}]}. */
+async function previewBreadcrumbOutput(connection, urls) {
+  const q = new URLSearchParams();
+  for (const u of (urls || []).slice(0, 50)) q.append('urls[]', String(u));
+  return bridgeRequest(connection, { method: 'GET', path: `/wp-json/odito/v1/breadcrumbs/preview?${q}` });
+}
+
+async function purgePostCache(connection, postId) {
+  return bridgeRequest(connection, { method: 'POST', path: `/wp-json/odito/v1/purge-cache/${Number(postId)}` });
+}
+
 export default {
   getBridgeStatus,
   readPageFacts,
+  readSchemaOverrides,
+  putSchemaOverride,
+  deleteSchemaOverride,
+  putPersonOverride,
+  putContentHeadings,
+  restoreContentHeadings,
+  purgePostCache,
+  readBreadcrumbOutput,
+  setBreadcrumbOutput,
+  previewBreadcrumbOutput,
+  readAuthorProfiles,
+  putAuthorProfile,
+  putAuthorBox,
   readMediaAlt,
   swapMediaAlt,
   getBridgeCapabilities,

@@ -112,3 +112,16 @@ describe('a fake run end to end (real registry and change service, fake site)', 
     assert.deepEqual(h.writes(), []);
   });
 });
+
+import { nextFakeAuthorFixTurn } from './fakeAgentLlm.js';
+test('Fix with AI chats: previews first, then explains the plan', () => {
+  const task = { role: 'user', content: 'Please fix the author photo issue' };
+  const first = nextFakeAuthorFixTurn([task]);
+  const use = first.content.find((b) => b.type === 'tool_use');
+  assert.equal(use.name, 'author_fix_preview');
+  const result = { role: 'user', content: [{ type: 'tool_result', tool_use_id: use.id, content: JSON.stringify({ page_url: 'https://a.test/p', status: 'needs_input', approval_required: false, pages_in_this_fix: 2, issues: [{ issue: 'Author photo', status: 'needs_input', needs_from_owner: ['photo'], heading_changes: 0 }] }) }] };
+  const second = nextFakeAuthorFixTurn([task, first, result]);
+  assert.equal(second.stop_reason, 'end_turn');
+  assert.match(second.content[0].text, /Author photo\*\*: needs input \(I need: photo\)/);
+  assert.match(second.content[0].text, /1 more page/);
+});

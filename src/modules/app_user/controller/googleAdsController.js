@@ -264,7 +264,7 @@ export const selectGoogleAdsAccountController = async (req, res) => {
         },
         $addToSet: { service_type: GOOGLE_ADS_PURPOSE }
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     LoggerUtil.info('Google Ads account selected successfully', { projectId, customerId: validated.customerId, loginCustomerId: loginCustomerId || null });

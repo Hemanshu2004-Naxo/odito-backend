@@ -1,6 +1,7 @@
 import SeoProject from '../../../app_user/model/SeoProject.js';
 import { ValidationFailure } from '../../shared/targetDomain.js';
 import { DOMAIN_LISTS } from '../config.js';
+import cache, { keys } from '../../../../utils/cache.js';
 
 /**
  * The Referring Domains page's two saved lists, kept on the project: `disavowed_domains` (the domains the user marked to disavow) and
@@ -19,10 +20,25 @@ const alive = (projectId) => ({ _id: projectId, is_deleted: { $ne: true } });
 const FIELDS = '+disavowed_domains +reviewed_domains';
 const FIELD = Object.freeze({ disavowed: 'disavowed_domains', reviewed: 'reviewed_domains' });
 
-/** @returns {Promise<{ disavowed: string[], reviewed: string[] }>} */
-export async function getDomainLists(projectId) {
+/** Straight from Mongo (the write path uses this: it must never decide from a cached copy). */
+async function readDomainLists(projectId) {
   const doc = await SeoProject.findOne(alive(projectId)).select(FIELDS).lean();
   return { disavowed: [...(doc?.disavowed_domains ?? [])], reviewed: [...(doc?.reviewed_domains ?? [])] };
+}
+
+/**
+ * Read cache (src/utils/cache.js), keyed by project id. The lists change only through applyDomainListChange below, which deletes
+ * the key right after its update, so the user sees their own change at once. 5 min TTL: the bound on staleness if the API ever runs
+ * as several instances (a delete only clears its own). Both lists empty (the usual case) is kept only 30 s.
+ */
+export const DOMAIN_LISTS_CACHE_TTL_SECONDS = 300;
+export const domainListsCacheKey = (projectId) => keys.project('referring-domain-lists', projectId);
+
+/** @returns {Promise<{ disavowed: string[], reviewed: string[] }>} */
+export async function getDomainLists(projectId) {
+  return cache.getOrSet(domainListsCacheKey(projectId), DOMAIN_LISTS_CACHE_TTL_SECONDS, () => readDomainLists(projectId), {
+    isEmpty: (lists) => !lists.disavowed.length && !lists.reviewed.length,
+  });
 }
 
 const limitError = () => new ValidationFailure(
@@ -39,7 +55,7 @@ const withNew = (array, list) => ({ $concatArrays: [array, { $filter: { input: {
  * @param {{ projectId: unknown, change: ReturnType<import('../validator/domainListInput.js').parseDomainListChange> }} args
  */
 export async function applyDomainListChange({ projectId, change }) {
-  const before = await getDomainLists(projectId);
+  const before = await readDomainLists(projectId);
   // What leaves a list: its own explicit removals, plus whatever is added to the OTHER list (the lists are mutually exclusive).
   const leaving = {
     disavowed: [...new Set([...change.disavowed.remove, ...change.reviewed.add])],
@@ -65,9 +81,10 @@ export async function applyDomainListChange({ projectId, change }) {
       })),
     },
     [{ $set: set }],
-    { timestamps: false },
+    { timestamps: false, updatePipeline: true },
   );
-  const after = await getDomainLists(projectId);
+  cache.del(domainListsCacheKey(projectId));
+  const after = await readDomainLists(projectId);
   if (res.matchedCount === 0) {
     const applied = ['disavowed', 'reviewed'].every((l) => change[l].add.every((d) => after[l].includes(d)));
     if (!applied) throw limitError();

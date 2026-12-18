@@ -268,13 +268,13 @@ describe('Content Calendar API — generation flow', () => {
     assert.equal((await call('POST', '/api/social/content-calendar/cancel', { body: { projectId: pidA() } })).body.details.code, 'NOTHING_TO_CANCEL');
 
     // a month at 3 a week is several batches; the second batch is refused by Odito's checks, so the run stops after saving the first
-    setCalendarProviderOverride(mockCalendarProvider({ behavior: ({ slots, callNumber }) => (callNumber >= 2 ? { items: [] } : { items: slots.map((s) => validRawCalendarItem(s)) }) }));
+    setCalendarProviderOverride(mockCalendarProvider({ behavior: ({ slots, callNumber }) => (callNumber >= 2 ? (() => { throw Object.assign(new Error('auth'), { code: 'CLAUDE_AUTH' }); })() : { items: slots.map((s) => validRawCalendarItem(s)) }) }));
     const started = await call('POST', '/api/social/content-calendar/generate', { body: request({ months: 1, endDate: undefined, postsPerWeek: 3 }) });
     assert.equal(started.status, 202, JSON.stringify(started.body));
     const stopped = await waitReady(pidA());
     assert.equal(stopped.status, 'partial');
     assert.equal(stopped.generation.canResume, true);
-    assert.equal(stopped.generation.failure.code, 'AI_BAD_OUTPUT');
+    assert.equal(stopped.generation.failure.code, 'AI_UNAVAILABLE');
 
     const state = (await call('GET', `/api/social/content-calendar?${q(pidA())}`)).body.data;
     assert.equal(state.status, 'partial');
@@ -296,7 +296,7 @@ describe('Content Calendar API — generation flow', () => {
     assert.equal(done.partial, null);
 
     // cancel: a new run stopped part-way is discarded and the ready calendar stays
-    setCalendarProviderOverride(mockCalendarProvider({ behavior: ({ slots, callNumber }) => (callNumber >= 2 ? { items: [] } : { items: slots.map((s) => validRawCalendarItem(s)) }) }));
+    setCalendarProviderOverride(mockCalendarProvider({ behavior: ({ slots, callNumber }) => (callNumber >= 2 ? (() => { throw Object.assign(new Error('auth'), { code: 'CLAUDE_AUTH' }); })() : { items: slots.map((s) => validRawCalendarItem(s)) }) }));
     await call('POST', '/api/social/content-calendar/generate', { body: request({ months: 1, endDate: undefined, postsPerWeek: 3 }) });
     assert.equal((await waitReady(pidA())).status, 'partial');
     const cancelled = await call('POST', '/api/social/content-calendar/cancel', { body: { projectId: pidA() } });

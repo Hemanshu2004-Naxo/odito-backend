@@ -1,7 +1,7 @@
 import express from 'express';
 import {
   registerUser, loginUser, getProfile, updateProfile, uploadAvatarController, removeAvatarController, changePasswordController,
-  requestAccountDeletionController, verifyAccountDeletionController, deleteAccountController, logoutUser, logoutAllController, refreshTokenController,
+  requestAccountDeletionController, verifyAccountDeletionController, deleteAccountController, logoutUser, logoutAllController, refreshTokenController, createSessionController, clearSessionController,
   verifyEmailOTPController, generateEmailOTPController, resendVerificationEmailController,
   forgotPasswordController, verifyResetOtpController, validateResetTokenController, resetPasswordController,
 } from '../controller/authController.js';
@@ -12,6 +12,7 @@ import { changePasswordValidator } from '../validator/changePasswordValidator.js
 import { verifyAccountDeletionValidator, deleteAccountValidator } from '../validator/deleteAccountValidator.js';
 import { registerValidator, loginValidator } from '../validator/authValidator.js';
 import { validate } from '../../../middleware/validate.js';
+import { requireTurnstile } from '../../../middleware/turnstile.js';
 import {
   loginLimiter,
   registerIpLimiter,
@@ -29,7 +30,8 @@ const router = express.Router();
 // register/login are request-validated (authValidator.js) before any
 // service logic runs. Ordering is deliberate — limiter first (garbage still
 // costs budget), then validation, then the controller.
-router.post('/register', registerIpLimiter, registerEmailLimiter, registerValidator, validate, registerUser);
+// Cloudflare Turnstile (CAPTCHA) after the rate limits and validation, so a bad request never costs a Cloudflare call.
+router.post('/register', registerIpLimiter, registerEmailLimiter, registerValidator, validate, requireTurnstile('register'), registerUser);
 router.post('/login', loginLimiter, loginValidator, validate, loginUser);
 
 // Phase 2 — mobile session management.
@@ -40,6 +42,9 @@ router.post('/login', loginLimiter, loginValidator, validate, loginUser);
 //                web client sends no body and reads the JSON response).
 //   /logout-all: revoke every refresh session for the authenticated user.
 router.post('/refresh', refreshLimiter, refreshTokenController);
+// Web session cookie (security step 6): Bearer token -> HttpOnly cookie, and a no-login cookie clear.
+router.post('/session', refreshLimiter, auth, createSessionController);
+router.post('/session/clear', clearSessionController);
 router.post('/logout', auth, logoutUser);
 router.post('/logout-all', auth, logoutAllController);
 router.get('/profile', auth, getProfile);
@@ -69,7 +74,7 @@ router.post('/resend-verification', otpRequestLimiter, emailValidator, resendVer
 // Password reset — 3-step flow. The OTP never authorizes a password change
 // directly; only a verified OTP mints a resetToken (step 2), and only that
 // token (never email) is ever accepted by /reset-password (step 3).
-router.post('/forgot-password', otpRequestLimiter, emailValidator, forgotPasswordController);
+router.post('/forgot-password', otpRequestLimiter, emailValidator, requireTurnstile('forgot_password'), forgotPasswordController);
 router.post('/verify-reset-otp', otpVerifyLimiter, emailAndOtpValidator, verifyResetOtpController);
 router.get('/validate-reset-token', resetTokenValidator, validateResetTokenController);
 router.post('/reset-password', resetPasswordTokenValidator, resetPasswordController);

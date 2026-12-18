@@ -1,6 +1,7 @@
 import express from 'express';
 import auth from '../../user/middleware/auth.js';
-import { markFixed, reopenIssue, getFixLogs, getFixedUrls } from '../controller/fixLogController.js';
+import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
+import { markFixed, reopenIssue, getFixLogs, getFixedUrls, requireFixLogAccess, requirePlainValues } from '../controller/fixLogController.js';
 
 const router = express.Router();
 
@@ -12,10 +13,11 @@ router.use((req, res, next) => {
 });
 
 router.use(auth);
+router.use(requirePlainValues);
 
-router.post('/fix',         markFixed);
-router.post('/reopen',      reopenIssue);
-router.get('/fixed-urls',   getFixedUrls);
-router.get('/',             getFixLogs);
+router.post('/fix',         validateProjectAccess(), markFixed);
+router.post('/reopen',      requireFixLogAccess, reopenIssue);
+router.get('/fixed-urls',   validateProjectAccess(), getFixedUrls);
+router.get('/',             validateProjectAccess(), getFixLogs);
 
 export default router;

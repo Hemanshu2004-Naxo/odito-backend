@@ -32,7 +32,7 @@ export const listClaudePending = ({ runId, Model = GoogleAioEvidence }) => Model
 export const claimClaude = ({ runId, questionId, workerId, now = new Date(), Model = GoogleAioEvidence }) => Model.findOneAndUpdate(
   { runId: oid(runId), questionId, 'claude.status': 'pending', status: { $in: GOOGLE_SETTLED } },
   { $set: { 'claude.status': 'running', 'claude.lockedBy': workerId, 'claude.startedAt': now } },
-  { new: true },
+  { returnDocument: 'after' },
 ).lean();
 
 /** Persist ONE Claude result (owner only, only while it is still `running` and claimed by this worker). */
@@ -48,6 +48,7 @@ export async function saveClaudeResult({ runId, questionId, workerId, patch, Mod
 export const skipUnsentClaude = ({ runId, now = new Date(), Model = GoogleAioEvidence }) => Model.updateMany(
   { runId: oid(runId), 'claude.status': 'pending', status: { $in: GOOGLE_UNSENT } },
   [{ $set: { 'claude.status': 'skipped', 'claude.errorCode': { $ifNull: ['$errorCode', 'NOT_EXECUTED'] }, 'claude.errorClass': 'not_executed', 'claude.skipCause': '$skipCause', 'claude.completedAt': { $literal: now } } }],
+  { updatePipeline: true },
 );
 
 /** Every Claude question still `pending` becomes `skipped` with the reason it was not sent. */

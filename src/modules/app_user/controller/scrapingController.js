@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { workerAuthHeaders } from '../../../middleware/workerAuth.js';
 import { ResponseUtil } from '../../../utils/ResponseUtil.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import { JobService } from '../../jobs/service/jobService.js';
@@ -331,12 +332,12 @@ export const cancelAudit = async (req, res) => {
         LoggerUtil.debug(`Sending cancel request for job: ${jobId}`);
         
         // Forward Authorization header to Python worker
-        const headers = { 'Content-Type': 'application/json' };
-        if (req.headers.authorization) {
-          headers.Authorization = req.headers.authorization;
+        const headers = { 'Content-Type': 'application/json', ...workerAuthHeaders() };
+        if (req.authToken || req.headers.authorization) {
+          headers.Authorization = req.authToken ? `Bearer ${req.authToken}` : req.headers.authorization;
         }
         
-        const response = await fetch(`${pythonWorkerUrl}/jobs/cancel`, {
+        const response = await fetch(`${pythonWorkerUrl}/api/jobs/cancel`, {
           method: 'POST',
           headers,
           body: JSON.stringify({ jobId: jobId.toString() })

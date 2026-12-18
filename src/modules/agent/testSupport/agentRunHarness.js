@@ -60,6 +60,8 @@ export function createHarness(o = {}) {
 
   const readCalls = [];
   const tools = [
+    // Extra tool definitions a test adds (e.g. the author_fix tools with fake deps).
+    ...(o.extraTools || []),
     ...createReadTools({
       findIssues: async (q) => { readCalls.push(['findIssues', q]); const docs = o.issues || []; return { docs: docs.slice(0, q.limit), total: docs.length }; },
       findCrawledPage: o.findCrawledPage || (async () => null),

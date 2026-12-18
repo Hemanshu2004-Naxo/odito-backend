@@ -45,27 +45,41 @@ async function syncForms(installation, forms) {
   }
 
   const projectId = installation.project_id;
-  const seenIds = [];
 
+  // One ordered bulk upsert for every form (was one findOneAndUpdate per form), then one read for their _ids.
+  // Mongoose 7's bulkWrite applies setDefaultsOnInsert and timestamps but NOT update validators, so the same
+  // $set paths runValidators checked are validated in memory first (no DB access); an invalid form rejects the sync.
+  const upserts = [];
   for (const raw of forms) {
     if (!raw || typeof raw.externalId !== 'string' || !raw.externalId.trim()) continue;
     if (!FORM_PROVIDERS.includes(raw.provider)) continue;
+    const $set = {
+      wordpress_plugin_installation_id: installation._id,
+      name: typeof raw.name === 'string' ? raw.name.trim().slice(0, 200) : null,
+      page_url: typeof raw.pageUrl === 'string' ? raw.pageUrl.trim().slice(0, 2000) : null,
+      fields: normalizeFields(raw.fields),
+      is_active: true,
+      last_seen_at: new Date(),
+    };
+    // eslint-disable-next-line no-await-in-loop
+    await WordPressForm.validate($set, Object.keys($set));
+    upserts.push({ filter: { project_id: projectId, provider: raw.provider, external_id: raw.externalId.trim().slice(0, 200) }, $set });
+  }
 
-    const doc = await WordPressForm.findOneAndUpdate(
-      { project_id: projectId, provider: raw.provider, external_id: raw.externalId.trim().slice(0, 200) },
-      {
-        $set: {
-          wordpress_plugin_installation_id: installation._id,
-          name: typeof raw.name === 'string' ? raw.name.trim().slice(0, 200) : null,
-          page_url: typeof raw.pageUrl === 'string' ? raw.pageUrl.trim().slice(0, 2000) : null,
-          fields: normalizeFields(raw.fields),
-          is_active: true,
-          last_seen_at: new Date(),
-        },
-      },
-      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+  const seenIds = [];
+  if (upserts.length) {
+    await WordPressForm.bulkWrite(
+      upserts.map(({ filter, $set }) => ({ updateOne: { filter, update: { $set }, upsert: true, setDefaultsOnInsert: true } })),
+      { ordered: true } // in order, so a form listed twice updates the row its first upsert made, as before
     );
-    seenIds.push(doc._id);
+    // trimmed: the schema's `trim` applies to the stored value (an id whose 200-char cut ends in a space)
+    const keyOf = (provider, externalId) => `${provider}\u0000${String(externalId).trim()}`;
+    const rows = await WordPressForm.find(
+      { project_id: projectId, provider: { $in: [...new Set(upserts.map((u) => u.filter.provider))] }, external_id: { $in: [...new Set(upserts.map((u) => u.filter.external_id))] } },
+      { _id: 1, provider: 1, external_id: 1 }
+    ).lean();
+    const idByKey = new Map(rows.map((r) => [keyOf(r.provider, r.external_id), r._id]));
+    for (const u of upserts) seenIds.push(idByKey.get(keyOf(u.filter.provider, u.filter.external_id)));
   }
 
   const deactivateResult = await WordPressForm.updateMany(

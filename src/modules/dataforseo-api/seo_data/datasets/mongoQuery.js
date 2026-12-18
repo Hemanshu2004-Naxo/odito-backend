@@ -1,4 +1,5 @@
 import { ValidationFailure } from '../../shared/targetDomain.js';
+import { escapeRegex } from '../../../../utils/regexSearch.js';
 
 /**
  * Turns validated filter conditions into a MongoDB filter, and validated sort rules into a MongoDB sort. NOTHING from a request is ever
@@ -9,7 +10,6 @@ import { ValidationFailure } from '../../shared/targetDomain.js';
  * `[providerField, op, value]` or `{ or: [...] }`) are translated by `fromCanonical` with the dataset's field map first.
  */
 
-const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** `%text%` (the provider's contains pattern) or plain text -> the text. */
 const unwrap = (v) => String(v).replace(/^%/, '').replace(/%$/, '');
 const MAX_TEXT = 200;

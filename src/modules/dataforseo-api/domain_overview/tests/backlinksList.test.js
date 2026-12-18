@@ -67,7 +67,7 @@ describe('backlinks list query: filters (same grammar as the other sections, at 
     assert.deepEqual(q.filters.find((c) => c[0] === 'item_type'), ['item_type', 'in', ['anchor', 'image']], 'value lists are sorted');
     const more = [
       ['domain_from_country', 'in', ['US', 'IN']], ['first_seen', '>=', '2024-01-31'], ['backlink_spam_score', '<', 30], ['domain_from', '=', 'example.com'],
-      ['is_new', '=', true], ['is_broken', '=', true],
+      ['is_new', '=', true], ['is_broken', '=', true], ['is_broken', '=', false],
     ];
     for (const c of more) assert.equal(parseBacklinksListQuery({ filters: f(c) }).filters.length, 1, JSON.stringify(c));
     assert.deepEqual(parseBacklinksListQuery({ filters: f(more[0]) }).filters[0], ['domain_from_country', 'in', ['IN', 'US']]);

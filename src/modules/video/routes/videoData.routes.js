@@ -4,6 +4,7 @@
  */
 
 import express from 'express';
+import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
 import { getVideoData, getPageVideoData, getSlideTemplate } from '../controller/videoData.controller.js';
 import { ScoreOnlyResponseService } from '../../../services/scoreOnlyResponse.service.js';
 import aiGeneratedVideoRoutes from './aiGeneratedVideo.routes.js';
@@ -21,13 +22,13 @@ router.use('/data', ScoreOnlyResponseService.scoreOnlyMiddleware);
  * GET /api/video/data/:projectId
  * Get complete structured video data for a project
  */
-router.get('/data/:projectId', getVideoData);
+router.get('/data/:projectId', validateProjectAccess(), getVideoData);
 
 /**
  * GET /api/video/data/:projectId/:pageType
  * Get page-specific video data for slides
  */
-router.get('/data/:projectId/:pageType', getPageVideoData);
+router.get('/data/:projectId/:pageType', validateProjectAccess(), getPageVideoData);
 
 /**
  * GET /api/video/template/:slideType

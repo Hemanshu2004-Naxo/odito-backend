@@ -134,6 +134,35 @@ function devBrokenLinks(task) {
   };
 }
 
+const AUTHOR_FIELD_LABELS = {
+  display_name: 'real name', bio: 'short bio', avatar: 'photo', job_title: 'job title', knows_about: 'topics they know well',
+  same_as: 'profile links (such as LinkedIn)', works_for_site: 'whether they work for your business',
+};
+
+function diyAuthorProfile(task) {
+  const v = task.evidence?.values || {};
+  const n = v.pageCount || (v.pages || []).length;
+  const fields = (v.missingFields || []).map((f) => AUTHOR_FIELD_LABELS[f] || f.replace(/_/g, ' '));
+  const missing = fields.length ? `Odito still needs the author's ${fields.join(', ')}.` : 'They show no clear author name, bio or photo.';
+  return {
+    title: 'Complete your author profile',
+    why: `Your last check found ${plural(n, 'post')} where readers and Google cannot see who wrote ${n === 1 ? 'it' : 'them'}. ${missing} A real author with a name, photo and short bio makes your content easier to trust. Odito never invents these details.`,
+    steps: v.wordpressConnected
+      ? [
+        'Open one of the posts below in Odito, go to its author issue and choose "Complete your author profile".',
+        'Fill in the author\'s real name, a photo, job title, a short bio, the topics they know well and their profile links. Tick "works for this site" only if it is true.',
+        'Press Save profile. Odito saves it to the author\'s WordPress profile, and one profile covers all of that author\'s posts.',
+        'If your theme shows no author, turn on Odito\'s author box. Then preview and apply the fixes; Odito checks the live page.',
+      ]
+      : [
+        'In WordPress, open Users → Profile for the author of the posts below.',
+        'Set "Display name publicly as" to the author\'s real name, add a short bio under Biographical Info and a profile photo.',
+        'Make sure your theme shows the author name and bio on posts (most themes have an author box setting).',
+        'Press "Mark done". Odito checks the posts after the next site crawl. Tip: connect WordPress in Odito to fill this in from Odito next time.',
+      ],
+  };
+}
+
 const BUILDERS = {
   'AUTO-TITLE': (t) => pageField(t, { field: 'title', noun: 'page title', bounds: '30–60 characters' }),
   'AUTO-META': (t) => pageField(t, { field: 'meta_description', noun: 'meta description', bounds: '70–160 characters' }),
@@ -143,6 +172,7 @@ const BUILDERS = {
   'DIY-REVIEW-REPLY': diyReviewReply,
   'DIY-RANK-DROP': diyRankDrop,
   'DEV-BROKEN-LINKS': devBrokenLinks,
+  'DIY-AUTHOR-PROFILE': diyAuthorProfile,
 };
 
 export function templateExplanation(task) {

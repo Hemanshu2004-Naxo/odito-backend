@@ -53,7 +53,7 @@ export const OPEN_STATUSES = Object.freeze(['proposed', 'approved']);
 /** A lease (crash recovery) is held only while a write or an undo is in flight. */
 export const LEASED_STATUSES = Object.freeze(['executing', 'rolling_back']);
 
-export const CHANGE_TOOLS = Object.freeze(['meta_title', 'meta_description', 'canonical', 'faq_schema', 'image_alt', 'wix_homepage_seo', 'wix_page_seo']);
+export const CHANGE_TOOLS = Object.freeze(['meta_title', 'meta_description', 'canonical', 'faq_schema', 'image_alt', 'wix_homepage_seo', 'wix_page_seo', 'breadcrumb_schema', 'organization_schema']);
 /** Who may propose a change. 'user': a person edited the value in Odito (e.g. the Wix homepage SEO editor). */
 export const PROPOSER_KINDS = Object.freeze(['agent', 'system', 'test', 'user']);
 
@@ -83,7 +83,7 @@ const agentChangeSchema = new mongoose.Schema({
   runId: { type: mongoose.Schema.Types.ObjectId, default: null },
   tool: { type: String, enum: CHANGE_TOOLS, required: true },
   target: {
-    type: { type: String, enum: ['post', 'page', 'attachment'], required: true },
+    type: { type: String, enum: ['post', 'page', 'attachment', 'site'], required: true },  // 'site': a site-wide setting (breadcrumb_schema, organization_schema)
     id: { type: mongoose.Schema.Types.Mixed, required: true },   // WordPress post / attachment id, or Wix page (item) id
     url: { type: String, required: true },                      // page URL (or image src for an attachment)
     field: { type: String, required: true },                    // title | meta_description | canonical | faq_schema | alt | seo_tags
@@ -202,7 +202,7 @@ agentChangeSchema.statics.transition = async function transition({ id, projectId
   return this.findOneAndUpdate(
     { ...filter, _id: id, projectId, status: { $in: expected } },
     { $set, $push: { history: { status: to, at: now, by, code } } },
-    { new: true },
+    { returnDocument: 'after' },
   );
 };
 

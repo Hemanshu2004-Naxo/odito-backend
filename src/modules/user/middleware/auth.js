@@ -7,6 +7,7 @@ import {
   TOKEN_ISSUER,
   TOKEN_AUDIENCE_MOBILE,
 } from '../service/tokenService.js';
+import { extractRequestToken, isCookieRequestFromAllowedOrigin, clearAuthCookie } from '../service/authCookie.js';
 
 /**
  * Bearer-JWT authentication for every protected /api route.
@@ -38,12 +39,19 @@ import {
  * depth). `iss`/`aud`, when present, must match; when absent, skipped.
  */
 const auth = async (req, res, next) => {
+  // Already checked on this request by the /api login gate (src/middleware/publicApi.js): skip the second user lookup.
+  if (req.authVerified && req.user) return next();
   try {
-    let token;
+    // Bearer header (mobile app, workers, PDF renderer) or the HttpOnly session cookie (web, security step 6).
+    const { token, source } = extractRequestToken(req);
 
-    const header = req.headers.authorization;
-    if (header && header.startsWith('Bearer ')) {
-      token = header.slice(7).trim();
+    // CSRF: a write that rides on the cookie must come from our own frontend.
+    if (token && source === 'cookie' && !isCookieRequestFromAllowedOrigin(req)) {
+      return res.status(403).json({
+        success: false,
+        message: 'This request came from an unknown website and was refused.',
+        code: 'CSRF_ORIGIN_REFUSED',
+      });
     }
 
     if (!token) {
@@ -78,6 +86,7 @@ const auth = async (req, res, next) => {
     const user = await User.findById(userId).select('-password');
 
     if (!user) {
+      if (source === 'cookie') clearAuthCookie(res);
       return res.status(401).json({
         success: false,
         message: 'Account not found.',
@@ -87,6 +96,7 @@ const auth = async (req, res, next) => {
 
     // Token issued before the account's most recent password change/reset.
     if (resolveTokenVersion(decoded) !== resolveUserTokenVersion(user)) {
+      if (source === 'cookie') clearAuthCookie(res);
       return res.status(401).json({
         success: false,
         message: 'Your session has expired. Please sign in again.',
@@ -101,9 +111,15 @@ const auth = async (req, res, next) => {
     }
 
     req.user = user;
+    req.authVerified = true;
+    // The raw token, for handlers that pass the user's login on to an internal renderer (PDF export, video).
+    req.authToken = token;
+    req.authSource = source;
     next();
   } catch (error) {
     console.error('Auth middleware error:', error.message);
+    // An expired or broken session cookie is removed so the browser stops sending it.
+    if (extractRequestToken(req).source === 'cookie') clearAuthCookie(res);
     res.status(401).json({
       success: false,
       message: 'Invalid token.',

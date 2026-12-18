@@ -235,5 +235,13 @@ export class LoggerUtil {
       userId: userId,
       ...context
     });
+    // Also kept in the security event log (one year). Loaded lazily so this util stays free of database imports.
+    import('../services/securityEvents.js')
+      .then(({ recordSecurityEvent }) => {
+        // A few callers pass their context as the second argument instead of a user id.
+        const isId = userId == null || typeof userId !== 'object' || userId._bsontype;
+        return recordSecurityEvent(event, { outcome: 'failure', userId: isId ? userId : null, details: isId ? context : { ...userId, ...context } });
+      })
+      .catch(() => {});
   }
 }

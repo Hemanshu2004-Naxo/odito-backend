@@ -70,7 +70,7 @@ export async function queueEnrichment({ id, projectId, now = new Date(), wipe = 
     'enrichment.last_error_code': null,
   };
   const update = wipe ? { $set: set, $unset: { 'enrichment.sections': '', 'enrichment.finished_at': '', 'enrichment.last_success_at': '', 'enrichment.market': '' } } : { $set: set };
-  return ProjectCompetitor.findOneAndUpdate(filter, update, { new: true }).lean();
+  return ProjectCompetitor.findOneAndUpdate(filter, update, { returnDocument: 'after' }).lean();
 }
 
 /**
@@ -96,7 +96,7 @@ export async function markNoWebsite({ id, projectId }) {
   return ProjectCompetitor.findOneAndUpdate(
     { _id: id, project_id: projectId },
     { $set: { 'enrichment.status': 'no_website', 'enrichment.lease_owner': null, 'enrichment.lease_until': null, 'enrichment.attempts': 0 }, $unset: { 'enrichment.sections': '', 'enrichment.finished_at': '', 'enrichment.last_success_at': '', 'enrichment.market': '', 'enrichment.requested_at': '', 'enrichment.next_attempt_at': '' } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
 }
 
@@ -119,7 +119,7 @@ export async function claimNext({ owner, now = new Date(), leaseMs, projectId = 
       $set: { 'enrichment.status': 'processing', 'enrichment.lease_owner': owner, 'enrichment.lease_until': new Date(now.getTime() + leaseMs), 'enrichment.started_at': now },
       $inc: { 'enrichment.attempts': 1 },
     },
-    { new: true, sort: { 'enrichment.next_attempt_at': 1 } },
+    { returnDocument: 'after', sort: { 'enrichment.next_attempt_at': 1 } },
   ).lean();
 }
 

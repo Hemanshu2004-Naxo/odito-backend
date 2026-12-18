@@ -67,10 +67,9 @@ class HomepageAuditPdfService {
    * Otherwise, trigger backend PDF generation using Puppeteer.
    *
    * @param {string} auditId
-   * @param {string} [token]
    * @returns {Promise<object>} PDF metadata (filePath, fileName, status, etc.)
    */
-  async generatePdf(auditId, token = null) {
+  async generatePdf(auditId) {
     if (!this.repository.isValidObjectId(auditId)) {
       throw new HomepageAuditPdfError('invalid_id', 'auditId is not a valid identifier', 400);
     }
@@ -98,7 +97,7 @@ class HomepageAuditPdfService {
     });
 
     try {
-      const result = await generateHomepageAuditPDF(auditId, token);
+      const result = await generateHomepageAuditPDF(auditId);
 
       const pdfData = {
         status: 'ready',

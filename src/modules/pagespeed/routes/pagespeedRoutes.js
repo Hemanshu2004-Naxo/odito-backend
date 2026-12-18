@@ -1,6 +1,7 @@
 import express from 'express';
 import auth from '../../user/middleware/auth.js';
 import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
+import { requireWorkerAuth } from '../../../middleware/workerAuth.js';
 import {
   rescanPageSpeed,
   getPageSpeedStatus,
@@ -8,6 +9,10 @@ import {
 } from '../controller/pagespeedController.js';
 
 const router = express.Router();
+
+// POST /api/pagespeed/ws-event
+// Internal bridge: Python worker → Node.js → Socket.IO clients. Worker secret, not a user session, so it sits above router.use(auth).
+router.post('/ws-event', requireWorkerAuth, forwardWsEvent);
 
 // All user-facing routes require authentication
 router.use(auth);
@@ -27,10 +32,5 @@ router.get(
   validateProjectAccess(),
   getPageSpeedStatus,
 );
-
-// POST /api/pagespeed/ws-event
-// Internal bridge: Python worker → Node.js → Socket.IO clients
-// Intentionally no auth: only reachable from the Python worker on the same internal network
-router.post('/ws-event', forwardWsEvent);
 
 export default router;

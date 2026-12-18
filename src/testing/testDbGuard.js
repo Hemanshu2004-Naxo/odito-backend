@@ -77,7 +77,7 @@ function patch(MongoClient) {
 const require = createRequire(import.meta.url);
 patch(require('mongodb').MongoClient);
 try {
-  // mongoose 7 ships its own mongodb driver: resolve it from mongoose's own folder.
+  // mongoose may carry its own copy of the mongodb driver: resolve it from mongoose's own folder.
   const fromMongoose = createRequire(require.resolve('mongoose'));
   patch(fromMongoose('mongodb').MongoClient);
 } catch {

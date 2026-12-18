@@ -20,11 +20,11 @@ export function createMongoStore() {
       return (await Investigation.create({ ...doc, activeKey: doc.requestKey, projectId: oid(doc.projectId), userId: oid(doc.userId) })).toObject();
     },
     async update(id, projectId, patch) {
-      return Investigation.findOneAndUpdate({ _id: oid(id), projectId: oid(projectId) }, { $set: patch }, { new: true }).lean();
+      return Investigation.findOneAndUpdate({ _id: oid(id), projectId: oid(projectId) }, { $set: patch }, { returnDocument: 'after' }).lean();
     },
     /** Applies `patch` only while the run is still queued/running. Terminal patches should include `activeKey: null`. Returns null if not applied. */
     async updateIfActive(id, projectId, patch) {
-      return Investigation.findOneAndUpdate({ _id: oid(id), projectId: oid(projectId), status: { $in: ACTIVE } }, { $set: patch }, { new: true }).lean();
+      return Investigation.findOneAndUpdate({ _id: oid(id), projectId: oid(projectId), status: { $in: ACTIVE } }, { $set: patch }, { returnDocument: 'after' }).lean();
     },
     async findById(id, projectId) {
       if (!mongoose.isValidObjectId(id)) return null;
@@ -42,18 +42,18 @@ export function createMongoStore() {
     },
     // ── approval (compare-and-set; see approvalService) ──
     async setApproval(id, projectId, approval) {
-      return Investigation.findOneAndUpdate({ _id: oid(id), projectId: oid(projectId), status: 'completed', 'approval.consumedAt': null }, { $set: { approval } }, { new: true }).lean();
+      return Investigation.findOneAndUpdate({ _id: oid(id), projectId: oid(projectId), status: 'completed', 'approval.consumedAt': null }, { $set: { approval } }, { returnDocument: 'after' }).lean();
     },
     async claimApproval(id, projectId, fingerprint, taskId, at) {
       return Investigation.findOneAndUpdate(
         { _id: oid(id), projectId: oid(projectId), status: 'completed', 'approval.fingerprint': fingerprint, 'approval.consumedAt': null, 'approval.invalidatedAt': null },
-        { $set: { 'approval.consumedAt': at, 'approval.consumedByTaskId': String(taskId) } }, { new: true },
+        { $set: { 'approval.consumedAt': at, 'approval.consumedByTaskId': String(taskId) } }, { returnDocument: 'after' },
       ).lean();
     },
     async releaseApproval(id, projectId, fingerprint, taskId, failure = null) {
       return Investigation.findOneAndUpdate(
         { _id: oid(id), projectId: oid(projectId), 'approval.fingerprint': fingerprint, 'approval.consumedByTaskId': String(taskId) },
-        { $set: { 'approval.consumedAt': null, 'approval.consumedByTaskId': null, ...(failure ? { 'approval.lastFailure': { at: new Date(), code: String(failure.code || 'APPLY_FAILED').slice(0, 60), message: String(failure.message || '').slice(0, 300), taskId: String(taskId) } } : {}) } }, { new: true },
+        { $set: { 'approval.consumedAt': null, 'approval.consumedByTaskId': null, ...(failure ? { 'approval.lastFailure': { at: new Date(), code: String(failure.code || 'APPLY_FAILED').slice(0, 60), message: String(failure.message || '').slice(0, 300), taskId: String(taskId) } } : {}) } }, { returnDocument: 'after' },
       ).lean();
     },
     /** A new investigation for the same page makes every earlier unconsumed approval void. */

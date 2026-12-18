@@ -300,9 +300,12 @@ export function validateCalendarBatch(raw, ctx) {
     if (topic && seenTopics.has(topicKey)) fail(`${p}.topic`, `"${topic}" is already planned — every post needs its own topic`);
     seenTopics.add(topicKey);
 
-    const requiredAssets = Array.isArray(entry.requiredAssets) ? [...new Set(entry.requiredAssets)] : (fail(`${p}.requiredAssets`, 'must be a list'), []);
-    requiredAssets.forEach((a) => { if (!ASSET_TYPES.includes(a)) fail(`${p}.requiredAssets`, `"${a}" is not a known asset type`); });
-    if (requiredAssets.length > CALENDAR_LIMITS.assetsMax) fail(`${p}.requiredAssets`, `can have at most ${CALENDAR_LIMITS.assetsMax} entries`);
+    // assets are a hint for the team: an unknown type or a long list is cleaned, never a reason to refuse the post (a real 2026-12-14 run
+    // lost a whole calendar on one unknown asset name)
+    let requiredAssets = Array.isArray(entry.requiredAssets) ? [...new Set(entry.requiredAssets)] : [];
+    if (!Array.isArray(entry.requiredAssets) && entry.requiredAssets !== undefined && entry.requiredAssets !== null) adjusted.push(`${p}.requiredAssets: not a list, cleared`);
+    if (requiredAssets.some((a) => !ASSET_TYPES.includes(a))) { requiredAssets = requiredAssets.filter((a) => ASSET_TYPES.includes(a)); adjusted.push(`${p}.requiredAssets: unknown asset types removed`); }
+    if (requiredAssets.length > CALENDAR_LIMITS.assetsMax) { requiredAssets = requiredAssets.slice(0, CALENDAR_LIMITS.assetsMax); adjusted.push(`${p}.requiredAssets: trimmed to ${CALENDAR_LIMITS.assetsMax}`); }
     if (typeof entry.requiresReview !== 'boolean') fail(`${p}.requiresReview`, 'must be true or false');
 
     // the written copy: a shared caption + hashtags, and one adapted version per platform when the slot targets both
@@ -409,7 +412,7 @@ export function validateCalendarBatch(raw, ctx) {
       caption,
       hashtags,
       platformContent,
-      requiredAssets: requiredAssets.filter((a) => ASSET_TYPES.includes(a)).slice(0, CALENDAR_LIMITS.assetsMax),
+      requiredAssets,
       serviceId,
       productId,
       requiresReview: entry.requiresReview === true,

@@ -99,7 +99,7 @@ weeklyTaskSchema.statics.transition = async function transition({ id, projectId,
   return this.findOneAndUpdate(
     { _id: id, projectId, status: from },
     { $set: { ...set, status: to, statusChangedAt: now } },
-    { new: true },
+    { returnDocument: 'after' },
   );
 };
 

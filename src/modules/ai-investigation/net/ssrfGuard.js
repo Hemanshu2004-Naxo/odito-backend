@@ -213,12 +213,12 @@ function requestOnce(target, { timeoutMs, maxBytes, headers, signal, method }) {
  *
  * @param {string} rawUrl
  * @param {{ timeoutMs?: number, maxBytes?: number, maxRedirects?: number, restrictToHost?: string|null,
- *           signal?: AbortSignal, resolver?: Function, transport?: Function, method?: 'GET'|'HEAD' }} [options]
+ *           signal?: AbortSignal, resolver?: Function, transport?: Function, method?: 'GET'|'HEAD', headers?: object }} [options]
  * @returns {Promise<{ finalUrl: string, status: number, headers: object, body: string, redirects: Array<{from:string,to:string,status:number}> }>}
  */
 export async function safeFetch(rawUrl, options = {}) {
   const {
-    timeoutMs = 15_000, maxBytes = 2 * 1024 * 1024, maxRedirects = 4, restrictToHost = null, signal, resolver, transport = requestOnce, method = 'GET',
+    timeoutMs = 15_000, maxBytes = 2 * 1024 * 1024, maxRedirects = 4, restrictToHost = null, signal, resolver, transport = requestOnce, method = 'GET', headers = {},
   } = options;
   const restrict = restrictToHost ? new URL(restrictToHost.includes('://') ? restrictToHost : `https://${restrictToHost}`) : null;
   const redirects = [];
@@ -233,7 +233,7 @@ export async function safeFetch(rawUrl, options = {}) {
     }
     const res = await transport(target, {
       timeoutMs, maxBytes, signal, method,
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OditoInvestigator/1.0)', Accept: 'text/html,application/xhtml+xml,application/xml,text/plain,application/json;q=0.9,*/*;q=0.5' },
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OditoInvestigator/1.0)', Accept: 'text/html,application/xhtml+xml,application/xml,text/plain,application/json;q=0.9,*/*;q=0.5', ...headers },
     });
     if (res.redirectTo) {
       let next;

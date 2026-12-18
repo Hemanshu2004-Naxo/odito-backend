@@ -164,7 +164,7 @@ export async function updateProfile(req, res) {
     const updated = await SeoProject.findOneAndUpdate(
       { _id: req.project._id, user_id: req.project.user_id, is_deleted: { $ne: true } },
       { $set: set },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).lean();
     if (!updated) return res.status(404).json(ResponseUtil.error('Project not found', 404));
     return res.json(ResponseUtil.success(toProfileDto(updated, await loadSocial(updated._id)), 'Business profile saved'));

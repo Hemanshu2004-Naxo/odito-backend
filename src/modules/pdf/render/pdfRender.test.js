@@ -27,11 +27,11 @@ function fakeBrowserFactory({ pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Bu
     let connected = true;
     const handlers = {};
     return {
-      isConnected: () => connected,
+      get connected() { return connected; },
       on: (e, fn) => { handlers[e] = fn; },
       close: async () => { connected = false; },
       _crash: () => { connected = false; handlers.disconnected?.(); },
-      createIncognitoBrowserContext: async () => {
+      createBrowserContext: async () => {
         log.contextsOpened += 1;
         return {
           close: async () => { log.contextsClosed += 1; },

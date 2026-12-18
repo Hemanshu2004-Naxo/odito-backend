@@ -57,6 +57,21 @@ after(async () => {
 });
 const skip = (t) => !up && t.skip('local MongoDB not reachable');
 
+describe('GET /agent/capabilities', () => {
+  test('the capability registry: issue codes, page or site scope, manual steps; owner-checked', async (t) => {
+    if (skip(t)) return;
+    assert.equal((await call('GET', p(projects.a, '/capabilities'))).status, 401);
+    const r = await call('GET', p(projects.a, '/capabilities'), { as: users.a });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const by = Object.fromEntries(r.json.data.capabilities.map((c) => [c.key, c]));
+    assert.equal(by.breadcrumb_schema.scope, 'site');
+    assert.deepEqual(by.breadcrumb_schema.issueCodes, ['breadcrumblist_schema']);
+    assert.equal(by.meta_title.scope, 'page');
+    assert.ok(by.author_schema.issueCodes.includes('article_schema'));
+    assert.equal((await call('GET', p(projects.a, '/capabilities'), { as: users.b })).status, 403);
+  });
+});
+
 describe('GET /agent/tools', () => {
   test('lists every tool with availability and a reason; Bridge required version included', async (t) => {
     if (skip(t)) return;
@@ -64,7 +79,7 @@ describe('GET /agent/tools', () => {
     const r = await call('GET', p(projects.a, '/tools'), { as: users.a });
     assert.equal(r.status, 200, JSON.stringify(r.json));
     const { tools, bridge, connections } = r.json.data;
-    assert.equal(tools.length, 16);
+    assert.equal(tools.length, 22); // + author_fix_preview, author_fix_status ("Fix with AI" chats), breadcrumb_fix_preview, propose_breadcrumb_schema, organization_fix_preview, propose_organization_schema
     assert.equal(bridge.requiredVersion, '1.5.0');
     assert.equal(bridge.installed, false);
     assert.equal(connections.wordpress.connected, false);

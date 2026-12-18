@@ -5,9 +5,19 @@ import { JobService } from '../service/jobService.js';
 import auditProgressService from '../service/auditProgressService.js';
 import DomainTechnicalReport from '../model/DomainTechnicalReport.js';
 import { AIGeneratedVideoService } from '../../video/services/aiGeneratedVideo.service.js';
+import { videoLinks } from '../../../utils/signedAccess.js';
 import HomepageAuditVideoService from '../../external/service/homepageAuditVideo.service.js';
 import auth from '../../user/middleware/auth.js';
+import { AuthUtil } from '../../../utils/AuthUtil.js';
+import { requireWorkerAuth } from '../../../middleware/workerAuth.js';
 import { computeCrawlMetrics, describeDurationMs } from '../utils/crawlMetrics.js';
+
+/** What a signed-in user may see of a job's result: stored video URLs do not open by themselves, so they leave as signed links. */
+const jobResultForClient = (job) => {
+  if (job.jobType === 'HOMEPAGE_VIDEO_GENERATION') return {};
+  const result = job.result_data || {};
+  return result.videoUrl ? { ...result, ...videoLinks(result.videoUrl) } : result;
+};
 
 const router = express.Router();
 const jobService = new JobService();
@@ -40,6 +50,17 @@ router.get('/:jobId/status', auth, async (req, res) => {
       });
     }
 
+    // Owner only. Homepage-audit videos belong to no project, so any signed-in user can read their progress, but never the result (below):
+    // the video link comes only from /external/homepage-audit-video, which checks the audit's key.
+    const userId = String(req.user?.id || req.user?._id || '');
+    try {
+      if (job.project_id) await AuthUtil.validateProjectAccess(userId, String(job.project_id._id || job.project_id));
+      else if (job.jobType !== 'HOMEPAGE_VIDEO_GENERATION' && String(job.user_id || '') !== userId) throw Object.assign(new Error('Access denied'), { type: 'ACCESS_DENIED' });
+    } catch (accessError) {
+      if (accessError.type !== 'ACCESS_DENIED' && accessError.type !== 'NOT_FOUND') throw accessError;
+      return res.status(404).json({ success: false, message: 'Job not found' });
+    }
+
     console.log(`✅ Job found: ${jobId}, status: ${job.status}`);
 
     // Return job status and relevant data
@@ -56,7 +77,7 @@ router.get('/:jobId/status', auth, async (req, res) => {
         failed_at: job.failed_at,
         progress: job.progress || 0,
         currentStep: job.currentStep || '',
-        result_data: job.result_data || {}
+        result_data: jobResultForClient(job)
       }
     });
 
@@ -76,7 +97,7 @@ router.get('/:jobId/status', auth, async (req, res) => {
  */
 
 // POST /jobs/update-status - Generic job status update (for Video worker)
-router.post('/update-status', async (req, res) => {
+router.post('/update-status', requireWorkerAuth, async (req, res) => {
   try {
     const { jobId, status, ...updateData } = req.body;
 
@@ -265,20 +286,20 @@ router.post('/update-status', async (req, res) => {
 });
 
 // POST /jobs/:jobId/complete - Mark job as completed
-router.post('/:jobId/complete', validateCompleteJob, completeJobSafely);
+router.post('/:jobId/complete', requireWorkerAuth, validateCompleteJob, completeJobSafely);
 
 // POST /jobs/:jobId/fail - Mark job as failed  
-router.post('/:jobId/fail', validateFailJob, failJob);
+router.post('/:jobId/fail', requireWorkerAuth, validateFailJob, failJob);
 
 // POST /jobs/claim - Claim a job (for Python workers)
-router.post('/claim', validateClaimJob, claimJob);
+router.post('/claim', requireWorkerAuth, validateClaimJob, claimJob);
 
 /**
  * Crawl summary endpoint (for Python worker summary reporting)
  */
 
 // POST /jobs/:jobId/summary - Update project with crawl summary
-router.post('/:jobId/summary', async (req, res) => {
+router.post('/:jobId/summary', requireWorkerAuth, async (req, res) => {
   try {
     const { jobId } = req.params;
     const { projectId, seo_jobId, crawl_summary } = req.body;
@@ -351,7 +372,13 @@ router.post('/:jobId/summary', async (req, res) => {
       crawl_duration: enhancedSummary.timing?.total_crawl_duration_ms || 0,
       crawl_success_rate: 0,
       crawl_coverage_rate: 0,
-      crawl_status: 'completed',
+      // crawl_status is deliberately NOT set here. PAGE_ANALYSIS is not the
+      // end of the audit (SEO_SCORING runs after it), and the ONLY writer of
+      // crawl_status='completed' must be chainingEngine._finalizeAuditCompletion,
+      // whose atomic `crawl_status != 'completed'` guard decides which caller
+      // runs the once-per-audit work: task verification, audit:completed and
+      // the automatic weekly plan. Setting 'completed' here first made that
+      // guard always lose, so none of that ran (and audit_duration_ms stayed 0).
       last_analysis_at: new Date(),
       last_scraped_at: new Date(),
       last_crawl_summary: enhancedSummary,
@@ -434,7 +461,7 @@ router.post('/:jobId/summary', async (req, res) => {
 //      V2 / AISO-CV9), no `domain`. It never creates the report (domain is
 //      a required schema field it doesn't have) — it only patches an
 //      existing one via $set, and no-ops if none exists yet.
-router.post('/domain-technical-report', async (req, res) => {
+router.post('/domain-technical-report', requireWorkerAuth, async (req, res) => {
   try {
     const {
       projectId, domain, robotsStatus, robotsExists, robotsContent,
@@ -472,7 +499,7 @@ router.post('/domain-technical-report', async (req, res) => {
       const patched = await DomainTechnicalReport.findOneAndUpdate(
         { projectId },
         { $set: patch },
-        { upsert: false, new: true }
+        { upsert: false, returnDocument: 'after' }
       );
 
       if (!patched) {
@@ -520,7 +547,7 @@ router.post('/domain-technical-report', async (req, res) => {
         frameworkType: frameworkType || null,
         createdAt: new Date()
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     console.log(`[API] Domain technical report stored | projectId=${projectId} | domain=${domain} | robotsExists=${robotsExists} | sitemapExists=${sitemapExists} | sslValid=${sslValid} (${sslStatus}) | httpsRedirect=${httpsRedirect} | framework=${frameworkType?.name || 'unknown'}`);
@@ -545,7 +572,7 @@ router.post('/domain-technical-report', async (req, res) => {
  */
 
 // POST /jobs/headless-accessibility-report - Store headless accessibility scan results
-router.post('/headless-accessibility-report', async (req, res) => {
+router.post('/headless-accessibility-report', requireWorkerAuth, async (req, res) => {
   try {
     const { projectId, seo_jobId, results } = req.body;
 
@@ -593,7 +620,7 @@ router.post('/headless-accessibility-report', async (req, res) => {
  */
 
 // POST /jobs/:jobId/progress - Update job progress
-router.post('/:jobId/progress', async (req, res) => {
+router.post('/:jobId/progress', requireWorkerAuth, async (req, res) => {
   try {
     const { jobId } = req.params;
     const { percentage, step, message, subtext, projectId } = req.body;
@@ -651,7 +678,7 @@ router.post('/:jobId/progress', async (req, res) => {
 });
 
 // GET /jobs/claim - Claim a job for PULL model processing
-router.get('/claim', async (req, res) => {
+router.get('/claim', requireWorkerAuth, async (req, res) => {
   try {
     const { job_type } = req.query;
     

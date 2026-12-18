@@ -275,7 +275,7 @@ export async function importValidatedBatch({ projectId, userId, batchId, mode })
         recoveryReason: null,
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   );
 
   if (!claimed) {

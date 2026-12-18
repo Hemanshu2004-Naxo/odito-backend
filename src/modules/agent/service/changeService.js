@@ -21,6 +21,9 @@
  *   - Writers may add a preflight (refuse before writing), buildAfter (the full value to write, built from the value
  *     read) and verifyLive (the public page must show the value before a change counts as verified; recheckLive
  *     re-runs it later). A 'partial' write (Wix: draft saved, publish failed) ends `executed` with the error.
+ *   - A writer with `undoWhenNotVerified` (site-wide switches such as Odito's breadcrumb output) is undone right away
+ *     through the normal undo path when the public pages do not prove it (history code AUTO_ROLLBACK): nothing that
+ *     was not verified stays on the site. The undo keeps every undo rule (re-read first, never over a human edit).
  *   - Logs carry ids, statuses and codes only, never a value.
  */
 import crypto from 'node:crypto';
@@ -321,7 +324,7 @@ export function createChangeService({
       return finish('apply_uncertain', { writeState: 'unknown', error: { code: error?.code || 'WRITE_OUTCOME_UNKNOWN', message: 'The write may or may not have landed; the site will be re-read to decide.' } }, 'WRITE_OUTCOME_UNKNOWN');
     }
 
-    return finishLanded(finish, writer, site, started, {});
+    return undoIfNotVerified(writer, await finishLanded(finish, writer, site, started, {}), { projectId, userId });
   }
 
   /** After a confirmed write: read back, check the public page (verifyLive writers), then verified | executed. */
@@ -339,6 +342,20 @@ export function createChangeService({
     const live = stored ? await checkLive(writer, site, started.target, started.after, started.before) : null;
     const ok = stored && (live ? live.ok === true : true);
     return finish(ok ? 'verified' : 'executed', { ...extra, afterObserved: observed, writeState: 'landed', executedAt: at, verification: { ok, at, observed, live } }, code);
+  }
+
+  /**
+   * `undoWhenNotVerified` writers: a write that landed but that the public pages do not prove (verification.live.ok
+   * false) is undone at once by the same undo as the button, recorded as AUTO_ROLLBACK. Anything else is returned as is.
+   */
+  async function undoIfNotVerified(writer, done, { projectId, userId }) {
+    if (writer.undoWhenNotVerified !== true || done?.status !== 'executed' || done.verification?.live?.ok !== false) return done;
+    try {
+      return await undo({ projectId, changeId: done._id, userId, auto: true });
+    } catch (error) {
+      log.warn?.('agent_change_auto_undo_not_started', { changeId: String(done._id), code: error?.code || null });
+      return done;
+    }
   }
 
   /** Part of the change landed (Wix: draft saved, not published): executed with the error, re-checkable later. */
@@ -359,7 +376,7 @@ export function createChangeService({
    * Restores `before`, only from executed/verified, and only if the live value is still exactly what was written.
    * Returns the change in its final status: rolled_back | rollback_conflict | (back to executed/verified with rollback.error).
    */
-  async function undo({ projectId, changeId, userId }) {
+  async function undo({ projectId, changeId, userId, auto = false }) {
     if (!userId) throw new ChangeError('UNAUTHENTICATED', 401, 'A signed-in user is required.');
     const change = await loadOwned(projectId, changeId);
     if (!['executed', 'verified'].includes(change.status)) throw new ChangeError('NOT_UNDOABLE', 409, `A change that is ${change.status} cannot be undone.`, { status: change.status });
@@ -420,7 +437,7 @@ export function createChangeService({
       const set = { 'rollback.ok': stored && !partialError && (live ? live.ok === true : true), 'rollback.at': now(), 'rollback.restoredValue': restored, 'rollback.live': live };
       if (partialError) set['rollback.error'] = { code: partialError.code || 'PARTIALLY_RESTORED', message: partialError.message || 'Only part of the undo was applied.' };
       else if (live && !live.ok) set['rollback.error'] = undoLiveError(live);
-      return to('rolled_back', set);
+      return to('rolled_back', set, auto ? 'AUTO_ROLLBACK' : null);
     } catch {
       return to('rolled_back', { 'rollback.ok': null, 'rollback.at': now(), 'rollback.restoredValue': null, ...(partialError ? { 'rollback.error': { code: partialError.code, message: partialError.message } } : {}) });
     }

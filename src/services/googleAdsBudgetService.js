@@ -172,10 +172,12 @@ export async function getCampaignBudgetHealth(projectId, customerId) {
   windowStart.setUTCDate(windowStart.getUTCDate() - (BURN_RATE_WINDOW_DAYS - 1));
 
   const campaigns = await GoogleAdsCampaign.find({ project_id: projectId, google_ads_customer_id: customerId, is_removed: false }).lean();
+  // One series query for every campaign (was one per campaign); scoreBudget reads only `cost`.
+  const seriesByCampaign = await GoogleAdsCampaignMetrics.getBulkCampaignSeries(projectId, campaigns.map((c) => c.campaign_id), windowStart, today, ['cost']);
 
   const results = [];
   for (const campaign of campaigns) {
-    const recentMetricsRows = await GoogleAdsCampaignMetrics.getCampaignSeries(projectId, campaign.campaign_id, windowStart, today);
+    const recentMetricsRows = seriesByCampaign.get(campaign.campaign_id) || [];
     const budgetScore = scoreBudget(campaign, recentMetricsRows);
     results.push({ campaignId: campaign.campaign_id, campaignName: campaign.name, ...budgetScore });
   }
@@ -194,6 +196,9 @@ export async function generateBudgetAlerts(projectId, customerId) {
   const totalDaysInMonth = daysInMonth(today);
 
   const campaigns = await GoogleAdsCampaign.find({ project_id: projectId, google_ads_customer_id: customerId, is_removed: false }).lean();
+  // One series query for the campaigns that have a budget (was one per campaign); only `cost` is read below.
+  const budgeted = campaigns.filter((c) => c.budget?.amount > 0).map((c) => c.campaign_id);
+  const seriesByCampaign = await GoogleAdsCampaignMetrics.getBulkCampaignSeries(projectId, budgeted, windowStart, today, ['cost']);
 
   const alerts = [];
   for (const campaign of campaigns) {
@@ -207,7 +212,7 @@ export async function generateBudgetAlerts(projectId, customerId) {
       continue;
     }
 
-    const recentMetricsRows = await GoogleAdsCampaignMetrics.getCampaignSeries(projectId, campaign.campaign_id, windowStart, today);
+    const recentMetricsRows = seriesByCampaign.get(campaign.campaign_id) || [];
     if (!recentMetricsRows.length) continue; // nothing spent yet, nothing to alert on
 
     const avgDailySpend = recentMetricsRows.reduce((sum, r) => sum + (r.cost || 0), 0) / recentMetricsRows.length;

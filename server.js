@@ -85,6 +85,7 @@ import { startWeeklyRecheckScheduler } from './src/modules/jobs/service/weeklyRe
 import { startDeletedProjectPurgeScheduler } from './src/modules/jobs/service/deletedProjectPurgeScheduler.js';
 import { startStaleLockScheduler } from './src/modules/jobs/service/staleLockScheduler.js';
 import { startVerificationBatchRecoveryScheduler } from './src/modules/verification/service/verificationBatchRecoveryScheduler.js';
+import { startAuthorFixReverifyScheduler } from './src/modules/author_schema_fix/service/reverifyScheduler.js';
 import { startSocialScheduler } from './src/modules/social_meta/service/socialSchedulerService.js';
 import { startBulkImportRecoveryScheduler } from './src/modules/social_meta/service/bulkImport/bulkImportRecoveryScheduler.js';
 import { startCalendarRecoveryScheduler } from './src/modules/social_meta/service/calendar/calendarRecoveryScheduler.js';
@@ -107,8 +108,16 @@ import { requireAdmin } from './src/middleware/auth.middleware.js';
 import healthRoutes, { markStartupComplete } from './src/monitoring/healthRoutes.js';
 import { llmRequestContext } from './src/services/llm.js';
 import { ensureLlmUsageIndexes } from './src/services/llmUsageIndexes.js';
+import hideInternalErrors from './src/middleware/hideInternalErrors.js';
+import requireWorkerAuth, { WORKER_SECRET_HEADER } from './src/middleware/workerAuth.js';
+import { apiPrivateByDefault } from './src/middleware/httpCache.js';
+import { requireLoginUnlessPublic } from './src/middleware/publicApi.js';
+import { securityEventRecorder } from './src/services/securityEvents.js';
+import { mountPublicStorage, mountSignedVideos } from './src/middleware/fileRoutes.js';
 
 
+
+const workerJson = express.json({ limit: '50mb' });
 
 const startServer = async () => {
 
@@ -175,11 +184,13 @@ const startServer = async () => {
 
   // 🔒 SECURITY: room joins are authorized in src/socket/roomAuthorization.js (verified, active, current-version
   // user who owns the project / the job's project). Connections without a token stay allowed, but they can join nothing.
+  const { readCookie } = await import('./src/modules/user/service/authCookie.js');
   const { resolveSocketIdentity, authorizeProjectRoom, authorizeAuditRoom, mongoLookups } = await import('./src/socket/roomAuthorization.js');
   const roomLookups = await mongoLookups();
 
   io.use((socket, next) => {
-    const token = socket.handshake.auth?.token || socket.handshake.query?.token;
+    // Bearer-style token from the client, or the HttpOnly session cookie the browser sends with the handshake (step 6).
+    const token = socket.handshake.auth?.token || socket.handshake.query?.token || readCookie(socket.handshake.headers?.cookie);
     socket.identity = resolveSocketIdentity(token);
     socket.userId = socket.identity?.userId || null;
     if (token && !socket.identity) console.warn(`⚠️ Socket auth failed | socketId=${socket.id}`);
@@ -275,6 +286,10 @@ const startServer = async () => {
   // jobs, an interrupted barrier, etc).
   startVerificationBatchRecoveryScheduler();
 
+  // Author & Schema Auto-Fix: re-runs the checks of applied fixes that could not decide (crawl failed, timed out or
+  // saw an older copy): 3 retries with backoff, then the owner sees "could not check". AUTHOR_FIX_REVERIFY_SCHEDULER=off.
+  startAuthorFixReverifyScheduler();
+
   // Social Publishing: per-minute cron that actually publishes scheduled
   // posts to real Facebook/Instagram accounts once they're due. OFF by
   // default — set SOCIAL_SCHEDULER_ENABLED=true to turn it on (see
@@ -348,25 +363,14 @@ const startServer = async () => {
 
 
 
-  console.log("📂 Serving screenshots from:", storagePath);
-
-
-
-  app.use(
-
-    "/storage",
-
-    express.static(storagePath)
-
-  );
+  // Only avatars and post images are open; see src/middleware/fileRoutes.js.
+  mountPublicStorage(app, storagePath);
 
 
 
   /**
 
-   * STATIC FILE SERVING FOR AUDIO AND VIDEO
-
-   * Move both audio and video storage into the backend project
+   * VIDEO FILES: rendered into the backend project, served only through signed links (mounted below, after CORS)
 
    */
 
@@ -384,21 +388,11 @@ const startServer = async () => {
 
 
 
-  // Ensure public directories exist
+  // Ensure the videos directory exists
 
   const audioDir = path.join(publicPath, "audio");
 
   const videosDir = path.join(publicPath, "videos");
-
-  
-
-  if (!fs.existsSync(audioDir)) {
-
-    fs.mkdirSync(audioDir, { recursive: true });
-
-    console.log("🎵 Created audio directory:", audioDir);
-
-  }
 
   
 
@@ -412,42 +406,11 @@ const startServer = async () => {
 
 
 
-  console.log("🎵 Serving audio files from:", audioDir);
-
-  app.use("/audio", express.static(audioDir));
-
-
-
-  console.log("🎬 Serving video files from:", videosDir);
-
-  app.use("/videos", express.static(videosDir));
-
-
-
-  // Create and serve reports directory for PDF files
-
-  const reportsDir = path.join(__dirname, 'reports');
-
-  if (!fs.existsSync(reportsDir)) {
-
-    fs.mkdirSync(reportsDir, { recursive: true });
-
-    console.log("📊 Created reports directory:", reportsDir);
-
-  }
-
-  console.log("📊 Serving PDF reports from:", reportsDir);
-
-  app.use("/reports", express.static(reportsDir));
-
-
-
   // Security headers for the API surface (mounted here, so it covers /api/*,
-  // /, and the debug/test routes below — deliberately NOT the static
-  // /storage,/audio,/videos,/reports handlers registered above, so nothing
-  // interferes with the frontend loading avatars/screenshots/PDF reports
-  // cross-origin; uploaded avatars are already re-encoded to real WebP by
-  // sharp on upload).
+  // /, the signed /videos links and the debug/test routes below — deliberately
+  // NOT the static /storage folders registered above, so nothing interferes
+  // with the frontend loading avatars and post images cross-origin; uploaded
+  // avatars are already re-encoded to real WebP by sharp on upload).
   //   - contentSecurityPolicy: off — a JSON API plus a one-line HTML health
   //     page gains nothing from CSP and it's an easy way to break a future
   //     embedded response.
@@ -475,6 +438,12 @@ const startServer = async () => {
 
 
 
+  // Videos, only with a signed and unexpired link (src/middleware/fileRoutes.js). After CORS, so the frontend can download them too.
+
+  mountSignedVideos(app, videosDir);
+
+
+
   // Liveness (/healthz), readiness (/readyz) and Prometheus metrics (/metrics, bearer-protected). Mounted at the root and under /api (a reverse
   // proxy often forwards only /api), before the body parsers and the /api routes: no session, no JSON parsing. See src/monitoring/healthRoutes.js.
   app.use('/api', healthRoutes);
@@ -492,16 +461,28 @@ const startServer = async () => {
 
 
 
-  // Increase payload limit to avoid "request entity too large"
+  // Only the workers send whole crawl results, and they prove who they are in a header, so strangers are refused before the body is read.
+  // Everyone else: 15 MB, which still fits a 10 MB reference image sent as base64.
+  app.use(['/api/jobs', '/api/workers'], (req, res, next) => (req.get(WORKER_SECRET_HEADER) ? requireWorkerAuth(req, res, () => workerJson(req, res, next)) : next()));
 
-  app.use(express.json({ limit: '50mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
-  app.use(express.urlencoded({ limit: '50mb', extended: true }));
+  app.use(express.urlencoded({ limit: '1mb', extended: true }));
+
+  app.use(hideInternalErrors);
 
 
 
   // AI usage log: a Claude / DataForSEO call made while serving a request is attributed to its user and project.
   app.use(llmRequestContext);
+  // private, no-cache on every /api response unless the handler sets its own (src/middleware/httpCache.js).
+  app.use('/api', apiPrivateByDefault);
+  // Security event log: sign-ins, password/account changes and admin changes, written after the response (src/services/securityEvents.js).
+  app.use('/api', securityEventRecorder);
+
+  // Deny by default: every /api route below needs a login unless it is on the public list (src/middleware/publicApi.js).
+
+  app.use('/api', requireLoginUnlessPublic);
 
   app.use('/api/serp-standard', serpStandardRoutes);
   app.use('/api', routes);
@@ -542,7 +523,7 @@ const startServer = async () => {
 
   // Test endpoint for debugging
 
-  app.get('/api/test', (req, res) => {
+  app.get('/api/test', auth, requireAdmin(), (req, res) => {
 
     console.log('🧪 Test endpoint called');
 
@@ -554,11 +535,13 @@ const startServer = async () => {
 
   // File validation endpoints
 
-  app.get('/api/validate/audio/:projectId', (req, res) => {
+  app.get('/api/validate/audio/:projectId', auth, requireAdmin(), (req, res) => {
 
     try {
 
       const { projectId } = req.params;
+
+      if (!/^[a-f0-9]{24}$/i.test(projectId)) return res.status(400).json({ success: false, message: 'Invalid project ID' });
 
       const audioPath = path.join(audioDir, `${projectId}.mp3`);
 
@@ -570,9 +553,7 @@ const startServer = async () => {
 
           success: false,
 
-          message: 'Audio file not found',
-
-          path: audioPath
+          message: 'Audio file not found'
 
         });
 
@@ -584,11 +565,7 @@ const startServer = async () => {
 
         success: true,
 
-        message: 'Audio file exists',
-
-        url: `/audio/${projectId}.mp3`,
-
-        path: audioPath
+        message: 'Audio file exists'
 
       });
 
@@ -608,11 +585,13 @@ const startServer = async () => {
 
 
 
-  app.get('/api/validate/video/:projectId', (req, res) => {
+  app.get('/api/validate/video/:projectId', auth, requireAdmin(), (req, res) => {
 
     try {
 
       const { projectId } = req.params;
+
+      if (!/^[a-f0-9]{24}$/i.test(projectId)) return res.status(400).json({ success: false, message: 'Invalid project ID' });
 
       const videoPath = path.join(videosDir, `${projectId}.mp4`);
 
@@ -624,9 +603,7 @@ const startServer = async () => {
 
           success: false,
 
-          message: 'Video file not found',
-
-          path: videoPath
+          message: 'Video file not found'
 
         });
 
@@ -640,9 +617,7 @@ const startServer = async () => {
 
         message: 'Video file exists',
 
-        url: `/videos/${projectId}.mp4`,
-
-        path: videoPath
+        url: `/videos/${projectId}.mp4`
 
       });
 
@@ -674,11 +649,14 @@ const startServer = async () => {
 
     console.error('  Stack:', err.stack);
 
-    res.status(500).json({
+    // The body parsers set a 4xx status: too large (413), not valid JSON (400).
+    const status = err.status >= 400 && err.status < 500 ? err.status : 500;
+
+    res.status(status).json({
 
       success: false,
 
-      message: 'Something went wrong!',
+      message: status === 413 ? 'The request is too large.' : status === 500 ? 'Something went wrong!' : 'The request is not valid.',
 
       error: process.env.NODE_ENV === 'development' ? err.message : undefined,
 

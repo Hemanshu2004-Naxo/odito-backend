@@ -5,7 +5,7 @@
  * SEO_RULES_VERSION). Every version listed there must have an entry here; seoRulesVersions.test.js
  * checks that.
  */
-export const CURRENT_SEO_RULES_VERSION = '2026-12-10.2';
+export const CURRENT_SEO_RULES_VERSION = '2026-12-14.4';
 
 export const SEO_RULES_VERSIONS = Object.freeze({
   '2026-12-10.1': {
@@ -24,6 +24,41 @@ export const SEO_RULES_VERSIONS = Object.freeze({
       'crawling, so author, FAQ, breadcrumb and structured-data checks could report schema as missing when it was there.',
     minSignalsVersion: 2,
   },
+  '2026-12-12.1': {
+    date: '2026-12-12',
+    summary:
+      'Author, author photo and author schema checks now run only on single blog posts and articles. Before, ' +
+      'they also ran on service, contact, legal and home pages whenever the SEO plugin marked every page as an article.',
+    minSignalsVersion: 2,
+  },
+  '2026-12-14.1': {
+    date: '2026-12-14',
+    summary:
+      'The "Article schema missing" check now runs only on blog posts and articles. Before, it also flagged ' +
+      'ordinary WordPress pages (landing, shop, team, service pages) when the SEO plugin labelled every page as an article.',
+    minSignalsVersion: 2,
+  },
+  '2026-12-14.2': {
+    date: '2026-12-14',
+    summary:
+      'The Organization schema check now says which plugin or code prints the Organization entity, never counts a Person ' +
+      '(Rank Math or Yoast set to "Person") as an Organization, and words a missing address as a recommended field, not an error.',
+    minSignalsVersion: 2,
+  },
+  '2026-12-14.3': {
+    date: '2026-12-14',
+    summary:
+      'An Organization printed by both your SEO plugin and your theme or a code snippet (the same entity) is now treated as one, ' +
+      'and other pages showing a copy of the home page\u2019s entity are no longer flagged for an address the home page already has.',
+    minSignalsVersion: 2,
+  },
+  '2026-12-14.4': {
+    date: '2026-12-14',
+    summary:
+      'The sameAs (social profiles) check now reads the whole Organization entity: links printed by your theme or a code snippet ' +
+      'for the same business count, and business subtypes such as ProfessionalService are checked too.',
+    minSignalsVersion: 2,
+  },
 });
 
 /** page_structure_signals.version a page needs for the current rules (pages below keep older checks). */
@@ -40,7 +75,8 @@ export function buildRulesNotice({ pagesTotal, pagesNeedingRecrawl, now = new Da
   const entry = SEO_RULES_VERSIONS[CURRENT_SEO_RULES_VERSION];
   if (!entry) return null;
   const recent = Object.entries(SEO_RULES_VERSIONS)
-    .filter(([, v]) => (now.getTime() - new Date(`${v.date}T00:00:00Z`).getTime()) / 86_400_000 <= RULES_NOTICE_DAYS)
+    // Updates dated after `now` are not listed yet; older than the window are dropped.
+    .filter(([, v]) => { const age = (now.getTime() - new Date(`${v.date}T00:00:00Z`).getTime()) / 86_400_000; return age >= 0 && age <= RULES_NOTICE_DAYS; })
     .sort(([a], [b]) => (a < b ? 1 : -1))
     .map(([version, v]) => ({ version, date: v.date, summary: v.summary }));
   const ageDays = (now.getTime() - new Date(`${entry.date}T00:00:00Z`).getTime()) / 86_400_000;

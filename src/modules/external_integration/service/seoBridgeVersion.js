@@ -60,6 +60,17 @@ export const BRIDGE_CAPABILITY_MIN_VERSIONS = Object.freeze({
   faq_schema_delete: '1.7.0',
   // GET /page-facts/{postId} — read-only facts for the Author & Schema Auto-Fix.
   page_facts: '1.8.0',
+  // Author & Schema Auto-Fix writes: schema overrides, Person fields per author, heading levels, cache purge.
+  author_schema_fix: '1.9.0',
+  // The author profile form (GET/PUT /author-profile) and the opt-in Odito author box (PUT /author-box).
+  author_profile: '1.10.0',
+  // Removing / retyping Rank Math's own page schemas (an Article on a service page) by their rendered @id.
+  rank_math_page_schema_nodes: '1.10.1',
+  // Odito's own site-wide BreadcrumbList: GET/PUT /breadcrumbs (compare-and-set + cache purge), GET /breadcrumbs/preview.
+  breadcrumb_output: '1.11.0',
+  // organization.kind (Person / Company) and organization.localSeo (Rank Math's Local SEO module), compare-and-set.
+  organization_kind: '1.12.0',
+  heading_html_block: '1.13.0',
 });
 
 // odito_backend/src/modules/external_integration/service/ -> repo root is 5 levels up.

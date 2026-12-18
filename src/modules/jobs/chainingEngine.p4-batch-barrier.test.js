@@ -248,7 +248,7 @@ describe('chainingEngine.process — Verification Batch barrier wiring + regress
     });
 
     verificationFinalizer.finalizeVerification = async (rid) => {
-      return PageVerificationRun.findOneAndUpdate({ runId: rid }, { $set: { status: 'completed' } }, { new: true });
+      return PageVerificationRun.findOneAndUpdate({ runId: rid }, { $set: { status: 'completed' } }, { returnDocument: 'after' });
     };
 
     const job = makeJob({ project_id: projectId, run_id: runId, input_data: { mode: 'url_verification' } });
@@ -283,7 +283,7 @@ describe('chainingEngine.process — Verification Batch barrier wiring + regress
     });
 
     verificationFinalizer.finalizeVerification = async (rid) => {
-      return PageVerificationRun.findOneAndUpdate({ runId: rid }, { $set: { status: 'completed' } }, { new: true });
+      return PageVerificationRun.findOneAndUpdate({ runId: rid }, { $set: { status: 'completed' } }, { returnDocument: 'after' });
     };
 
     const job = makeJob({ project_id: projectId, run_id: runIdB, input_data: { mode: 'url_verification' } });
@@ -318,7 +318,7 @@ describe('chainingEngine.process — Verification Batch barrier wiring + regress
     });
 
     verificationFinalizer.finalizeVerification = async (rid) => {
-      return PageVerificationRun.findOneAndUpdate({ runId: rid }, { $set: { status: 'completed' } }, { new: true });
+      return PageVerificationRun.findOneAndUpdate({ runId: rid }, { $set: { status: 'completed' } }, { returnDocument: 'after' });
     };
 
     const job = makeJob({ project_id: projectId, run_id: runIdA, input_data: { mode: 'url_verification' } });

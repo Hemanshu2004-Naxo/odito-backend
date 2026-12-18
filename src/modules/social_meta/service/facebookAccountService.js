@@ -189,10 +189,18 @@ export async function persistDiscoveredFacebookPages({ userId, projectId, pages,
   const savedAccounts = [];
   const verifiedAt = inspection?.valid ? new Date() : null;
 
+  // One read for every Page's existing row (was one findOne per Page). Full documents: each is saved
+  // below so the schema's encrypt setter runs.
+  const persistable = pages.filter((p) => p.accessToken);
+  const existingAccounts = persistable.length
+    ? await SocialAccount.find({ project_id: projectId, platform: 'facebook', platformAccountId: { $in: [...new Set(persistable.map((p) => p.id))] } })
+    : [];
+  const existingByPageId = new Map(existingAccounts.map((a) => [a.platformAccountId, a]));
+
   for (const page of pages) {
     if (!page.accessToken) continue; // Meta occasionally omits access_token for a task-restricted Page — nothing safe to persist for it.
 
-    let account = await SocialAccount.findOne({ project_id: projectId, platform: 'facebook', platformAccountId: page.id });
+    let account = existingByPageId.get(page.id);
     if (!account) {
       account = new SocialAccount({
         user_id: userId,
@@ -201,6 +209,7 @@ export async function persistDiscoveredFacebookPages({ userId, projectId, pages,
         platformAccountId: page.id,
         accountType: 'page',
       });
+      existingByPageId.set(page.id, account); // the same Page listed twice reuses this document, as a re-read would have found it
     }
     account.platformAccountName = page.name;
     account.pageId = page.id;
@@ -230,6 +239,7 @@ export async function persistDiscoveredFacebookPages({ userId, projectId, pages,
     } catch (saveError) {
       if (saveError?.code === 11000) {
         account = await SocialAccount.findOne({ project_id: projectId, platform: 'facebook', platformAccountId: page.id });
+        if (account) existingByPageId.set(page.id, account);
       } else {
         throw saveError;
       }
@@ -243,8 +253,17 @@ export async function persistDiscoveredFacebookPages({ userId, projectId, pages,
   // Assigned through the document so the schema's encrypt setter runs;
   // 'expired' rows are reactivated, 'revoked' ones (user-disconnected or
   // unlinked on Meta) are deliberately left for Instagram discovery to decide.
+  // One read for the Instagram rows of every saved Page (was one find per Page).
+  const savedPageIds = [...new Set(savedAccounts.map((a) => a.platformAccountId))];
+  const igRowsByPageId = new Map();
+  if (savedPageIds.length) {
+    for (const ig of await SocialAccount.find({ project_id: projectId, platform: 'instagram', pageId: { $in: savedPageIds } })) {
+      if (!igRowsByPageId.has(ig.pageId)) igRowsByPageId.set(ig.pageId, []);
+      igRowsByPageId.get(ig.pageId).push(ig);
+    }
+  }
   for (const fbAccount of savedAccounts) {
-    const igRows = await SocialAccount.find({ project_id: projectId, platform: 'instagram', pageId: fbAccount.platformAccountId });
+    const igRows = igRowsByPageId.get(fbAccount.platformAccountId) || [];
     for (const ig of igRows) {
       ig.accessToken = fbAccount.accessToken;
       ig.tokenExpiresAt = fbAccount.tokenExpiresAt;

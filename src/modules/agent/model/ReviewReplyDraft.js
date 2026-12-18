@@ -42,17 +42,15 @@ const reviewReplyDraftSchema = new mongoose.Schema({
 }, { collection: 'agent_review_reply_drafts', timestamps: true, versionKey: false });
 
 // Every change moves the expiry to 30 days from now.
-reviewReplyDraftSchema.pre('save', function setExpiryOnSave(next) {
+reviewReplyDraftSchema.pre('save', function setExpiryOnSave() {
   this.expiresAt = draftExpiry();
-  next();
 });
 for (const op of ['findOneAndUpdate', 'updateOne', 'updateMany', 'replaceOne']) {
-  reviewReplyDraftSchema.pre(op, function setExpiryOnUpdate(next) {
+  reviewReplyDraftSchema.pre(op, function setExpiryOnUpdate() {
     const update = this.getUpdate() || {};
     if (op === 'replaceOne') update.expiresAt = draftExpiry();
     else update.$set = { ...(update.$set || {}), expiresAt: draftExpiry() };
     this.setUpdate(update);
-    next();
   });
 }
 

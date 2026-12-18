@@ -372,7 +372,7 @@ router.get("/google/callback", async (req, res) => {
               connected_at: new Date()
             }
           },
-          { upsert: true, new: true, runValidators: true }
+          { upsert: true, returnDocument: 'after', runValidators: true }
         );
 
         // Reconnecting reuses the same GoogleConnection._id even when the
@@ -434,7 +434,7 @@ router.get("/google/callback", async (req, res) => {
               connected_at: new Date()
             }
           },
-          { upsert: true, new: true, runValidators: true }
+          { upsert: true, returnDocument: 'after', runValidators: true }
         );
 
         // Same reasoning as the google_visibility branch above: reconnecting
@@ -496,7 +496,7 @@ router.get("/google/callback", async (req, res) => {
               connected_at: new Date()
             }
           },
-          { upsert: true, new: true, runValidators: true }
+          { upsert: true, returnDocument: 'after', runValidators: true }
         );
 
         // Reconnecting/changing account reuses the same GoogleConnection._id

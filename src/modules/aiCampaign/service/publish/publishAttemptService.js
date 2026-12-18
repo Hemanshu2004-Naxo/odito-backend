@@ -39,7 +39,7 @@ export async function findOrCreateAttempt({ projectId, draftId, draftVersion, us
         resources: [],
       },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true },
   );
 }
 
@@ -61,7 +61,7 @@ export async function claimPublishLock(attemptId) {
       ],
     },
     { $set: { status: 'publishing', startedAt: new Date(), failureCode: null, failureMessage: null } },
-    { new: true },
+    { returnDocument: 'after' },
   );
 }
 
@@ -70,7 +70,7 @@ export async function recordResource(attemptId, { type, oditoId = null, parentOd
   const updated = await AiCampaignPublishAttempt.findOneAndUpdate(
     { _id: attemptId },
     { $push: { resources: { type, oditoId, parentOditoId, googleResourceName, createdAt: new Date() } } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!updated) throw new NotFoundError('Publish attempt not found');
   return updated;
@@ -81,7 +81,7 @@ export async function markPublished(attemptId, { publishPlanHash } = {}) {
   const updated = await AiCampaignPublishAttempt.findOneAndUpdate(
     { _id: attemptId, status: 'publishing' },
     { $set: { status: 'published', completedAt: new Date(), publishPlanHash: publishPlanHash || null } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!updated) throw new ConflictError('Publish attempt is no longer in progress.');
   return updated;
@@ -104,7 +104,7 @@ export async function markFailed(attemptId, { code, message, hasResources }) {
         failureMessage: message ? String(message).slice(0, 500) : null,
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!updated) throw new NotFoundError('Publish attempt not found');
   return updated;

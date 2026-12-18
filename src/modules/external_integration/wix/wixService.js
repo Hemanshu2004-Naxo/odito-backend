@@ -106,7 +106,7 @@ export function createWixService({
         status: 'not_tested', site_url: null, homepage: { item_id: null, url: null, evidence: [], matched_at: null },
         static_page_count: null, connected_at: now, last_tested_at: null, last_error: null, last_error_code: null,
       } },
-      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
+      { returnDocument: 'after', upsert: true, runValidators: true, setDefaultsOnInsert: true },
     );
     return toStatusShape(connection);
   }

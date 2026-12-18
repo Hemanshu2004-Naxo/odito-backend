@@ -77,7 +77,7 @@ export async function recoverStalePublications({ now = new Date(), config = getP
     const claimed = await SocialPublication.findOneAndUpdate(
       { _id: candidate._id, ...filter },
       { $set: { publishingStartedAt: now, lockedBy: recoveryLock } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!claimed) { summary.skipped += 1; continue; }
 
@@ -124,7 +124,7 @@ export async function reconcileUnknownOutcomes({ now = new Date(), config = getP
     const claimed = await SocialPublication.findOneAndUpdate(
       { _id: candidate._id, ...filter },
       { $set: { reconcileCheckedAt: now }, $inc: { reconcileAttempts: 1 } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!claimed) { summary.skipped += 1; continue; }
 

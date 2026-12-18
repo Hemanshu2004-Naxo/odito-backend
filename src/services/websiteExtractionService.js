@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { workerAuthHeaders } from '../middleware/workerAuth.js';
 import { checkPublicWebsiteUrl } from '../utils/publicWebsiteUrl.js';
 
 /**
@@ -304,7 +305,7 @@ async function callPythonExtractor(url) {
 
       const response = await axios.post(endpoint, { url }, {
         timeout: SCRAPE_TIMEOUT,
-        headers: { 'Content-Type': 'application/json' }
+        headers: { 'Content-Type': 'application/json', ...workerAuthHeaders() }
       });
 
       if (!response.data) {

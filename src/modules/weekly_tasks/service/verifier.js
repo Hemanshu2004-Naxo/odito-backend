@@ -13,6 +13,8 @@
  * DIY-RANK-DROP: a successful, non-stale desktop scan newer than the scan the drop was detected from; back to the
  *   week-ago rank = verified.
  * DEV-BROKEN-LINKS: a crawl newer than the one the links were found in no longer reports the findings on those pages.
+ * DIY-AUTHOR-PROFILE: a crawl newer than the task's evidence no longer reports author_name_bio / author_photo on those
+ *   pages.
  */
 import mongoose from 'mongoose';
 import { normalizeUrlKey } from '../rules/urlKey.js';
@@ -176,6 +178,21 @@ export async function verifyBrokenLinks(task, { db }) {
   return { status: task.userMarkedDoneAt ? 'not_fixed' : 'pending', reasons: [`The last crawl still found broken links on ${open} page${open > 1 ? 's' : ''}.`], metrics: [{ kind: 'pages_fixed', fixed, total: urls.length }], text: `${fixed} of ${urls.length} pages fixed` };
 }
 
+export async function verifyAuthorProfile(task, { db }) {
+  const urls = (task.targets || []).map((t) => t.url).filter(Boolean);
+  if (!urls.length) return { status: null, reasons: [], metrics: [], text: null };
+  const lastAudit = await db.collection('audit_runs').find({ projectId: task.projectId, completedAt: { $ne: null } }).sort({ completedAt: -1 }).limit(1).project({ completedAt: 1 }).next();
+  if (!lastAudit || new Date(lastAudit.completedAt) <= detectedAt(task)) {
+    return task.userMarkedDoneAt ? { status: 'pending', reasons: ['Waiting for the next site crawl.'], metrics: [], text: null } : { status: null, reasons: [], metrics: [], text: null };
+  }
+  const rows = await db.collection('seo_page_issues').find({ projectId: task.projectId, status: 'open', issue_code: { $in: ['author_name_bio', 'author_photo'] }, page_url: { $in: variantsOf(urls) } }, { projection: { page_url: 1 } }).toArray();
+  const open = new Set(rows.map((r) => urlKeyLoose(r.page_url))).size;
+  const fixed = urls.length - Math.min(open, urls.length);
+  const metrics = [{ kind: 'pages_fixed', fixed, total: urls.length }];
+  if (!open) return { status: 'verified', reasons: [], metrics, text: `Author shown on ${urls.length} post${urls.length > 1 ? 's' : ''} (crawl ${new Date(lastAudit.completedAt).toISOString().slice(0, 10)})` };
+  return { status: task.userMarkedDoneAt ? 'not_fixed' : 'pending', reasons: [`The last crawl still found missing author details on ${open} post${open > 1 ? 's' : ''}.`], metrics, text: `${fixed} of ${urls.length} posts fixed` };
+}
+
 const METHODS = {
   'AUTO-TITLE': ['crawl_value', verifyAutoFields],
   'AUTO-META': ['crawl_value', verifyAutoFields],
@@ -185,6 +202,7 @@ const METHODS = {
   'DIY-REVIEW-REPLY': ['gbp_reviews', verifyReviewReply],
   'DIY-RANK-DROP': ['rank_scan', verifyRankDrop],
   'DEV-BROKEN-LINKS': ['crawl_issue', verifyBrokenLinks],
+  'DIY-AUTHOR-PROFILE': ['crawl_issue', verifyAuthorProfile],
 };
 
 /** Runs the check for one task and returns the verification sub-document to store (or null when nothing to check). */

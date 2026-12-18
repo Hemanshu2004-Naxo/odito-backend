@@ -89,7 +89,7 @@ export function createStandardService({
   }
   async function recordOutcome(ok) {
     const cfg = config();
-    const c = await Control.findOneAndUpdate({ _id: 'breaker' }, { $push: { outcomes: { $each: [ok], $slice: -cfg.breakerWindow } } }, { upsert: true, new: true }).lean();
+    const c = await Control.findOneAndUpdate({ _id: 'breaker' }, { $push: { outcomes: { $each: [ok], $slice: -cfg.breakerWindow } } }, { upsert: true, returnDocument: 'after' }).lean();
     if (!ok && breakerShouldOpen(c.outcomes ?? [], cfg)) await openBreaker('failure rate');
   }
 
@@ -160,7 +160,7 @@ export function createStandardService({
     }
     if (prio === 2 && task.priority !== 2 && task.status === 'pending_submission') update.$set = { priority: 2 };
     if (!Object.keys(update).length) return task;
-    return (await Task.findOneAndUpdate({ _id: task._id }, update, { new: true }).lean()) ?? task;
+    return (await Task.findOneAndUpdate({ _id: task._id }, update, { returnDocument: 'after' }).lean()) ?? task;
   }
 
   /** A subscriber no longer wants this task's answer (its Live fast path already answered). The task itself keeps running. */
@@ -214,7 +214,7 @@ export function createStandardService({
           ...(stepDown ? { stepDepth: lower, stepAttempts: 0 } : {}) } }
       : (() => { const e = ended(cfg, finalStatus); return { $set: { ...e.$set, lastError, providerStatusCode: Number.isFinite(code) ? code : null }, $unset: e.$unset }; })();
     if (stepDown) log('warn', 'SERP standard: stepping depth down after repeated provider failures', { taskId: String(task._id), from: stepDepth, to: lower, code });
-    const out = await Task.findOneAndUpdate({ _id: task._id, status: { $in: ['submitted', 'processing', 'pending_submission'] } }, update, { new: true }).lean();
+    const out = await Task.findOneAndUpdate({ _id: task._id, status: { $in: ['submitted', 'processing', 'pending_submission'] } }, update, { returnDocument: 'after' }).lean();
     if (out) emitTaskEvent(out);
     return out;
   }
@@ -310,7 +310,7 @@ export function createStandardService({
       const adopted = await Task.findOneAndUpdate(
         { _id: r.tag, status: { $in: ['pending_submission', 'retry_scheduled'] }, submitAttemptedAt: { $ne: null }, dfsTaskIds: { $ne: r.id } },
         { $set: { status: 'submitted', dfsTaskId: r.id, submittedAt: t, readyHint: true, nextPollAt: t, claimUntil: null, claimToken: null, submitAttemptedAt: null, nextAttemptAt: null }, $inc: { attempts: 1 }, $push: { dfsTaskIds: r.id } },
-        { new: true },
+        { returnDocument: 'after' },
       ).lean();
       if (adopted) { matched += 1; log('warn', 'SERP standard: adopted an orphaned provider task', { taskId: String(adopted._id) }); emitTaskEvent(adopted); }
     }
@@ -325,7 +325,7 @@ export function createStandardService({
     if (!waiting) return { polled: false, reason: 'nothing_waiting' };
     let slot;
     try {
-      slot = await Control.findOneAndUpdate({ _id: 'poller', $or: [{ nextPollAt: null }, { nextPollAt: { $lte: t } }] }, { $set: { nextPollAt: add(t, cfg.pollBaseMs) }, $setOnInsert: { pollIntervalMs: 0 } }, { upsert: true, new: false }).lean();
+      slot = await Control.findOneAndUpdate({ _id: 'poller', $or: [{ nextPollAt: null }, { nextPollAt: { $lte: t } }] }, { $set: { nextPollAt: add(t, cfg.pollBaseMs) }, $setOnInsert: { pollIntervalMs: 0 } }, { upsert: true, returnDocument: 'before' }).lean();
     } catch (err) {
       if (err?.code === DUPLICATE_KEY) return { polled: false, reason: 'not_due' }; // the document exists and is not due: someone polled recently
       throw err;
@@ -378,7 +378,7 @@ export function createStandardService({
       const done = await Task.findOneAndUpdate(
         { _id: task._id, status: { $in: ['submitted', 'processing'] }, dfsTaskId: task.dfsTaskId },
         { $set: { ...e.$set, result: got, outcome, providerStatusCode: verdict.code, completedAt: t, lastError: null }, $unset: e.$unset },
-        { new: true },
+        { returnDocument: 'after' },
       ).lean();
       if (done) { await recordOutcome(true); emitTaskEvent(done); }
       return done;
@@ -397,7 +397,7 @@ export function createStandardService({
     const out = await Task.findOneAndUpdate(
       { _id: task._id, status: { $in: ['submitted', 'processing'] } },
       { $set: { status, readyHint: false, claimUntil: null, claimToken: null, nextPollAt: add(t, directPollDelayMs(task.pollCount ?? 0, cfg, 15_000, random)) }, $inc: { pollCount: 1 } },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean();
     if (out && out.status !== task.status) emitTaskEvent(out);
     return out;

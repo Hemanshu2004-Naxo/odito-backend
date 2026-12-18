@@ -808,7 +808,7 @@ describe('socialPublishing reliability', () => {
     test('LOCK LOSS: if a recovery took over while a slow publish was running, the original worker\'s FAILURE cannot overwrite the recovery\'s decision', async (t) => {
       if (!mongoAvailable) return t.skip('local MongoDB not reachable');
       const id = await dueFb();
-      const claimed = await SocialPublication.findOneAndUpdate({ _id: id }, { $set: { status: 'publishing', lockedBy: 'worker-A', publishingStartedAt: new Date(), publishTrigger: 'scheduler', attempts: 1 } }, { new: true });
+      const claimed = await SocialPublication.findOneAndUpdate({ _id: id }, { $set: { status: 'publishing', lockedBy: 'worker-A', publishingStartedAt: new Date(), publishTrigger: 'scheduler', attempts: 1 } }, { returnDocument: 'after' });
       // recovery took the lock
       await SocialPublication.updateOne({ _id: id }, { $set: { lockedBy: 'recovery:worker-B' } });
       const r = await settleFailure(claimed, { code: 'X', message: 'late failure', category: 'PERMANENT', retryable: false, outcome: 'not_published' });
