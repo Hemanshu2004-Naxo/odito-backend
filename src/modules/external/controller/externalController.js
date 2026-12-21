@@ -2,6 +2,7 @@ import { validationResult } from 'express-validator';
 import mongoose from 'mongoose';
 import ExternalService from '../service/externalService.js';
 import HomepageAuditVideoService from '../service/homepageAuditVideo.service.js';
+import { ensureHomepageAuditKeywords } from '../service/homepageAuditKeywords.service.js';
 import { discoverBusinessFromUrl } from '../service/businessDiscoveryService.js';
 import { randomUUID } from 'node:crypto';
 import { searchBusinesses, PlacesError, PLACES_ERROR } from '../../../services/googlePlacesService.js';
@@ -156,6 +157,36 @@ export const homepagePageSpeedController = async (req, res) => {
  *
  * Body: { type: 'performance' | 'accessibility', ...fields }
  */
+/**
+ * GET /external/homepage-audit/:id/keywords?address=<confirmed business address>
+ * The keywords the audited domain ranks for on Google page 1 (DataForSEO Labs ranked keywords, positions 1-10, top 50 by traffic).
+ * The domain comes from the STORED audit, never from the request, so this cannot be used to look up any other site. The answer is
+ * saved on the audit (snapshot.top_keywords) and later requests for the same audit are answered from there without a provider call.
+ * No login; the route requires the audit's own key (requireQuickAuditKey).
+ */
+export const homepageAuditKeywordsController = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid audit ID' });
+    }
+    const address = typeof req.query.address === 'string' ? req.query.address : null;
+    const data = await ensureHomepageAuditKeywords(id, address);
+    if (!data) return res.status(404).json({ success: false, message: 'Audit not found' });
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    const code = error?.code ?? null;
+    if (code === 'INVALID_TARGET') {
+      return res.status(422).json({ success: false, code, message: error.message });
+    }
+    LoggerUtil.warn('[EXTERNAL] Quick Audit keywords failed', { auditId: req.params.id, code, message: error?.message });
+    if (code === 'DATAFORSEO_NOT_CONFIGURED') {
+      return res.status(503).json({ success: false, code, message: 'Keyword data is not available right now.' });
+    }
+    return res.status(502).json({ success: false, code: code || 'KEYWORDS_FAILED', message: 'Could not load keyword rankings. Please try again.' });
+  }
+};
+
 export const patchHomepageAuditController = async (req, res) => {
   try {
     const { id } = req.params;
@@ -207,6 +238,16 @@ export const patchHomepageAuditController = async (req, res) => {
     }
 
     console.log(`[EXTERNAL] Snapshot patched (${type}) for audit: ${id}`);
+
+    // Accessibility finished (or failed): the audit is as complete as the video needs, so the video starts by itself.
+    // PageSpeed is not waited for; the video says it is not measured yet. Fire-and-forget: never delays or fails this response.
+    if (type === 'accessibility') {
+      const address = typeof fields.address === 'string' ? fields.address : null;
+      HomepageAuditVideoService.autoStart(id, { address }).catch((err) => {
+        console.error(`[EXTERNAL] Auto video start failed | auditId=${id}:`, err.message);
+      });
+    }
+
     return res.status(200).json({ success: true });
 
   } catch (error) {

@@ -39,6 +39,7 @@ export const PUBLIC_API = Object.freeze([
   ['POST', '/external/homepage-audit', 'Quick Audit'],
   ['POST', '/external/audit/free', 'Quick Audit'],
   ['PATCH', '/external/homepage-audit/:id', 'audit key'],
+  ['GET', '/external/homepage-audit/:id/keywords', 'audit key'],
   ['POST', '/external/homepage-audit-video', 'audit key'],
   ['GET', '/external/homepage-audit-video/:id', 'audit key'],
   ['GET', '/homepage-audit-pdf/:id/data', 'audit key'],

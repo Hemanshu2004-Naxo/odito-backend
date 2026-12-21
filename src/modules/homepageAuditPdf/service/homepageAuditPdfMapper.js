@@ -79,6 +79,7 @@ function mapHomepageAuditToPdfData(homepageAuditDoc) {
       accessibility: _buildAccessibilitySection(sections.accessibility, scores.accessibility, readiness),
       socialPresence: _buildSocialSection(pageInfo),
       localSeo: _buildLocalSeoSection(pageInfo, readiness),
+      keywords: _buildKeywordsSection(snapshot.top_keywords),
     },
     recommendations: _buildRecommendations(allChecks),
   };
@@ -315,6 +316,57 @@ function _buildLocalSeoSection(pageInfo, readiness) {
     website: gbp.website || null,
     mapsUrl: gbp.maps_url || null,
     status: gbp.status || null,
+  };
+}
+
+// ── Google page-1 keywords (snapshot.top_keywords, saved by the Quick Audit's
+// keywords endpoint: { target, market, fetchedAt, result: { totalCount,
+// metrics, items } }, items in the ranked-keywords payload shape). Not saved
+// (never loaded, or the provider failed) -> { available: false } and the PDF
+// leaves the page out. A missing figure stays null, never 0.
+// The Quick Audit fetches and shows the top 10 page-1 keywords (owner, 2026-12-18); one A4 page holds up to 15 rows.
+const PDF_KEYWORD_ROWS = 10;
+const _num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+function _keywordChange(k) {
+  if (!k?.rank_changes_known) return { kind: 'unknown', amount: null };
+  if (k.previous_position === null || k.previous_position === undefined) return { kind: 'new', amount: null };
+  const now = _num(k.position_absolute);
+  const before = _num(k.previous_position);
+  if (now === null || before === null) return { kind: 'unknown', amount: null };
+  const diff = before - now;
+  if (diff > 0) return { kind: 'up', amount: diff };
+  if (diff < 0) return { kind: 'down', amount: -diff };
+  return { kind: 'same', amount: 0 };
+}
+
+function _buildKeywordsSection(topKeywords) {
+  const result = topKeywords?.result;
+  if (!result || typeof result !== 'object') return { available: false };
+  const items = Array.isArray(result.items) ? result.items : [];
+  const m = result.metrics && typeof result.metrics === 'object' ? result.metrics : null;
+  const none = !m && items.length === 0;
+  const sum = (...vals) => (vals.some((v) => _num(v) !== null) ? vals.reduce((t, v) => t + (_num(v) ?? 0), 0) : null);
+  return {
+    available: true,
+    location: topKeywords.market?.location_name || null,
+    totalCount: none ? 0 : (_num(m?.count) ?? _num(result.totalCount)),
+    top3: none ? 0 : sum(m?.pos_1, m?.pos_2_3),
+    rest4to10: none ? 0 : _num(m?.pos_4_10),
+    traffic: none ? 0 : _num(m?.etv),
+    rows: items
+      .filter((k) => typeof k?.keyword === 'string' && k.keyword)
+      .slice(0, PDF_KEYWORD_ROWS)
+      .map((k) => ({
+        keyword: k.keyword,
+        position: _num(k.position),
+        change: _keywordChange(k),
+        traffic: _num(k.etv),
+        volume: _num(k.search_volume),
+        difficulty: _num(k.keyword_difficulty),
+        intent: typeof k.intent === 'string' ? k.intent.toLowerCase() : null,
+        path: typeof k.relative_url === 'string' && k.relative_url ? k.relative_url : null,
+      })),
   };
 }
 

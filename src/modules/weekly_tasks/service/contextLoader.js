@@ -22,6 +22,8 @@ import { normalizeUrlKey } from '../rules/urlKey.js';
 import { ISSUE_CODES as TITLE_ISSUE_CODES } from '../rules/autoTitle.js';
 import { ISSUE_CODES as META_ISSUE_CODES } from '../rules/autoMeta.js';
 import { WINDOW_DAYS as REVIEW_WINDOW_DAYS } from '../rules/diyReviewReply.js';
+import { ISSUE_CODES as HEADING_CODES } from '../rules/diyHeadings.js';
+import { ISSUE_CODES as SCHEMA_CODES } from '../rules/diySchema.js';
 import { ageDays } from './week.js';
 
 const OPEN_CHANGE_STATUSES = ['proposed', 'approved', 'executing', 'apply_uncertain', 'rolling_back'];
@@ -84,15 +86,28 @@ export async function loadContext(projectId, { db = mongoose.connection.db, now 
   let altIssues = [];
   let brokenLinkIssues = [];
   const authorIssues = [];
+  // Heading structure and structured data findings (DIY-HEADINGS / DIY-SCHEMA). `detail` is Odito's own finding text
+  // (counts, skipped levels, missing schema fields), never page text: it is shown as evidence, never sent to a model.
+  const headingIssues = [];
+  const schemaIssues = [];
   const pages = new Map();
   const recommendedTitles = new Map();
   const recommendedMetas = new Map();
   if (crawl.used) {
     const issues = await col('seo_page_issues').find(
-      { projectId: pid, status: 'open', issue_code: { $in: [...TITLE_ISSUE_CODES, ...META_ISSUE_CODES, 'images_missing_alt_text', ...BROKEN_CODES, ...AUTHOR_CODES] } },
-      { projection: { issue_code: 1, page_url: 1, severity: 1, before_snapshot: 1, 'context.broken_links': 1 } },
+      { projectId: pid, status: 'open', issue_code: { $in: [...TITLE_ISSUE_CODES, ...META_ISSUE_CODES, 'images_missing_alt_text', ...BROKEN_CODES, ...AUTHOR_CODES, ...HEADING_CODES, ...SCHEMA_CODES] } },
+      { projection: { issue_code: 1, page_url: 1, severity: 1, before_snapshot: 1, 'context.broken_links': 1, 'context.h1_count': 1, 'context.errors': 1, 'context.organization.missing': 1, 'context.organization.status': 1, 'context.logo_url': 1 } },
     ).limit(MAX_ISSUES * 2).toArray();
     for (const i of issues) {
+      if (HEADING_CODES.includes(i.issue_code)) {
+        headingIssues.push({ issueCode: i.issue_code, pageUrl: i.page_url, h1Count: Number.isInteger(i.context?.h1_count) ? i.context.h1_count : null, skipped: (Array.isArray(i.context?.errors) ? i.context.errors : []).filter((e) => typeof e === 'string').slice(0, 5).map((e) => e.slice(0, 80)) });
+        continue;
+      }
+      if (SCHEMA_CODES.includes(i.issue_code)) {
+        const missing = Array.isArray(i.context?.organization?.missing) ? i.context.organization.missing.filter((m) => typeof m === 'string').slice(0, 8) : [];
+        schemaIssues.push({ issueCode: i.issue_code, pageUrl: i.page_url, missingFields: missing, logoUrl: typeof i.context?.logo_url === 'string' ? i.context.logo_url : null });
+        continue;
+      }
       if (TITLE_ISSUE_CODES.includes(i.issue_code)) titleIssues.push({ issueCode: i.issue_code, pageUrl: i.page_url, severity: i.severity || null, detectedTitle: i.before_snapshot?.title ?? null });
       else if (META_ISSUE_CODES.includes(i.issue_code)) metaIssues.push({ issueCode: i.issue_code, pageUrl: i.page_url, severity: i.severity || null, detectedMeta: i.before_snapshot?.metaDescription ?? null });
       else if (i.issue_code === 'images_missing_alt_text') altIssues.push({ pageUrl: i.page_url, snapshot: i.before_snapshot || null });
@@ -252,6 +267,7 @@ export async function loadContext(projectId, { db = mongoose.connection.db, now 
     homeKey,
     crawl,
     titleIssues, metaIssues, altIssues, brokenLinkIssues, authorIssues, authorFixNeeds,
+    headingIssues: headingIssues.slice(0, MAX_ISSUES), schemaIssues: schemaIssues.slice(0, MAX_ISSUES),
     pages,
     recommendedTitles, recommendedMetas,
     openTitleChangeUrls, openMetaChangeUrls, openAltChangeSrcs,

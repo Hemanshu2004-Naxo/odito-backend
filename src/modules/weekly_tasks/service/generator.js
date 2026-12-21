@@ -111,11 +111,14 @@ export function createGenerator({
     }
     const existing = await Plan.findOne({ projectId, weekKey: period.weekKey });
     if (!existing) throw new WeeklyTaskError('CLAIM_FAILED', 409, 'This week\'s plan is being created. Try again in a moment.');
-    if (existing.status === 'ready') return { plan: existing, created: false };
-    const retryable = existing.status === 'failed' || (existing.status === 'generating' && existing.lease?.until && existing.lease.until <= t);
+    // A ready plan WITH tasks is final for the week. A ready plan with NO tasks may be built again (a new audit, new
+    // task types, or "Check again"): there is nothing in it to lose, and the unique (projectId, weekKey) row is reused.
+    const emptyReady = existing.status === 'ready' && !(existing.taskIds?.length) && !(existing.counts?.total);
+    if (existing.status === 'ready' && !emptyReady) return { plan: existing, created: false };
+    const retryable = emptyReady || existing.status === 'failed' || (existing.status === 'generating' && existing.lease?.until && existing.lease.until <= t);
     if (!retryable) throw new WeeklyTaskError('GENERATION_IN_PROGRESS', 409, 'This week\'s plan is being created. Try again in a moment.');
     const reclaimed = await Plan.findOneAndUpdate(
-      { _id: existing._id, status: existing.status, ...(existing.status === 'generating' ? { 'lease.until': { $lte: t } } : {}) },
+      { _id: existing._id, status: existing.status, ...(existing.status === 'generating' ? { 'lease.until': { $lte: t } } : {}), ...(emptyReady ? { 'counts.total': { $in: [0, null] }, $or: [{ taskIds: { $size: 0 } }, { taskIds: { $exists: false } }] } : {}) },
       { $set: { status: 'generating', lease, trigger, triggeredBy: userId || null, failure: { code: null, message: null } }, $inc: { attempts: 1 } },
       { returnDocument: 'after' },
     );
@@ -162,7 +165,7 @@ export function createGenerator({
     return freshness;
   }
 
-  function finishNotes(notes, { ctx, selected, candidates }) {
+  function finishNotes(notes, { ctx, selected, candidates, available = candidates, carriedCount = 0 }) {
     if (config.devFreshness) notes.unshift({ code: 'DEV_FRESHNESS', text: `Development mode: relaxed data-age limits (crawl ${config.freshness.crawlDays} days) are on.` });
     if (sitePlatformOf(ctx) === 'wix') {
       // Wix applies titles and meta descriptions only; alt text on Wix is always DIY, so it never asks to connect.
@@ -170,6 +173,31 @@ export function createGenerator({
     } else if (ctx.wordpress && !ctx.wordpress.connected && selected.some((c) => c.manualFallback)) notes.push({ code: 'CONNECT_WORDPRESS', text: 'Connect WordPress to let Odito apply page fixes for you with one click.' });
     // Only when the DATA ran out (not when the per-type caps limited the pick).
     if (selected.length && candidates.length < config.minTasks) notes.push({ code: 'FEW_TASKS', text: `Only ${selected.length} task${selected.length > 1 ? 's' : ''} could be found from the data Odito has this week.` });
+    if (!selected.length && !carriedCount) notes.push(...emptyPlanNotes(ctx, { candidates, available, notes }));
+  }
+
+  /**
+   * Why a plan has no tasks, from the same facts the rules read (never a guess): the audit is too old or found nothing
+   * a weekly task covers, everything found is skipped / snoozed, and which data sources are not connected yet.
+   */
+  function emptyPlanNotes(ctx, { candidates, available, notes = [] }) {
+    const out = [];
+    const has = (code) => notes.some((n) => n.code === code);
+    const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
+    let why = null;
+    if (candidates.length && !available.length) why = 'Odito found tasks for your site, but you skipped or snoozed all of them, so none are due this week.';
+    else if (available.length) why = 'Odito only found developer tasks for your site, and developer tasks are switched off. Turn them on in Weekly settings to see them.';
+    else if (has('CRAWL_STALE')) why = null; // the rules' own note already says the audit is missing or too old
+    else if (!ctx.crawl?.at) why = 'Your site has no finished audit yet, so Odito had no page problems to pick from.';
+    else if (!ctx.crawl.used) why = `Your last site audit (${day(ctx.crawl.at)}) is older than ${config.freshness.crawlDays} days, so Odito did not use it. Run a recheck to get page tasks.`;
+    else why = `Your last site audit (${day(ctx.crawl.at)}) found nothing a weekly task can work on. Odito looks for title, meta description, alt text, heading, structured data, author and broken link problems.`;
+    if (why) out.push({ code: 'NO_TASKS', text: why });
+    const missing = [];
+    if (!ctx.searchConsole?.connected) missing.push('Search Console (pages that get seen but not clicked)');
+    if (!ctx.gbp?.connected) missing.push('Google Business Profile (posts and review replies)');
+    if (!ctx.ranksFresh?.used && !has('RANKS_STALE')) missing.push('keyword ranking checks (pages that dropped)');
+    if (missing.length) out.push({ code: 'NO_TASKS_SOURCES', text: `More task types become possible with: ${missing.join('; ')}.` });
+    return out;
   }
 
   /** Numbers split types "(1 of 2)" in display order. */
@@ -200,7 +228,7 @@ export function createGenerator({
       const candidates = withoutTargets(raw, blocked);
       const selected = selectCandidates(candidates, { maxTasks: maxTasks - carried.length, includeDev: settings.includeDev, usedPages: carried.flatMap((c) => pagesOf({ catalogId: c.task.catalogId, targets: c.remaining })) });
       labelBatches(selected);
-      finishNotes(notes, { ctx, selected, candidates: raw });
+      finishNotes(notes, { ctx, selected, candidates: raw, available: candidates, carriedCount: carried.length });
       return { dryRun: true, weekKey: period.weekKey, timezone, settings, candidates: raw, selected, carried: carried.map((c) => ({ id: String(c.task._id), catalogId: c.task.catalogId, targets: c.remaining.length })), notes, freshness };
     }
 
@@ -240,7 +268,7 @@ export function createGenerator({
           selected = selectCandidates(candidates, selectOpts);
         }
       }
-      finishNotes(notes, { ctx, selected, candidates: raw });
+      finishNotes(notes, { ctx, selected, candidates: raw, available: candidates, carriedCount: carried.length });
       const refresh = await refreshFacts(settings, plan.weekKey, ctx);
       notes.push(...refresh.notes);
 

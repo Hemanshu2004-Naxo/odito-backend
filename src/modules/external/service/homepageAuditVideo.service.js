@@ -109,6 +109,39 @@ export class HomepageAuditVideoService {
   }
 
   /**
+   * Start the video by itself once Accessibility has finished or failed (called from the snapshot patch).
+   * Loads the page-1 keywords first so the keywords screen has them; a keyword failure never stops the video
+   * (the screen then says "not measured"). Same idempotency as initiate(): a rendered or in-flight video is left alone.
+   * Off with HOMEPAGE_VIDEO_AUTO=off (the Generate button still works).
+   *
+   * @param {string} auditId
+   * @param {{ address?: string|null }} opts - confirmed business address, picks the keyword market
+   * @returns {Object|null} initiate()'s answer, or null when switched off / not started
+   */
+  static async autoStart(auditId, { address = null } = {}) {
+    if (String(process.env.HOMEPAGE_VIDEO_AUTO || '').toLowerCase() === 'off') return null;
+    if (!mongoose.Types.ObjectId.isValid(auditId)) return null;
+
+    const audit = await HomepageAudit.findById(auditId).select('video user_id').lean();
+    if (!audit) return null;
+    // Already rendered or rendering: nothing to do, and no keyword call either.
+    if (audit.video?.status === 'RENDERED' || ['PENDING', 'PROCESSING'].includes(audit.video?.status)) {
+      return HomepageAuditVideoService.initiate(auditId, audit.user_id || null);
+    }
+
+    try {
+      const { ensureHomepageAuditKeywords } = await import('./homepageAuditKeywords.service.js');
+      await ensureHomepageAuditKeywords(auditId, address);
+    } catch (err) {
+      console.warn(`[HOMEPAGE_VIDEO_SERVICE] Keywords not loaded before auto video | auditId=${auditId} code=${err?.code || '-'}: ${err?.message}`);
+    }
+
+    const result = await HomepageAuditVideoService.initiate(auditId, audit.user_id || null);
+    console.log(`[HOMEPAGE_VIDEO_SERVICE] Auto video ${result.existing ? 'already ' + result.status : 'started'} | auditId=${auditId}`);
+    return result;
+  }
+
+  /**
    * Get current video status for a HomepageAudit.
    *
    * @param {string} auditId - HomepageAudit._id

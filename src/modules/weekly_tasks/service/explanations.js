@@ -163,6 +163,81 @@ function diyAuthorProfile(task) {
   };
 }
 
+/** "Where to edit" wording for the site's platform (task.fix.platform: wordpress | wix | unknown). */
+const editorOf = (task) => {
+  const p = task?.fix?.platform;
+  if (p === 'wix') return 'the Wix editor';
+  if (p === 'wordpress') return 'your WordPress editor';
+  return 'your website editor (or ask your developer)';
+};
+
+function diyAltText(task) {
+  const v = task.evidence?.values || {};
+  const images = v.images || [];
+  const pages = new Set(images.map((i) => i.pageUrl));
+  return {
+    title: `Add alt text to ${plural(images.length, 'image')}`,
+    why: `${plural(images.length, 'image')} on ${plural(pages.size, 'page')} have no alt text. Alt text describes an image for people using screen readers and for search engines. Odito cannot change these images for you, so this one is yours.`,
+    steps: [
+      `Open each page listed below in ${editorOf(task)} and find the image (the file name is shown).`,
+      'In the image settings, fill in the alt text ("alternative text") with a short plain description of what the image shows, such as "Two people planning a website on a laptop". Do not stuff keywords.',
+      'Images that are only decoration (lines, background shapes) can keep an empty alt text.',
+      'Save and publish, then press "Mark done". Odito checks the images after the next site crawl.',
+    ],
+  };
+}
+
+const HEADING_PROBLEM = {
+  h1_missing: 'has no main heading (H1)',
+  multiple_h1_tags: 'has more than one main heading (H1)',
+  heading_hierarchy_skipped: 'skips heading levels (for example H3 straight to H5)',
+};
+
+function diyHeadings(task) {
+  const pages = task.evidence?.values?.pages || [];
+  const n = pages.length;
+  const first = pages[0];
+  const one = n === 1 ? `This page ${(first.issueCodes || [first.issueCode]).map((c) => HEADING_PROBLEM[c] || 'has a heading problem').join(' and ')}.` : null;
+  return {
+    title: n === 1 ? `Fix the headings of ${pathOf(first.url)}` : `Fix the headings of ${n} pages`,
+    why: `${one || `These ${n} pages have heading problems found in your last site audit: a missing or extra main heading, or skipped heading levels.`} Headings work like a table of contents: one clear H1 and levels in order help Google and screen readers understand the page.`,
+    steps: [
+      `Open each page listed below in ${editorOf(task)}.`,
+      'Keep exactly one H1: the main title of the page. If a page has two, turn the second one into an H2 (or plain text if it is not a section title).',
+      'Use heading levels in order: H2 for sections, H3 inside an H2 section, and so on, without jumping from H3 to H5. Change the level, not the words.',
+      'Save and publish, then press "Mark done". Odito checks the headings after the next site crawl.',
+    ],
+  };
+}
+
+const SCHEMA_PROBLEM = {
+  schema_markup: 'has no structured data at all',
+  organization_schema: 'describes your business without some recommended details',
+  breadcrumblist_schema: 'shows breadcrumbs but has no breadcrumb markup',
+  logo_url_returns_200: 'points to a logo address that does not open as an image',
+};
+
+function diySchema(task) {
+  const pages = task.evidence?.values?.pages || [];
+  const n = pages.length;
+  const first = pages[0];
+  const missing = [...new Set(pages.flatMap((p) => p.details?.organization_schema?.missingFields || []))];
+  const one = n === 1 ? `This page ${(first.issueCodes || [first.issueCode]).map((c) => SCHEMA_PROBLEM[c] || 'has a structured data problem').join(', ')}.` : `These ${n} pages have structured data problems found in your last site audit.`;
+  const wp = task?.fix?.platform === 'wordpress';
+  return {
+    title: n === 1 ? `Fix the structured data of ${pathOf(first.url)}` : `Fix the structured data of ${n} pages`,
+    why: `${one}${missing.length ? ` Your business details are missing: ${missing.join(', ')}.` : ''} Structured data (schema) tells Google and AI assistants exactly who you are and how your pages fit together.`,
+    steps: [
+      wp
+        ? 'Open your SEO plugin (such as Yoast or Rank Math) and fill in your business details: name, logo, address and social profiles. Most of this markup comes from there.'
+        : 'Send this list to your developer (or whoever built the site), or use your website builder\'s SEO or schema settings if it has them.',
+      'Business markup (Organization or LocalBusiness): add the missing details listed in the evidence, using your real business name, address and logo only.',
+      'Breadcrumb markup: add BreadcrumbList markup that matches the breadcrumb links already shown on the page. The logo address must open the logo image itself.',
+      'Check one page with Google\'s Rich Results Test, then press "Mark done". Odito checks the pages after the next site crawl.',
+    ],
+  };
+}
+
 const BUILDERS = {
   'AUTO-TITLE': (t) => pageField(t, { field: 'title', noun: 'page title', bounds: '30–60 characters' }),
   'AUTO-META': (t) => pageField(t, { field: 'meta_description', noun: 'meta description', bounds: '70–160 characters' }),
@@ -173,6 +248,9 @@ const BUILDERS = {
   'DIY-RANK-DROP': diyRankDrop,
   'DEV-BROKEN-LINKS': devBrokenLinks,
   'DIY-AUTHOR-PROFILE': diyAuthorProfile,
+  'DIY-ALT-TEXT': diyAltText,
+  'DIY-HEADINGS': diyHeadings,
+  'DIY-SCHEMA': diySchema,
 };
 
 export function templateExplanation(task) {

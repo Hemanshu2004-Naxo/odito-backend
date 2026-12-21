@@ -276,6 +276,47 @@ export async function getSectionForDomain({ domain, market, section, refresh = f
   return { payload: result.payload, fetchedAt: result.fetchedAt, cached: result.cached, cost };
 }
 
+/** The Quick Audit's "Keywords on page 1" request: the top 10 keywords in positions 1-10, most traffic first (owner, 2026-12-18). */
+export const QUICK_AUDIT_KEYWORDS_LIMIT = 10;
+const quickAuditKeywordsQuery = () => parseRankedKeywordsQuery({
+  limit: String(QUICK_AUDIT_KEYWORDS_LIMIT),
+  filters: JSON.stringify([['ranked_serp_element.serp_item.rank_group', '<=', 10]]),
+});
+
+/**
+ * The keywords a domain ranks for on Google's page 1 (positions 1-10), for the public Quick Audit. Same cache, provider code and
+ * cache key as the Organic Keywords page asking the same question, so the same domain is never bought twice within the TTL.
+ * The payload is the ranked-keywords one: { totalCount, metrics (totals of the PAGE-1 rows), items }.
+ * Resolves to { payload, fetchedAt, cached, cost } - `cost` null on a cache hit.
+ */
+export async function getPageOneKeywords({ domain, market, refresh = false }) {
+  if (!hasCredentials()) throw new DataForSeoApiError(DATAFORSEO_ERROR.NOT_CONFIGURED);
+  const config = SECTIONS['ranked-keywords'];
+  const query = quickAuditKeywordsQuery();
+  let cost = null;
+  const result = await getOrFetch({
+    endpoint: config.endpoint,
+    target: domain,
+    location: market.location_name,
+    language: market.language_name,
+    variant: query.variant,
+    ttlMs: config.ttlMs,
+    refresh,
+    fetcher: async () => {
+      try {
+        const out = await fetchSection('ranked-keywords', { target: domain, market, now: new Date(), query });
+        cost = out.cost ?? null;
+        LoggerUtil.info('Domain overview: provider call completed', { section: 'ranked-keywords', target: domain, cost, purpose: 'quick-audit-keywords' });
+        return out;
+      } catch (err) {
+        LoggerUtil.warn('Domain overview: provider call failed', { section: 'ranked-keywords', target: domain, code: err.code, httpStatus: err.httpStatus ?? null, providerCode: err.providerCode ?? null, purpose: 'quick-audit-keywords' });
+        throw err;
+      }
+    },
+  });
+  return { payload: result.payload, fetchedAt: result.fetchedAt, cached: result.cached, cost };
+}
+
 /**
  * The keywords the PROJECT and ONE competitor both rank for (My Competitors enrichment), through the same cache and provider code. Cached
  * per (competitor, project, market): the market is part of the key because rankings differ per country / language. `onProviderCall` runs

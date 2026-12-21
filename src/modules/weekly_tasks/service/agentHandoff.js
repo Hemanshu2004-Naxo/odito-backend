@@ -91,11 +91,23 @@ export function buildAgentMessage(task, { maxChars = 1000 } = {}) {
       head = `My site audit found ${n === 1 ? 'a post' : `${n} posts`} with no clear author name, bio or photo.`;
       tail = 'Tell me what to add to the author\'s profile and where. Don\'t invent any details about the author and don\'t change anything.';
       break;
+    case 'DIY-ALT-TEXT':
+      head = `My site audit found ${n === 1 ? 'this image' : `these ${n} images`} with no alt text:`;
+      tail = 'Look at each page and suggest a short, plain alt text for each image. I will add it myself, so don\'t change anything.';
+      break;
+    case 'DIY-HEADINGS':
+      head = `My site audit found heading problems (a missing or extra H1, or skipped heading levels) on ${n === 1 ? 'this page' : `these ${n} pages`}:`;
+      tail = 'Read each page and tell me which headings to change and to what level. I will make the changes myself, so don\'t change anything.';
+      break;
+    case 'DIY-SCHEMA':
+      head = `My site audit found structured data (schema) problems on ${n === 1 ? 'this page' : `these ${n} pages`}:`;
+      tail = 'Explain what is missing on each page and what my developer should add. Use only real details about my business and don\'t invent any. Don\'t change anything.';
+      break;
     default:
       head = task.explanation?.title || 'Please help me with this task.';
       tail = 'Don\'t change anything without my approval.';
   }
-  const withList = ['AUTO-TITLE', 'AUTO-META', 'AUTO-CTR', 'AUTO-ALT', 'DEV-BROKEN-LINKS'].includes(task.catalogId);
+  const withList = ['AUTO-TITLE', 'AUTO-META', 'AUTO-CTR', 'AUTO-ALT', 'DEV-BROKEN-LINKS', 'DIY-ALT-TEXT', 'DIY-HEADINGS', 'DIY-SCHEMA'].includes(task.catalogId);
   // Step by step: with several targets the agent does the first one only, then asks before the next (owner decision).
   if (withList && n > 1) tail = `${tail} ${STEP_BY_STEP}`;
   if (withList) list = bullets(lines, Math.max(80, maxChars - head.length - tail.length - 4));

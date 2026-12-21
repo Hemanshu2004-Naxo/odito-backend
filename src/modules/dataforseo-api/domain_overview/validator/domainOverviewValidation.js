@@ -72,6 +72,43 @@ export function resolveMarket(project) {
   };
 }
 
+// ccTLDs used worldwide as generic names: they say nothing about the site's country.
+const GENERIC_CCTLDS = new Set(['io', 'co', 'ai', 'me', 'tv', 'ly', 'fm', 'gg', 'to', 'cc', 'ws', 'sh', 'so', 'is', 'it', 'am', 'im', 'la', 'nu', 'vc', 'gd', 'xyz']);
+const TLD_ALIASES = Object.freeze({ uk: 'GB' });
+const COUNTRY_ALIASES = Object.freeze({ usa: 'US', 'u.s.a.': 'US', us: 'US', uk: 'GB', uae: 'AE', 'the netherlands': 'NL' });
+
+let countryByName = null;
+/** English country name (lowercase) -> ISO code, built once from Intl. */
+function countryCodeForName(name) {
+  if (!countryByName) {
+    countryByName = new Map();
+    const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    for (const a of A) for (const b of A) {
+      const n = locationNameFor(a + b);
+      if (n) countryByName.set(n.toLowerCase(), a + b);
+    }
+  }
+  const key = name.trim().toLowerCase().replace(/\s+/g, ' ');
+  return COUNTRY_ALIASES[key] ?? countryByName.get(key) ?? null;
+}
+
+/**
+ * The search market for the public Quick Audit (no project): the country at the end of the confirmed business address
+ * ("..., Nashik, Maharashtra 422005, India"), else the domain's country-code TLD (.in, .co.uk, .com.au), else the default.
+ */
+export function resolveQuickAuditMarket({ domain, address } = {}) {
+  let country = null;
+  if (typeof address === 'string' && address.includes(',')) {
+    const last = address.split(',').pop().replace(/[0-9-]/g, ' ').trim();
+    if (last && last.length <= 60) country = countryCodeForName(last);
+  }
+  if (!country && typeof domain === 'string') {
+    const tld = domain.toLowerCase().split('.').pop();
+    if (/^[a-z]{2}$/.test(tld) && !GENERIC_CCTLDS.has(tld)) country = TLD_ALIASES[tld] ?? (locationNameFor(tld) ? tld.toUpperCase() : null);
+  }
+  return resolveMarket({ country });
+}
+
 const firstOfMonth = (year, monthIndex) => new Date(Date.UTC(year, monthIndex, 1)).toISOString().slice(0, 10);
 
 /** { date_from: "<today minus N months>", date_to: "<this month>" }, both YYYY-MM-01 in UTC. N defaults to 12 (13 monthly points). */

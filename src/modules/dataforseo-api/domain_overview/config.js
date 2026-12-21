@@ -76,8 +76,8 @@ export const RANKED_KEYWORDS_LIMIT = 5;
  */
 const ROW = 'ranked_serp_element.serp_item';
 export const RANKED_KEYWORDS_QUERY = Object.freeze({
-  /** Rows per request: the dashboard card (5), the page sizes (25 / 50 / 100) and "export all" (1000, the provider's maximum). */
-  limits: Object.freeze([RANKED_KEYWORDS_LIMIT, 25, 50, 100, 1000]),
+  /** Rows per request: the dashboard card (5), the Quick Audit top 10, the page sizes (25 / 50 / 100) and "export all" (1000, the provider's maximum). */
+  limits: Object.freeze([RANKED_KEYWORDS_LIMIT, 10, 25, 50, 100, 1000]),
   /** Provider cap on `offset`. */
   maxOffset: 9999,
   /** Provider cap on conditions in one `filters` array. */

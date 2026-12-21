@@ -144,11 +144,13 @@ describe('weekly tasks on a real local MongoDB', () => {
     const { generator } = services();
     const dry = await generator.generatePlan({ projectId: P, dryRun: true });
     assert.equal(dry.selected.length, 0);
-    assert.deepEqual(dry.notes.map((n) => n.code).sort(), ['CRAWL_STALE', 'GBP_POSTS_STALE']);
+    // The stale notes explain the empty plan themselves (no extra NO_TASKS); Search Console is not connected here, so
+    // the empty plan also says which data would allow more task types (NO_TASKS_SOURCES).
+    assert.deepEqual(dry.notes.map((n) => n.code).sort(), ['CRAWL_STALE', 'GBP_POSTS_STALE', 'NO_TASKS_SOURCES']);
     assert.equal(await WeeklyPlan.countDocuments({}), 0);
     const real = await generator.generatePlan({ projectId: P });
     assert.equal(real.plan.counts.total, 0);
-    assert.equal(real.plan.notes.length, 2);
+    assert.equal(real.plan.notes.length, 3);
   });
 
   test('auto: preview -> approve -> apply -> crawl verification -> undo, through the real AgentChange service', async (t) => {

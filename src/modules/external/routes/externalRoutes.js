@@ -1,5 +1,5 @@
 import express from 'express';
-import { homepageAuditController, homepagePageSpeedController, localSeoController, patchHomepageAuditController, generateHomepageAuditVideoController, getHomepageAuditVideoController, discoverBusinessController, searchBusinessCandidatesController } from '../controller/externalController.js';
+import { homepageAuditController, homepagePageSpeedController, localSeoController, patchHomepageAuditController, homepageAuditKeywordsController, generateHomepageAuditVideoController, getHomepageAuditVideoController, discoverBusinessController, searchBusinessCandidatesController } from '../controller/externalController.js';
 import { requireQuickAuditKey } from '../../../utils/signedAccess.js';
 import { requireTurnstile } from '../../../middleware/turnstile.js';
 import { body } from 'express-validator';
@@ -157,6 +157,13 @@ router.post('/homepage-audit', [
  * No login: the audit's own key (X-Audit-Key) is required.
  */
 router.patch('/homepage-audit/:id', requireQuickAuditKey((req) => req.params.id), patchHomepageAuditController);
+
+/**
+ * GET /external/homepage-audit/:id/keywords
+ * The audited domain's page-1 keywords (DataForSEO, a paid call: rate limited, and saved on the audit so it is bought once).
+ * No login: the audit's own key (X-Audit-Key) is required.
+ */
+router.get('/homepage-audit/:id/keywords', businessSearchRateLimiter, requireQuickAuditKey((req) => req.params.id), homepageAuditKeywordsController);
 
 /**
  * POST /external/homepage-audit-video

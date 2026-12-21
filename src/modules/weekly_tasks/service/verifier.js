@@ -193,6 +193,43 @@ export async function verifyAuthorProfile(task, { db }) {
   return { status: task.userMarkedDoneAt ? 'not_fixed' : 'pending', reasons: [`The last crawl still found missing author details on ${open} post${open > 1 ? 's' : ''}.`], metrics, text: `${fixed} of ${urls.length} posts fixed` };
 }
 
+/**
+ * DIY-ALT-TEXT / DIY-HEADINGS / DIY-SCHEMA: a crawl newer than the task's evidence no longer reports the task's findings
+ * (issue codes) on its pages, or for its images (alt text: matched by the image address the finding was raised for).
+ */
+async function verifyOpenFindings(task, { db, codes, unit }) {
+  const images = (task.targets || []).filter((t) => t.kind === 'image' && t.url).map((t) => t.url);
+  const pages = (task.targets || []).filter((t) => t.kind === 'page' && t.url).map((t) => t.url);
+  const total = images.length || pages.length;
+  if (!total) return { status: null, reasons: [], metrics: [], text: null };
+  const lastAudit = await db.collection('audit_runs').find({ projectId: task.projectId, completedAt: { $ne: null } }).sort({ completedAt: -1 }).limit(1).project({ completedAt: 1 }).next();
+  if (!lastAudit || new Date(lastAudit.completedAt) <= detectedAt(task)) {
+    return task.userMarkedDoneAt ? { status: 'pending', reasons: ['Waiting for the next site crawl.'], metrics: [], text: null } : { status: null, reasons: [], metrics: [], text: null };
+  }
+  let open;
+  if (images.length) {
+    const rows = await db.collection('seo_page_issues').find(
+      { projectId: task.projectId, status: 'open', issue_code: { $in: codes }, $or: [{ detected_value: { $in: images } }, { 'before_snapshot.src': { $in: images } }] },
+      { projection: { detected_value: 1, 'before_snapshot.src': 1 } },
+    ).toArray();
+    open = new Set(rows.map((r) => r.before_snapshot?.src || r.detected_value)).size;
+  } else {
+    const rows = await db.collection('seo_page_issues').find({ projectId: task.projectId, status: 'open', issue_code: { $in: codes }, page_url: { $in: variantsOf(pages) } }, { projection: { page_url: 1 } }).toArray();
+    open = new Set(rows.map((r) => urlKeyLoose(r.page_url))).size;
+  }
+  open = Math.min(open, total);
+  const fixed = total - open;
+  const noun = (k) => `${unit}${k === 1 ? '' : 's'}`;
+  const metrics = [{ kind: images.length ? 'images_fixed' : 'pages_fixed', fixed, total }];
+  const day = new Date(lastAudit.completedAt).toISOString().slice(0, 10);
+  if (!open) return { status: 'verified', reasons: [], metrics, text: `Fixed on ${total} ${noun(total)} (crawl ${day})` };
+  return { status: task.userMarkedDoneAt ? 'not_fixed' : 'pending', reasons: [`The last crawl still found the problem on ${open} ${noun(open)}.`], metrics, text: `${fixed} of ${total} ${noun(total)} fixed` };
+}
+
+export const verifyDiyAltText = (task, opts) => verifyOpenFindings(task, { ...opts, codes: ['images_missing_alt_text'], unit: 'image' });
+export const verifyDiyHeadings = (task, opts) => verifyOpenFindings(task, { ...opts, codes: ['h1_missing', 'multiple_h1_tags', 'heading_hierarchy_skipped'], unit: 'page' });
+export const verifyDiySchema = (task, opts) => verifyOpenFindings(task, { ...opts, codes: ['schema_markup', 'organization_schema', 'breadcrumblist_schema', 'logo_url_returns_200'], unit: 'page' });
+
 const METHODS = {
   'AUTO-TITLE': ['crawl_value', verifyAutoFields],
   'AUTO-META': ['crawl_value', verifyAutoFields],
@@ -203,6 +240,9 @@ const METHODS = {
   'DIY-RANK-DROP': ['rank_scan', verifyRankDrop],
   'DEV-BROKEN-LINKS': ['crawl_issue', verifyBrokenLinks],
   'DIY-AUTHOR-PROFILE': ['crawl_issue', verifyAuthorProfile],
+  'DIY-ALT-TEXT': ['crawl_issue', verifyDiyAltText],
+  'DIY-HEADINGS': ['crawl_issue', verifyDiyHeadings],
+  'DIY-SCHEMA': ['crawl_issue', verifyDiySchema],
 };
 
 /** Runs the check for one task and returns the verification sub-document to store (or null when nothing to check). */

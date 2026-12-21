@@ -20,7 +20,7 @@ describe('limit / offset / order_by', () => {
   });
 
   test('limit is limited to the sizes the product uses: 5, 25, 50, 100 and the 1,000 export', () => {
-    for (const n of [5, 25, 50, 100, 1000]) assert.equal(parseLimit(String(n)), n);
+    for (const n of [5, 10, 25, 50, 100, 1000]) assert.equal(parseLimit(String(n)), n);
     for (const bad of ['0', '7', '1001', '-1', '50.5', '5e1', 'abc', '99999', ['25', '50']]) rejects(() => parseLimit(bad), 'limit');
   });
 
