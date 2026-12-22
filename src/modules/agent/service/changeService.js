@@ -249,7 +249,8 @@ export function createChangeService({
   }
 
   // ── approve / reject ─────────────────────────────────────────────────────────────────────────────────────────────
-  async function approve({ projectId, changeId, userId }) {
+  /** via: { source: 'wordpress', wpUser } when an administrator of the paired site decided (recorded, not checked here). */
+  async function approve({ projectId, changeId, userId, via = null }) {
     if (!userId) throw new ChangeError('UNAUTHENTICATED', 401, 'A signed-in user is required.');
     let change = await expireIfStale(await loadOwned(projectId, changeId));
     if (change.status === 'expired') throw new ChangeError('PROPOSAL_EXPIRED', 410, 'This proposal expired. Propose it again.');
@@ -259,19 +260,19 @@ export function createChangeService({
     change = await Model.transition({
       id: change._id, projectId, from: 'proposed', to: 'approved', by: userId, now: t,
       filter: { fingerprint: change.fingerprint },
-      set: { approval: { userId, at: t, expiresAt: new Date(t.getTime() + config.approvalTtlMs), fingerprint: change.fingerprint, usedAt: null } },
+      set: { approval: { userId, at: t, expiresAt: new Date(t.getTime() + config.approvalTtlMs), fingerprint: change.fingerprint, usedAt: null }, ...(via ? { decidedVia: via } : {}) },
     });
     if (!change) throw new ChangeError('NOT_APPROVABLE', 409, 'This change was already approved, rejected or expired.');
     event('approved', change);
     return change;
   }
 
-  async function reject({ projectId, changeId, userId }) {
+  async function reject({ projectId, changeId, userId, via = null }) {
     if (!userId) throw new ChangeError('UNAUTHENTICATED', 401, 'A signed-in user is required.');
     const change = await expireIfStale(await loadOwned(projectId, changeId));
     if (change.status !== 'proposed') throw new ChangeError('NOT_REJECTABLE', 409, `A change that is ${change.status} cannot be rejected.`, { status: change.status });
     const t = now();
-    const done = await Model.transition({ id: change._id, projectId, from: 'proposed', to: 'rejected', by: userId, now: t, set: { rejectedBy: userId, rejectedAt: t } });
+    const done = await Model.transition({ id: change._id, projectId, from: 'proposed', to: 'rejected', by: userId, now: t, set: { rejectedBy: userId, rejectedAt: t, ...(via ? { decidedVia: via } : {}) } });
     if (!done) throw new ChangeError('NOT_REJECTABLE', 409, 'This change was already approved, rejected or expired.');
     event('rejected', done);
     return done;

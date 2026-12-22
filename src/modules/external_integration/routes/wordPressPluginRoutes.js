@@ -12,6 +12,7 @@ import {
   issuesQueryValidator,
   startFixValidator,
   fixIdValidator,
+  decideFixValidator,
   signingKeyValidator,
 } from '../validator/wordPressPluginValidator.js';
 import { submitFormValidator } from '../validator/wordPressSubmissionValidator.js';
@@ -27,6 +28,7 @@ import {
   getIssues,
   startFix,
   getFix,
+  decideFix,
   rotateSigningKey,
   disconnectPlugin,
   issueSigningKey,
@@ -123,6 +125,16 @@ const fixLimiter = rateLimit({
   message: { ok: false, success: false, message: 'Too many fix requests. Please try again in a few minutes.', code: 'RATE_LIMITED' },
 });
 
+/** POST /fix/:runId/decision: one per click on Apply or Reject. */
+const fixDecisionLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.pluginInstallation?.plugin_id || ipKeyGenerator(req.ip),
+  message: { ok: false, success: false, message: 'Too many requests. Please try again in a few minutes.', code: 'RATE_LIMITED' },
+});
+
 /** GET /fix/:runId: polled every 5 seconds while a fix runs, so it has its own budget and never uses up issuesLimiter's. */
 const fixStatusLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
@@ -190,8 +202,10 @@ router.post('/forms/sync', formsSyncLimiter, pluginAuth, formsSyncValidator, syn
 router.post('/submissions', limitSubmissionSize, pluginAuth, submissionLimiter, submitFormValidator, submitForm);
 // On-Page issues for the plugin's Issues page / editor meta box. The project comes from the installation, never the request.
 router.get('/issues', pluginAuth, issuesLimiter, issuesQueryValidator, getIssues);
-// "Fix with AI": starts an agent run as the project's owner; every change still needs the owner's approval in Odito.
+// "Fix with AI": starts an agent run as the project's owner. Every change needs a person's approval: in Odito, or by an
+// administrator of this site through /decision.
 router.post('/fix', pluginAuth, fixLimiter, startFixValidator, startFix);
 router.get('/fix/:runId', pluginAuth, fixStatusLimiter, fixIdValidator, getFix);
+router.post('/fix/:runId/decision', pluginAuth, fixDecisionLimiter, decideFixValidator, decideFix);
 
 export default router;

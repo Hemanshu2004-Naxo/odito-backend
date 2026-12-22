@@ -2,7 +2,8 @@
  * The single rule for whether an AgentChange may EVER be approved without a person.
  *
  * Nothing auto-approves in v1: tool policies can only be "ask" or "never" (agent/model/AgentToolPolicy.js), and every
- * approval goes through changeService.approve() with a signed-in user. Any future automatic path MUST call
+ * approval goes through changeService.approve() for a person: a signed-in user in Odito, or an administrator of the paired
+ * WordPress site (external_integration/service/pluginFixDecision.js). Any future automatic path MUST call
  * canAutoApprove(change) first and treat false as "a person must approve this".
  *
  * Returns false when:

@@ -240,7 +240,7 @@ export async function getIssues(req, res) {
   }
 }
 
-// Errors of the two fix routes: { ok: false, success: false, code, message }, like GET /issues.
+// Errors of the fix routes: { ok: false, success: false, code, message }, like GET /issues.
 function fixError(res, error) {
   const fail = (status, code, message) => res.status(status).json({ ok: false, success: false, code, message });
   if (error instanceof PluginFixError) return res.status(error.statusCode).json({ ok: false, success: false, code: error.code, message: error.message, ...(error.extra || {}) });
@@ -262,6 +262,21 @@ export async function startFix(req, res) {
     });
     res.set('Cache-Control', 'no-store');
     return res.status(existing ? 200 : 202).json(result);
+  } catch (error) {
+    return fixError(res, error);
+  }
+}
+
+// POST /api/wordpress/plugin/fix/:runId/decision { item, version, decision: apply|reject, wp_user? } -> 202, like GET /fix/:runId
+export async function decideFix(req, res) {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return res.status(400).json({ ok: false, success: false, code: 'INVALID_INPUT', message: errors.array()[0].msg });
+    const { item, version, decision, wp_user: wpUser } = req.body;
+    res.set('Cache-Control', 'no-store');
+    return res.status(202).json(await pluginFixService.decideFix(req.pluginInstallation, req.params.runId, {
+      item, version, decision, wpUser: wpUser ? { id: wpUser.id ?? null, name: wpUser.name ?? null } : null,
+    }));
   } catch (error) {
     return fixError(res, error);
   }

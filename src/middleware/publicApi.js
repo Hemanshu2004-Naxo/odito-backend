@@ -60,6 +60,7 @@ export const PUBLIC_API = Object.freeze([
   ['GET', '/wordpress/plugin/issues', 'plugin id + secret (pluginAuth)'],
   ['POST', '/wordpress/plugin/fix', 'plugin id + secret (pluginAuth)'],
   ['GET', '/wordpress/plugin/fix/:runId', 'plugin id + secret (pluginAuth)'],
+  ['POST', '/wordpress/plugin/fix/:runId/decision', 'plugin id + secret (pluginAuth)'],
   ['GET', '/social/meta/callback', 'Meta returns here; one-time OAuth state'],
   ['GET', '/serp-standard/pingback', 'DataForSEO; secret token'],
 ]);

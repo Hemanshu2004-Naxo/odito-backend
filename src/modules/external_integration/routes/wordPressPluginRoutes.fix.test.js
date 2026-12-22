@@ -6,6 +6,8 @@ import express from 'express';
 import wordPressPluginRoutes from './wordPressPluginRoutes.js';
 import WordPressPluginInstallation from '../model/WordPressPluginInstallation.js';
 import { fixDeps, MAX_FIX_RUNS_PER_DAY } from '../service/pluginFixService.js';
+import { decisionDeps } from '../service/pluginFixDecision.js';
+import { previewOfPlan, previewOfChange } from '../service/pluginFixPreview.js';
 import { capabilitiesForClient, AGENT_CAPABILITIES } from '../../agent/capabilities.js';
 import { classifyTask } from '../../agent/costControls.js';
 import { buildIssueRequest, fixName, REQUEST_MAX } from '../../agent/service/issueRequest.js';
@@ -318,6 +320,170 @@ describe('GET /fix/:runId', () => {
     assert.ok(codes.every((c) => c === 200));
     const over = await call('GET', `/fix/${RUN}`, h);
     assert.deepEqual([over.status, over.body.code], [429, 'RATE_LIMITED']);
+  });
+});
+
+describe('POST /fix/:runId/decision: apply or reject from WordPress', () => {
+  const T = new Date();
+  const SID = hex(0xabc1); const CID = hex(0xabc2); const PID = hex(0xabc3);
+  const FAQ = [{ question: 'Is it <b>safe</b>?', answer: 'Yes.' }];
+  const suggestion = (extra = {}) => ({ _id: SID, status: 'open', field: 'meta_title', pageUrl: `${SITE}/about/`, currentValue: 'Old', candidates: [{ value: 'A' }, { value: 'B' }], createdAt: T, ...extra });
+  const change = (extra = {}) => ({ _id: CID, status: 'proposed', tool: 'meta_title', target: { type: 'page', field: 'title', url: `${SITE}/about/` }, before: 'Old', after: 'New', fingerprint: 'fp1', createdAt: T, ...extra });
+  const plan = (extra = {}) => ({ id: PID, pageStatus: 'ready', pageUrl: `${SITE}/blog/a/`, createdAt: T, plan: { status: 'awaiting_approval', fingerprint: 'pf', issues: [{ key: 'multiple_h1_tags', status: 'approval_required', validation: { passed: true }, ops: [{ op: 'heading.retag', text: 'Intro', from: 1, to: 2 }] }], ...extra } });
+  const saved = { ...decisionDeps };
+  afterEach(() => { Object.assign(decisionDeps, saved); });
+
+  let calls; let run; let root; let gate; let n = 0;
+  /** A finished run with these records, and stand-ins for the services that remember what they were asked. */
+  const given = (rec) => {
+    n += 1; run = hex(5000 + n); calls = []; gate = null;
+    root = { _id: run, projectId: PROJECT, conversationId: run, status: 'completed', createdAt: T, origin: { source: 'wordpress_plugin', issueCode: 'title_too_short', pageUrl: `${SITE}/about/`, totalPages: 1 } };
+    store.set(run, root);
+    records[run] = { runs: [root], suggestions: [], changes: [], authorPlans: [], ...rec };
+    const log = (name, result) => async (args) => { calls.push([name, args]); if (gate) await gate; if (result instanceof Error) throw result; return typeof result === 'function' ? result(args) : result; };
+    Object.assign(decisionDeps, {
+      suggestions: async () => ({ choose: log('choose', { changeId: CID }) }),
+      changes: async () => ({ approve: log('approve'), execute: log('execute', { _id: CID, status: 'verified' }), reject: log('reject') }),
+      plans: async () => ({ approvePlan: log('approvePlan'), applyPlan: log('applyPlan', { code: 'VERIFIED', plan: { pageStatus: 'applied_verified' } }) }),
+      planTask: async () => ({ _id: hex(77), pageUrl: `${SITE}/blog/a/` }),
+      planConnection: async () => ({}),
+      recheckAfterChange: (c) => { calls.push(['recheck', c.status]); },
+      recheckAfterAuthorFix: (c) => { calls.push(['recheckPlan', c.pageStatus]); },
+    });
+    decisionDeps.log = log;
+  };
+  const status = async () => (await call('GET', `/fix/${run}`, freshPlugin())).body;
+  const offered = async () => (await status()).changes[0].decision;
+  const decide = async (decision = 'apply', extra = {}, headers = freshPlugin()) => {
+    const d = await offered();
+    return call('POST', `/fix/${run}/decision`, headers, { item: d?.item, version: d?.version, decision, wp_user: { id: 7, name: '<i>Ann</i>' }, ...extra });
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  const names = () => calls.map(([name]) => name);
+
+  test('a waiting suggestion: applied through Odito\'s own steps, as the owner, with who clicked', async () => {
+    given({ suggestions: [suggestion()] });
+    const r = await decide();
+    assert.deepEqual([r.status, r.body.status], [202, 'running']);
+    await settle();
+    assert.deepEqual(names(), ['choose', 'approve', 'execute', 'recheck']);
+    assert.deepEqual([calls[0][1].suggestionId, calls[0][1].index, calls[0][1].projectId], [SID, 1, PROJECT]);
+    assert.deepEqual(calls[1][1].via, { source: 'wordpress', wpUser: { id: 7, name: 'Ann' } });
+    assert.equal(calls[1][1].changeId, CID);
+  });
+
+  test('a waiting change: apply and reject', async () => {
+    given({ changes: [change()] });
+    await decide(); await settle();
+    assert.deepEqual(names(), ['approve', 'execute', 'recheck']);
+    given({ changes: [change()] });
+    await decide('reject'); await settle();
+    assert.deepEqual(names(), ['reject']);
+  });
+
+  test('rejecting a suggestion records it as a rejected change; nothing is applied', async () => {
+    given({ suggestions: [suggestion()] });
+    await decide('reject'); await settle();
+    assert.deepEqual(names(), ['choose', 'reject']);
+  });
+
+  test('an author & schema plan: exactly the shown fingerprint is approved; it has no reject', async () => {
+    given({ authorPlans: [plan()] });
+    const { changes: [shown] } = await status();
+    assert.equal(shown.preview, 'Heading "Intro": H1 → H2');
+    assert.equal(shown.decision.can_reject, false);
+    assert.equal((await decide('reject')).body.code, 'NOT_REJECTABLE');
+    await decide(); await settle();
+    assert.deepEqual(names(), ['approvePlan', 'applyPlan', 'recheckPlan']);
+    assert.equal(calls[0][1].fingerprint, 'pf');
+  });
+
+  test('a text or plan that changed since it was shown is refused', async () => {
+    for (const [first, second] of [[{ suggestions: [suggestion()] }, { suggestions: [suggestion({ candidates: [{ value: 'A' }, { value: 'B' }, { value: 'C' }] })] }],
+      [{ changes: [change()] }, { changes: [change({ fingerprint: 'fp2' })] }], [{ authorPlans: [plan()] }, { authorPlans: [plan({ fingerprint: 'other' })] }]]) {
+      given(first);
+      const d = await offered();
+      Object.assign(records[run], second);
+      const r = await call('POST', `/fix/${run}/decision`, freshPlugin(), { ...{ item: d.item, version: d.version }, decision: 'apply' });
+      assert.deepEqual([r.status, r.body.code], [409, 'FIX_CHANGED']);
+      assert.equal(calls.length, 0);
+    }
+  });
+
+  test('already approved in Odito: refused, and nothing runs', async () => {
+    given({ changes: [change()] });
+    const d = await offered();
+    records[run].changes = [change({ status: 'verified' })];
+    const r = await call('POST', `/fix/${run}/decision`, freshPlugin(), { item: d.item, version: d.version, decision: 'apply' });
+    assert.deepEqual([r.status, r.body.code], [409, 'FIX_ALREADY_DECIDED']);
+    assert.equal(calls.length, 0);
+  });
+
+  test('Odito was faster by a moment: no error, the real state is shown', async () => {
+    given({ changes: [change()] });
+    decisionDeps.changes = async () => ({ approve: decisionDeps.log('approve', Object.assign(new Error('x'), { code: 'NOT_APPROVABLE', statusCode: 409 })) });
+    await decide(); await settle();
+    records[run].changes = [change({ status: 'verified' })];
+    const s = await status();
+    assert.deepEqual([s.status, s.error_code], ['applied', undefined]);
+  });
+
+  test('two clicks: the second is refused while the first is carried out', async () => {
+    given({ changes: [change()] });
+    const d = await offered();
+    let open; gate = new Promise((r) => { open = r; });
+    const h = freshPlugin(); const body = { item: d.item, version: d.version, decision: 'apply' };
+    const both = await Promise.all([1, 2].map(() => call('POST', `/fix/${run}/decision`, h, body)));
+    assert.deepEqual(both.map((r) => r.status).sort(), [202, 409]);
+    assert.equal((await status()).status, 'running');
+    open(); await settle();
+    assert.equal(names().filter((x) => x === 'approve').length, 1);
+  });
+
+  test('a refusal is shown next to the change, which still waits; an internal error keeps its text to itself', async () => {
+    for (const [error, expected] of [[Object.assign(new Error('The site already has this value.'), { code: 'NO_CHANGE', statusCode: 409 }), /already has this value/], [new Error('mongo password'), /could not finish/]]) {
+      given({ suggestions: [suggestion()] });
+      decisionDeps.suggestions = async () => ({ choose: decisionDeps.log('choose', error) });
+      await decide(); await settle();
+      const s = await status();
+      assert.deepEqual([s.status, s.error_code], ['awaiting_approval', 'DECISION_FAILED']);
+      assert.match(s.error_message, expected);
+      assert.doesNotMatch(s.error_message, /mongo/);
+      assert.ok(s.changes[0].decision);
+    }
+  });
+
+  test('401, another project\'s fix, no permission to write, and bad input', async () => {
+    given({ changes: [change()] });
+    const d = await offered();
+    const body = { item: d.item, version: d.version, decision: 'apply' };
+    const code = async (h, b, id = run) => { const r = await call('POST', `/fix/${id}/decision`, h, b); return [r.status, r.body.code]; };
+    assert.equal((await code({}, body))[0], 401);
+    assert.equal((await code(freshPlugin({ status: 'revoked' }), body))[0], 401);
+    assert.deepEqual(await code(freshPlugin({ projectId: OTHER_PROJECT }), body), [404, 'FIX_NOT_FOUND']);
+    for (const bad of [{}, { ...body, decision: 'undo' }, { ...body, version: 'x' }, { ...body, item: `change-${'z'.repeat(24)}` }, { ...body, item: { $ne: 1 } }, { ...body, value: 'my own text' }, { ...body, projectId: OTHER_PROJECT }]) {
+      assert.deepEqual(await code(freshPlugin(), bad), [400, 'INVALID_INPUT'], JSON.stringify(bad));
+    }
+    connection = { status: 'not_connected' };
+    assert.deepEqual(await code(freshPlugin(), body), [409, 'NEEDS_WP_CONNECTION']);
+    assert.equal(calls.length, 0);
+  });
+
+  test('structured data is shown in full as text, or not offered here at all', async () => {
+    given({ changes: [change({ tool: 'faq_schema', target: { type: 'page', field: 'faq_schema', url: SITE }, before: null, after: FAQ, review: { humanRequired: true, note: 'Medical answers.' } })] });
+    let [c] = (await status()).changes;
+    assert.deepEqual([c.preview, c.note, !!c.decision], ['Q: Is it safe ?\nA: Yes.', 'Medical answers.', true]);
+    given({ changes: [change({ tool: 'faq_schema', target: { type: 'page', field: 'faq_schema', url: SITE }, after: Array.from({ length: 20 }, () => ({ question: 'Q', answer: 'a'.repeat(900) })) })] });
+    [c] = (await status()).changes;
+    assert.deepEqual([c.preview, c.decision], [undefined, undefined]);
+  });
+
+  test('previews: breadcrumbs, Organization, and a plan with a part that has no readable form', () => {
+    assert.equal(previewOfChange({ tool: 'breadcrumb_schema', after: { enabled: true, pages: [{ url: `${SITE}/a/`, trail: [{ name: 'Home' }, { name: 'A' }] }] } }), `${SITE}/a/: Home › A`);
+    assert.equal(previewOfChange({ tool: 'organization_schema', after: { values: { name: 'Acme', logo: null } } }), 'values.name: Acme');
+    const issue = { key: 'article_schema', status: 'auto_fix', validation: { passed: true }, ops: [{ op: 'schema_evidence.update' }] };
+    assert.equal(previewOfPlan({ issues: [issue] }), null);
+    assert.equal(previewOfPlan({ issues: [issue], schema: { byIssue: { article_schema: [{ before: { '@type': 'Article' }, after: { '@type': 'Article', author: 'Ann' } }] } } }), 'Structured data changed:\n+ author: Ann');
   });
 });
 

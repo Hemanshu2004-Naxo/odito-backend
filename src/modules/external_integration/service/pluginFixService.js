@@ -1,12 +1,14 @@
 /**
- * "Fix with AI" from the WordPress plugin: POST /wordpress/plugin/fix and GET /wordpress/plugin/fix/:runId.
+ * "Fix with AI" from the WordPress plugin: POST /wordpress/plugin/fix, GET /wordpress/plugin/fix/:runId and
+ * POST /wordpress/plugin/fix/:runId/decision.
  *
- * Starts the SAME agent run the dashboard's button starts, as the project's owner. Nothing is applied from here: a
- * signed-in Odito user approves every change (agent/service/approvalPolicy.js is untouched), and the change is written
- * through the paired plugin (signed requests), or a saved WordPress Application Password on sites that still use one.
+ * Starts the SAME agent run the dashboard's button starts, as the project's owner. A person approves every change: a
+ * signed-in user in Odito, or an administrator of the paired site in WordPress (decideFix). The change is written through
+ * the paired plugin (signed requests), or a saved WordPress Application Password on sites that still use one.
  *
  * Trust: the project comes only from the authenticated installation. The issue must be open in Odito's own audit, and the
- * agent is told Odito's stored title, never the one the plugin sent. wp_user is recorded for information only.
+ * agent is told Odito's stored title, never the one the plugin sent. wp_user is recorded for information only: that the person
+ * may approve is checked by the plugin (manage_options), and Odito trusts the site's own credential for it.
  */
 import mongoose from 'mongoose';
 import SeoProject from '../../app_user/model/SeoProject.js';
@@ -27,6 +29,7 @@ import { isVersionAtLeast } from './seoBridgeVersion.js';
 import { siteIssues, pageIssues, plainText } from './pluginIssuesService.js';
 import { deriveFixStatus, OPEN_FIX_STATUSES } from './pluginFixStatus.js';
 import { noteRunFinished } from './pluginFixNotices.js';
+import { startDecision, decisionState } from './pluginFixDecision.js';
 
 export const MAX_FIX_RUNS_PER_DAY = 20;
 const RECENT_ROOTS = 50; // read to skip pages already fixed; only the newest few can still be going
@@ -85,7 +88,7 @@ async function loadAuthorPlans(root, taskIds) {
   const plans = await Plan.find({ projectId: oid(root.projectId), taskId: { $in: taskIds }, createdAt: { $gte: root.createdAt } }).sort({ createdAt: -1 }).lean();
   const newest = new Map();
   for (const p of plans) if (!newest.has(String(p.taskId))) newest.set(String(p.taskId), p);
-  return [...newest.values()].map((p) => ({ pageStatus: describePlan(p).pageStatus, pageUrl: p.pageUrl, createdAt: p.createdAt, updatedAt: p.updatedAt }));
+  return [...newest.values()].map((p) => { const plan = describePlan(p); return { id: String(p._id), plan, pageStatus: plan.pageStatus, pageUrl: p.pageUrl, createdAt: p.createdAt, updatedAt: p.updatedAt }; });
 }
 
 const appBase = () => String(fixDeps.appUrl() || '').split(',')[0].trim().replace(/\/+$/, '');
@@ -98,7 +101,7 @@ export function reviewUrl(runId, projectId) {
 }
 
 export async function fixStatusOf(root) {
-  return deriveFixStatus({ root, ...(await fixDeps.loadRecords(root)), now: fixDeps.now() });
+  return deriveFixStatus({ root, ...(await fixDeps.loadRecords(root)), now: fixDeps.now(), deciding: decisionState(root._id) });
 }
 
 // ── one start at a time per project ───────────────────────────────────────────────────────
@@ -248,7 +251,11 @@ export async function getFix(installation, runId) {
   const projectId = String(installation.project_id);
   const root = await fixDeps.findRoot(projectId, runId);
   if (!root) throw new PluginFixError(404, 'FIX_NOT_FOUND', 'This fix was not found.');
-  const s = await fixStatusOf(root);
+  return publicFix(root, await fixStatusOf(root));
+}
+
+function publicFix(root, s) {
+  const projectId = String(root.projectId);
   return {
     ok: true,
     run_id: String(root._id),
@@ -265,4 +272,35 @@ export async function getFix(installation, runId) {
   };
 }
 
-export default { startFix, getFix };
+// ── apply / reject from WordPress ─────────────────────────────────────────────────────────
+
+/**
+ * An administrator of the paired site approves or rejects one waiting change. `version` is what was on their screen: a
+ * change that is different by now is refused (FIX_CHANGED), so nobody approves something they did not see.
+ * @param {{ item: string, version: string, decision: 'apply'|'reject', wpUser?: { id, name } }} input already validated
+ * @returns the fix like getFix, normally "running": the work goes on after the answer (see pluginFixDecision.js)
+ */
+export async function decideFix(installation, runId, { item, version, decision, wpUser = null }) {
+  const projectId = String(installation.project_id);
+  const root = await fixDeps.findRoot(projectId, runId);
+  if (!root) throw new PluginFixError(404, 'FIX_NOT_FOUND', 'This fix was not found.');
+  const busy = () => new PluginFixError(409, 'FIX_BUSY', 'Odito is already carrying out your last choice for this fix.');
+  if (decisionState(root._id).busy) throw busy();
+
+  const waiting = (await fixStatusOf(root)).items.find((i) => i.decision && `${i.decision.kind}-${i.decision.id}` === item);
+  if (!waiting) throw new PluginFixError(409, 'FIX_ALREADY_DECIDED', 'This change is no longer waiting for approval.');
+  if (waiting.decision.version !== version) throw new PluginFixError(409, 'FIX_CHANGED', 'This change was updated in the meantime. Read it again before you decide.');
+  if (decision === 'reject' && !waiting.decision.canReject) throw new PluginFixError(400, 'NOT_REJECTABLE', 'This change cannot be rejected here. It is not applied unless you approve it.');
+  if ((await fixDeps.loadConnection(projectId))?.status !== 'connected') {
+    throw new PluginFixError(409, 'NEEDS_WP_CONNECTION', 'Odito is not allowed to apply fixes on this site yet. An administrator can allow it in WordPress under Settings → Odito.', { settings_url: settingsUrl(projectId) });
+  }
+  const project = await fixDeps.loadProject(projectId);
+  const owner = project ? await fixDeps.loadOwner(project.user_id) : null;
+  if (!owner) throw new PluginFixError(404, 'PROJECT_NOT_FOUND', 'The Odito project for this site no longer exists.');
+
+  const by = wpUser ? { id: wpUser.id ?? null, name: plainText(wpUser.name, 100) } : null;
+  if (!startDecision(root._id, { projectId, project, owner, item: waiting.decision, decision, wpUser: by })) throw busy();
+  return publicFix(root, await fixStatusOf(root));
+}
+
+export default { startFix, getFix, decideFix };

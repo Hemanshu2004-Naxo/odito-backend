@@ -59,6 +59,15 @@ export const issuesQueryValidator = [
   ], { locations: ['query'], message: 'Only the url and severity query parameters are supported' }),
 ];
 
+const wpUserRules = () => [
+    body('wp_user').optional({ values: 'null' }).isObject().withMessage('wp_user must be an object'),
+    body('wp_user.id').optional({ values: 'null' }).isInt({ min: 0 }).withMessage('wp_user.id must be a number').toInt(),
+    body('wp_user.name')
+      .optional({ values: 'null' })
+      .isString().withMessage('wp_user.name must be text')
+      .isLength({ max: 250 }).withMessage('wp_user.name is too long'),
+];
+
 // POST /fix: which issue, optionally on one page. Unknown keys are refused; wp_user is recorded for information only.
 export const startFixValidator = [
   checkExact([
@@ -75,17 +84,23 @@ export const startFixValidator = [
       .trim()
       .isLength({ min: 1, max: 2048 }).withMessage('url must be at most 2048 characters')
       .isURL({ require_protocol: true, protocols: ['http', 'https'] }).withMessage('url must be a full http(s) URL'),
-    body('wp_user').optional({ values: 'null' }).isObject().withMessage('wp_user must be an object'),
-    body('wp_user.id').optional({ values: 'null' }).isInt({ min: 0 }).withMessage('wp_user.id must be a number').toInt(),
-    body('wp_user.name')
-      .optional({ values: 'null' })
-      .isString().withMessage('wp_user.name must be text')
-      .isLength({ max: 250 }).withMessage('wp_user.name is too long'),
+    ...wpUserRules(),
   ], { locations: ['body'], message: 'Only issue_code, title, url and wp_user are supported' }),
 ];
 
 export const fixIdValidator = [
   param('runId').matches(/^[0-9a-f]{24}$/i).withMessage('The fix id is not valid'),
+];
+
+// POST /fix/:runId/decision: item and version are sent back exactly as GET /fix/:runId gave them.
+export const decideFixValidator = [
+  ...fixIdValidator,
+  checkExact([
+    body('item').isString().withMessage('item is required').matches(/^(suggestion|change|plan)-[0-9a-f]{24}$/).withMessage('item is not valid'),
+    body('version').isString().withMessage('version is required').matches(/^[0-9a-f]{32}$/).withMessage('version is not valid'),
+    body('decision').isString().withMessage('decision is required').isIn(['apply', 'reject']).withMessage('decision must be apply or reject'),
+    ...wpUserRules(),
+  ], { locations: ['body'], message: 'Only item, version, decision and wp_user are supported' }),
 ];
 
 export const heartbeatValidator = [

@@ -119,6 +119,15 @@ const agentChangeSchema = new mongoose.Schema({
     fingerprint: { type: String, default: null }, // the exact proposal approved
     usedAt: { type: Date, default: null },        // set in the same atomic update that starts execution: one use only
   },
+  // Set when it was approved or rejected by an administrator in WordPress (external_integration/service/pluginFixDecision.js).
+  // approval.userId / rejectedBy is then the project's owner, whose site it is; this says who really clicked. null: in Odito.
+  decidedVia: {
+    type: new mongoose.Schema({
+      source: { type: String, enum: ['wordpress'], required: true },
+      wpUser: { type: new mongoose.Schema({ id: { type: Number, default: null }, name: { type: String, default: null, maxlength: 100 } }, { _id: false }), default: null },
+    }, { _id: false }),
+    default: null,
+  },
   rejectedBy: { type: mongoose.Schema.Types.ObjectId, default: null },
   rejectedAt: { type: Date, default: null },
 
