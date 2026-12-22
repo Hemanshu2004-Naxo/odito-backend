@@ -394,14 +394,14 @@ async function validateFix(task) {
     if (!bridgeStatus.installed) {
       throw new WordPressConnectionError(
         'FIELD_NOT_WRITABLE',
-        `Applying ${schemaChannel.label} requires the Odito SEO Bridge plugin to be installed and active on this WordPress site.`,
+        `Applying ${schemaChannel.label} requires the Odito plugin to be installed and active on this WordPress site.`,
         422
       );
     }
     if (!bridgeStatus[schemaChannel.supportFlag]) {
       throw new WordPressConnectionError(
         'FIELD_NOT_WRITABLE',
-        `Applying ${schemaChannel.label} requires a newer version of the Odito SEO Bridge plugin than is currently installed on this WordPress site. Update the plugin, then try again.`,
+        `Applying ${schemaChannel.label} requires a newer version of the Odito plugin than is currently installed on this WordPress site. Update the plugin, then try again.`,
         422
       );
     }
@@ -438,7 +438,7 @@ async function validateFix(task) {
     if (!bridgeStatus.installed || bridgeStatus.provider === 'none') {
       throw new WordPressConnectionError(
         'FIELD_NOT_WRITABLE',
-        'This site-wide field requires the Odito SEO Bridge to be installed and active.',
+        'This site-wide field requires the Odito plugin to be installed and active.',
         422
       );
     }
@@ -450,7 +450,7 @@ async function validateFix(task) {
       // after this capability was added to the Node backend.
       throw new WordPressConnectionError(
         'FIELD_NOT_WRITABLE',
-        'This site-wide field requires a newer version of the Odito SEO Bridge plugin than is currently installed on this WordPress site. Update the plugin, then try again.',
+        'This site-wide field requires a newer version of the Odito plugin than is currently installed on this WordPress site. Update the plugin, then try again.',
         422
       );
     }

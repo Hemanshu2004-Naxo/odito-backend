@@ -334,13 +334,18 @@ export function precheck(plan, ctx) {
     if (!wp.connected) {
       return { code: PRECHECK.WORDPRESS, summary: [
         'I can\'t make these changes yet: your WordPress site isn\'t connected to Odito.',
-        '1. Open Settings → Profile and connect your WordPress site.',
-        '2. Install the Odito SEO Bridge plugin (1.5.0 or newer) on it, then run this again.',
+        '1. Open Settings → Profile → Connected accounts and install the Odito plugin on your site.',
+        '2. In WordPress, open Settings → Odito, connect the site and allow Odito to apply fixes, then run this again.',
       ].join('\n') };
+    }
+    if (wp.problem) {
+      // At most 5 lines, like every other precheck answer; the settings page lists all steps.
+      const steps = (wp.problem.steps || []).slice(0, 3);
+      return { code: wp.problem.code, summary: [`I can't make these changes yet. ${wp.problem.message}`, ...steps.map((s, i) => `${i + 1}. ${s}`), 'Then run this again.'].join('\n') };
     }
     if (!wp.bridgeInstalled) {
       return { code: PRECHECK.BRIDGE_MISSING, summary: [
-        'I can\'t make these changes yet: the Odito SEO Bridge plugin isn\'t installed on your site.',
+        'I can\'t make these changes yet: the Odito plugin isn\'t active on your site.',
         '1. Download the plugin from AI Agent → Settings.',
         '2. In WordPress: Plugins → Add New → Upload Plugin, then activate it.',
         '3. Come back here, then run this again.',
@@ -348,9 +353,9 @@ export function precheck(plan, ctx) {
     }
     if (!isVersionAtLeast(wp.bridgeVersion, MIN_BRIDGE_VERSION, { unknownIs: false })) {
       return { code: PRECHECK.BRIDGE_OLD, summary: [
-        `I can't make these changes yet: your site has the Odito SEO Bridge ${wp.bridgeVersion ? `v${wp.bridgeVersion}` : 'without a version number'}, and I need ${MIN_BRIDGE_VERSION} or newer.`,
+        'I can\'t make these changes yet: your site has an older version of the Odito plugin.',
         '1. Download the latest plugin from AI Agent → Settings.',
-        '2. In WordPress: Plugins → Add New → Upload Plugin, choose "Replace current", then activate it.',
+        '2. In WordPress: Plugins → Add New → Upload Plugin, choose "Replace current", then activate it. If you still have the separate Odito SEO Bridge plugin, deactivate it.',
         '3. Come back here, then run this again.',
       ].join('\n') };
     }
@@ -371,7 +376,7 @@ export function connectionNotes(ctx) {
     `Google Analytics ${c.analytics ? state(c.analytics) : 'unknown'} (Google Visibility → Analytics);`,
     `Business Profile ${state(c.businessProfile)} (Google Visibility → Business Profile);`,
     isWixSite(ctx)
-      ? `This site is built on Wix (Wix ${c.wix?.connected ? 'connected' : 'not connected'}); WordPress and the Odito SEO Bridge do not apply, so never ask the owner to connect WordPress. The propose_* tools are not offered on Wix and that does NOT block a change: give each fix with suggest_change. SEO titles and meta descriptions the owner likes are applied through Wix after approval; image alt text and other fields the owner pastes in the Wix editor.`
+      ? `This site is built on Wix (Wix ${c.wix?.connected ? 'connected' : 'not connected'}); WordPress and the Odito plugin do not apply, so never ask the owner to connect WordPress. The propose_* tools are not offered on Wix and that does NOT block a change: give each fix with suggest_change. SEO titles and meta descriptions the owner likes are applied through Wix after approval; image alt text and other fields the owner pastes in the Wix editor.`
       : `WordPress ${c.wordpress?.connected ? 'connected' : 'not connected'} (only needed to change the site).`,
     'A connection that is not connected never stops a question: answer from the data Odito already saved and give its date. Mention reconnecting only as a short last line, and only for the data this question is about.',
   ].join(' ');

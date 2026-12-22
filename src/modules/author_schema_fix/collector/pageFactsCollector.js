@@ -12,6 +12,7 @@
 import oditoSeoBridgeService from '../../external_integration/service/oditoSeoBridgeService.js';
 import { fetchPageStructure } from './pageStructureClient.js';
 import { gravatarExists } from './avatarCheck.js';
+import { isSiteAccessError } from '../../external_integration/signing/pushErrors.js';
 
 export const FACTS_VERSION = 1;
 
@@ -39,6 +40,7 @@ export const RECONNECT_MESSAGES = Object.freeze({
 
 /** Turns a Bridge permission / login failure into a clear "reconnect" error; anything else passes through. */
 function asReconnect(err) {
+  if (isSiteAccessError(err)) return new PageFactsError(err.code, err.message, { action: 'reconnect' }); // plugin connection: its own words
   const text = RECONNECT_MESSAGES[err?.code];
   return text ? new PageFactsError('RECONNECT_REQUIRED', text, { action: 'reconnect' }) : err;
 }
@@ -144,8 +146,8 @@ export async function collectPageFacts({ connection, postId, beforeRender = null
   } catch (err) {
     throw asReconnect(err);
   }
-  if (!status.installed) throw new PageFactsError('BRIDGE_NOT_INSTALLED', 'The Odito SEO Bridge plugin is not installed on this site.', { action: 'install_bridge' });
-  if (!status.pageFactsSupported) throw new PageFactsError('BRIDGE_TOO_OLD', 'Update the Odito SEO Bridge plugin to 1.8.0 or newer.', { action: 'update_bridge' });
+  if (!status.installed) throw new PageFactsError('BRIDGE_NOT_INSTALLED', 'The Odito plugin is not active on this site.', { action: 'install_bridge' });
+  if (!status.pageFactsSupported) throw new PageFactsError('BRIDGE_TOO_OLD', 'Update the Odito plugin on this site, then try again.', { action: 'update_bridge' });
 
   let wordpress;
   try {

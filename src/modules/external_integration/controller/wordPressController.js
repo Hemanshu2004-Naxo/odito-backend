@@ -91,7 +91,9 @@ export async function verifyConnection(req, res) {
   try {
     if (firstValidationError(req, res)) return;
 
-    const status = await wordPressService.verifyWordPressConnection(req.projectId);
+    // `method: 'plugin'` checks the paired plugin even when an Application Password is saved too.
+    const check = req.body?.method === 'plugin' ? wordPressService.checkPluginConnection : wordPressService.verifyWordPressConnection;
+    const status = await check(req.projectId);
     return res.status(200).json(ResponseUtil.success(status, 'WordPress connection verified'));
   } catch (error) {
     return handleError(res, error, 'Failed to verify WordPress connection');

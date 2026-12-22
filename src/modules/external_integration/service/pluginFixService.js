@@ -3,7 +3,7 @@
  *
  * Starts the SAME agent run the dashboard's button starts, as the project's owner. Nothing is applied from here: a
  * signed-in Odito user approves every change (agent/service/approvalPolicy.js is untouched), and the change is written
- * through the WordPress Application Password connection as always.
+ * through the paired plugin (signed requests), or a saved WordPress Application Password on sites that still use one.
  *
  * Trust: the project comes only from the authenticated installation. The issue must be open in Odito's own audit, and the
  * agent is told Odito's stored title, never the one the plugin sent. wp_user is recorded for information only.
@@ -11,7 +11,7 @@
 import mongoose from 'mongoose';
 import SeoProject from '../../app_user/model/SeoProject.js';
 import User from '../../user/model/User.js';
-import WordPressConnection from '../model/WordPressConnection.js';
+import wordPressService from './wordPressService.js';
 import AgentRun from '../../agent/model/AgentRun.js';
 import AgentChange from '../../agent/model/AgentChange.js';
 import AgentSuggestion from '../../agent/model/AgentSuggestion.js';
@@ -22,7 +22,8 @@ import { utcDayStart } from '../../agent/costControls.js';
 import { normalizeSiteHost, pageUrlKey } from '../../../utils/siteHost.js';
 import { getEnvVar } from '../../../config/env.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
-import { allowedSiteHosts } from './wordPressPluginService.js';
+import { allowedSiteHosts, MIN_FIX_PLUGIN_VERSION } from './wordPressPluginService.js';
+import { isVersionAtLeast } from './seoBridgeVersion.js';
 import { siteIssues, pageIssues, plainText } from './pluginIssuesService.js';
 import { deriveFixStatus, OPEN_FIX_STATUSES } from './pluginFixStatus.js';
 import { noteRunFinished } from './pluginFixNotices.js';
@@ -41,7 +42,11 @@ const oid = (v) => new mongoose.Types.ObjectId(String(v));
 export const fixDeps = {
   loadProject: (projectId) => SeoProject.findById(projectId).select('project_name main_url user_id').lean(),
   loadOwner: (userId) => User.findById(userId).select('subscription').lean(),
-  loadConnection: (projectId) => WordPressConnection.findOne({ project_id: projectId }).select('site_url status').lean(),
+  /** What fixes can be sent through: the paired plugin once it may apply fixes, or a saved Application Password. */
+  loadConnection: async (projectId) => {
+    const s = await wordPressService.getConnectionStatus(projectId);
+    return { status: s.connected ? 'connected' : s.status, site_url: s.applicationPassword?.siteUrl ?? null };
+  },
   capabilities: (projectId) => capabilitiesForProject(projectId),
   siteIssues: (projectId) => siteIssues(projectId),
   pageIssues: (projectId, url) => pageIssues(projectId, url),
@@ -122,7 +127,7 @@ function fromRunnerError(error) {
   if (code === 'TOO_MANY_ACTIVE_RUNS' || code === 'AGENT_BUSY') return new PluginFixError(409, 'AGENT_BUSY', 'Odito is already working on other fixes. Try again in a few minutes.');
   if (code === 'AGENT_RUNS_DISABLED' || code === 'LLM_NOT_CONFIGURED') return new PluginFixError(503, 'AGENT_UNAVAILABLE', 'AI fixes are not available right now. Try again later.');
   if (code === 'NOT_AUTO_FIXABLE') return new PluginFixError(400, 'NOT_FIXABLE', plainText(error.message) || 'Odito cannot fix this issue automatically on this site.');
-  if (code === 'BRIDGE_UPDATE_REQUIRED') return new PluginFixError(409, 'NEEDS_BRIDGE', plainText(error.message) || 'Install the latest Odito SEO Bridge plugin on this site, then try again.');
+  if (code === 'BRIDGE_UPDATE_REQUIRED') return new PluginFixError(409, 'NEEDS_BRIDGE', plainText(error.message) || 'Install the latest Odito plugin on this site, then try again.');
   if (code === 'ISSUE_NOT_OPEN') return issueNotOpen();
   return null;
 }
@@ -166,7 +171,10 @@ export async function startFix(installation, { issueCode, title = null, url = nu
     throw new PluginFixError(400, 'NOT_FIXABLE', plainText(capability?.site?.reason) || 'Odito cannot fix this issue automatically. Follow the recommendation to fix it by hand.');
   }
   if (connection?.status !== 'connected') {
-    throw new PluginFixError(409, 'NEEDS_WP_CONNECTION', 'To apply fixes, connect WordPress in Odito Settings first.', { settings_url: settingsUrl(projectId) });
+    const message = isVersionAtLeast(installation.plugin_version, MIN_FIX_PLUGIN_VERSION, { unknownIs: false })
+      ? 'Odito is not allowed to apply fixes on this site yet. An administrator can allow it in WordPress under Settings → Odito.'
+      : `To apply fixes, update the Odito plugin on this site to version ${MIN_FIX_PLUGIN_VERSION} or newer.`;
+    throw new PluginFixError(409, 'NEEDS_WP_CONNECTION', message, { settings_url: settingsUrl(projectId) });
   }
 
   const siteScope = capability.scope === 'site'; // one change for every page, wherever the button was clicked

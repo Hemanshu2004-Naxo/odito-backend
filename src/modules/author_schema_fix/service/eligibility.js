@@ -63,9 +63,9 @@ export function siteStateOf({ connected, bridge, error = null }) {
   const base = { requiredBridgeVersion: AUTHOR_FIX_MIN_BRIDGE, latestBridgeVersion: getDownloadableBridgeVersion(), bridgeVersion: bridge?.bridgeVersion || null, seoPlugin: bridge?.provider || null };
   if (!connected) return { ...base, state: 'not_connected', message: 'Connect your WordPress site to Odito to fix this automatically.' };
   if (error) return { ...base, state: 'unreachable', message: 'Odito could not reach the Odito plugin on your site just now, so it shows the manual steps. Try again in a few minutes.' };
-  if (!bridge?.installed) return { ...base, state: 'bridge_missing', message: `Install the Odito SEO Bridge plugin (${AUTHOR_FIX_MIN_BRIDGE} or newer) to fix this automatically.` };
+  if (!bridge?.installed) return { ...base, state: 'bridge_missing', message: 'Install the Odito plugin on your site to fix this automatically.' };
   if (!isVersionAtLeast(bridge.bridgeVersion, AUTHOR_FIX_MIN_BRIDGE, { unknownIs: false })) {
-    return { ...base, state: 'bridge_update', message: `Update Odito plugin to fix automatically: your site has ${bridge.bridgeVersion ? `version ${bridge.bridgeVersion}` : 'an unknown version'}, this fix needs ${AUTHOR_FIX_MIN_BRIDGE} or newer.` };
+    return { ...base, state: 'bridge_update', message: 'Update the Odito plugin on your site to fix this automatically.' };
   }
   if (!V1_SEO_PLUGINS.includes(bridge.provider)) {
     return { ...base, state: 'out_of_scope', message: `Your site uses ${SEO_PLUGIN_LABELS[bridge.provider] || bridge.provider}. Odito fixes this automatically with Rank Math, Yoast or no SEO plugin; see the steps to fix it yourself.` };

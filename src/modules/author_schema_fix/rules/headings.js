@@ -35,9 +35,6 @@ export function headingKey(s) {
 }
 const norm = headingKey;
 
-/** The Bridge that retags headings inside a Custom HTML block (adapter capability gutenberg_html_heading). */
-export const HTML_BLOCK_MIN_BRIDGE = '1.13.0';
-
 /** One working outline for the content area, with locators and the rendered page H1 context. */
 export function contentOutline(facts) {
   const builder = builderOf(facts);
@@ -96,7 +93,7 @@ function opFor(facts, item, to) {
     if (item.source === 'html_in_block' && item.block_name === 'core/html') {
       // Bridge 1.13.0: a heading typed inside a Custom HTML block, located by its block and its exact tag markup.
       if (!(facts.environment?.adapters || []).includes('gutenberg_html_heading')) {
-        return manual('heading_html_block_needs_update', `"${item.text}" is typed as HTML inside a Custom HTML block. Update the Odito SEO Bridge plugin to v${HTML_BLOCK_MIN_BRIDGE} so Odito can change it to H${to}, or change it in the editor.`, { heading: item.text, to });
+        return manual('heading_html_block_needs_update', `"${item.text}" is typed as HTML inside a Custom HTML block. Update the Odito plugin so Odito can change it to H${to}, or change it in the editor.`, { heading: item.text, to });
       }
       if (item.occurrences === 1 && typeof item.tag_html === 'string' && item.tag_html) {
         return { op: 'heading.retag', adapter: 'gutenberg_heading', post_id: postId, locator: { block_path: item.block_path, tag_html: item.tag_html }, text: item.text, from: item.level, to, html_block: true };

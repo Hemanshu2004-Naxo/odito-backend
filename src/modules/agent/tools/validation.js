@@ -161,7 +161,7 @@ export function createBridgeVersionCheck({ minVersion = null, isAtLeast = null }
     const wp = ctx.connections?.wordpress || {};
     const installed = typeof wp.bridgeVersion === 'string' && wp.bridgeVersion ? wp.bridgeVersion : null;
     if (!wp.bridgeInstalled || !atLeast(installed, min, { unknownIs: false })) {
-      throw refusal('BRIDGE_REQUIRED', `Agent changes need the Odito SEO Bridge ${min} or newer on this site, with a known version (installed: ${installed ? String(installed).slice(0, 20) : 'unknown'}).`, { details: { required: min, installed } });
+      throw refusal('BRIDGE_REQUIRED', 'Agent changes need the current Odito plugin on this site. Ask the site owner to install or update it.', { details: { required: min, installed } });
     }
   };
 }

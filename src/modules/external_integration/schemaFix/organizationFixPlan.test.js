@@ -123,7 +123,7 @@ describe('planOrganizationFix — refusing when the fix would be wrong or unsafe
     const old = planOrganizationFix({ evidence: ev(), site: live({ kind: 'person' }), provider: 'rank_math' });
     assert.equal(old.status, 'blocked');
     assert.equal(old.code, 'BRIDGE_UPDATE_REQUIRED');
-    assert.match(old.message, /update the Odito plugin to v1\.12\.0/);
+    assert.match(old.message, /needs a newer version of the Odito plugin/);
     const ask = planOrganizationFix({ evidence: ev(), site: live({ kind: 'person' }), provider: 'rank_math', capabilities: { organizationKindSupported: true } });
     assert.equal(ask.code, 'COMPANY_CONFIRMATION_REQUIRED');
     assert.deepEqual(ask.changes, []);

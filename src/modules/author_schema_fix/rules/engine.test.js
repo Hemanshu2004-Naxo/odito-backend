@@ -324,7 +324,7 @@ describe('headings (F, G) across builders', () => {
     assert.equal(r.status, 'manual_required');
     assert.equal(r.ops[0].code, 'heading_html_block_needs_update');
     // The card shows `text`: the explanation, never just the heading (naxonify /team showed "Meet our team" alone).
-    assert.match(r.ops[0].text, /"Raw" is typed as HTML inside a Custom HTML block\. Update the Odito SEO Bridge plugin to v1\.13\.0/);
+    assert.match(r.ops[0].text, /"Raw" is typed as HTML inside a Custom HTML block\. Update the Odito plugin so/);
     assert.equal(r.ops[0].heading, 'Raw');
     const other = outlineFacts({ headings: [[2, 'A'], [4, 'Raw', { source: 'html_in_block', block_name: 'acme/hero' }]] });
     assert.equal(planHeadingHierarchy(other, { issue: {} }).ops[0].code, 'heading_in_html_block', 'only core/html is edited: other blocks rebuild their HTML');

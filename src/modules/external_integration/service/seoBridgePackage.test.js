@@ -18,13 +18,13 @@ import {
   resolveSeoBridgeDownload,
 } from './seoBridgePackage.js';
 import { getSeoBridgeSourceDir, parsePluginHeaderVersion } from './seoBridgeVersion.js';
+import { PHP, skipWithoutPhp } from '../../../testing/localPhp.js';
 import { makeFakeBridgeSource, removeDir, withBridgeSourceDir } from './seoBridgeTestFixtures.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../../../../../');
-const PHP = path.join(REPO_ROOT, '.tools', 'php', process.platform === 'win32' ? 'php.exe' : 'php');
 const WP_CORE = path.join(REPO_ROOT, '.tools', 'wordpress');
-const hasPhp = fs.existsSync(PHP);
+const phpSkip = skipWithoutPhp(import.meta.url);
 const hasWpCore = fs.existsSync(path.join(WP_CORE, 'wp-includes', 'functions.php'));
 
 const sourceDir = getSeoBridgeSourceDir();
@@ -107,7 +107,7 @@ describe('the package built from the real odito-seo-bridge source', async () => 
     }
   });
 
-  test('every PHP file in the package passes `php -l` (real PHP)', { skip: !hasPhp && 'no local PHP at .tools/php' }, () => {
+  test('every PHP file in the package passes `php -l` (real PHP)', { skip: phpSkip }, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'odito-bridge-lint-'));
     try {
       extractTo(inspected.entries, dir);
@@ -122,7 +122,7 @@ describe('the package built from the real odito-seo-bridge source', async () => 
     }
   });
 
-  test('the packaged plugin reports the header version as bridge_version (evaluated with WordPress\'s real get_file_data)', { skip: !(hasPhp && hasWpCore) && 'no local PHP/WordPress core in .tools' }, () => {
+  test('the packaged plugin reports the header version as bridge_version (evaluated with WordPress\'s real get_file_data)', { skip: phpSkip || (!hasWpCore && 'no local PHP/WordPress core in .tools') }, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'odito-bridge-const-'));
     try {
       extractTo(inspected.entries, dir);
@@ -142,7 +142,7 @@ describe('the package built from the real odito-seo-bridge source', async () => 
     }
   });
 
-  test('the packaged plugin refuses URLs that could inject an extra sameAs line (real PHP, WordPress\'s own wp_parse_url)', { skip: !(hasPhp && hasWpCore) && 'no local PHP/WordPress core in .tools' }, () => {
+  test('the packaged plugin refuses URLs that could inject an extra sameAs line (real PHP, WordPress\'s own wp_parse_url)', { skip: phpSkip || (!hasWpCore && 'no local PHP/WordPress core in .tools') }, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'odito-bridge-sec-'));
     try {
       extractTo(inspected.entries, dir);

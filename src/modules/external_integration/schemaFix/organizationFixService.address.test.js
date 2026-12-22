@@ -151,7 +151,7 @@ describe('preview — the exact address change, read-only', () => {
     const p = await preview(w);
     assert.equal(p.plan.status, 'blocked');
     assert.equal(p.plan.blocked[0].code, 'BRIDGE_UPDATE_REQUIRED');
-    assert.match(p.plan.blocked[0].message, /1\.6\.0/);
+    assert.match(p.plan.blocked[0].message, /newer version of the Odito plugin/);
   });
 
   test('no confirmed/verified address -> the plan is blocked until the address is confirmed (nothing guessed, nothing to apply)', async (t) => {

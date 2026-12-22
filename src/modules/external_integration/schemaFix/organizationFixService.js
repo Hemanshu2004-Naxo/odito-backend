@@ -112,14 +112,14 @@ export const idempotencyKeyFor = (taskId, fingerprint, fixType = ORGANIZATION_FI
 async function requireCapableBridge(deps, connection, { sameAs = false } = {}) {
   const status = await deps.bridge.getBridgeStatus(connection);
   if (!status.installed) {
-    throw err('FIELD_NOT_WRITABLE', 'Applying Organization schema requires the Odito SEO Bridge plugin to be installed and active on this WordPress site.', 422, { reason: 'bridge_not_installed' });
+    throw err('FIELD_NOT_WRITABLE', 'Applying Organization schema requires the Odito plugin to be installed and active on this WordPress site.', 422, { reason: 'bridge_not_installed' });
   }
   if (status.provider === 'multiple') {
     throw err('PLUGIN_NOT_SUPPORTED', 'Multiple SEO plugins are active on this WordPress site. Resolve the ambiguity before applying fixes.', 409);
   }
   // sameAs add/remove exists since the first site-schema route (1.4.0's siteSchema); the type field is not involved.
   if (!status.siteSchemaSupported || (!sameAs && !status.organizationTypeSupported)) {
-    throw err('FIELD_NOT_WRITABLE', 'Applying Organization schema requires Odito SEO Bridge 1.4.0 or newer. Update the plugin on this WordPress site, then try again.', 422, { reason: 'bridge_outdated', bridgeVersion: status.bridgeVersion });
+    throw err('FIELD_NOT_WRITABLE', 'Applying Organization schema requires a newer version of the Odito plugin. Update it on this WordPress site, then try again.', 422, { reason: 'bridge_outdated', bridgeVersion: status.bridgeVersion });
   }
   return status;
 }
@@ -221,7 +221,7 @@ async function sameAsEnvironment(task, deps) {
     return { connection, bridgeStatus, unavailable: null };
   } catch (e) {
     if (e instanceof WordPressConnectionError && e.details?.reason === 'bridge_not_installed') {
-      return { connection, bridgeStatus: null, unavailable: { code: 'BRIDGE_NOT_INSTALLED', message: 'The Odito SEO Bridge plugin is not installed or active on this WordPress site, so Odito cannot write the change. Install it, or use the manual steps below.' } };
+      return { connection, bridgeStatus: null, unavailable: { code: 'BRIDGE_NOT_INSTALLED', message: 'The Odito plugin is not installed or active on this WordPress site, so Odito cannot write the change. Install it, or use the manual steps below.' } };
     }
     throw e;
   }

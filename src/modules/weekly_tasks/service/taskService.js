@@ -27,6 +27,7 @@ import { loadSiteConnections, canApply, applyPlatform } from './sitePlatform.js'
 import { templateExplanation } from './explanations.js';
 import { verifyTask } from './verifier.js';
 import { recordEvent, emitWeekly } from './taskEvents.js';
+import { isSiteAccessError } from '../../external_integration/signing/pushErrors.js';
 import { buildAgentMessage, changeMatchesTask } from './agentHandoff.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -295,7 +296,7 @@ export function createWeeklyTaskService({
           results.push({ url: target.url, key, field, ok: true, changeId: String(change._id), status: change.status, before: change.before ?? null, after: change.after, fingerprint: change.fingerprint, bridgeVersion: change.bridgeVersion ?? null });
         } catch (error) {
           results.push({ url: target.url, key, field, ok: false, code: error?.code || 'PREVIEW_FAILED', message: error?.message || null });
-          if (['BRIDGE_REQUIRED', 'NOT_CONNECTED'].includes(error?.code) || error?.statusCode === 404) stop = error.code || 'PREVIEW_FAILED';
+          if (['BRIDGE_REQUIRED', 'NOT_CONNECTED'].includes(error?.code) || isSiteAccessError(error) || error?.statusCode === 404) stop = error.code || 'PREVIEW_FAILED';
         }
       }
     }
@@ -439,10 +440,12 @@ export function createWeeklyTaskService({
       }
     } else {
       try { ctx = await site(projectId); } catch (error) {
-        await Task.findOneAndUpdate({ _id: task._id, projectId }, { $set: { lastError: { code: 'WP_UNREACHABLE', message: 'WordPress could not be reached. Check the connection and try again.' } } });
-        throw new WeeklyTaskError('WP_UNREACHABLE', 502, 'WordPress could not be reached. Check the connection in Settings and try again.', { cause: error?.code || null });
+        // The plugin connection knows why (blocked, wrong clock, not allowed any more): say that instead.
+        const reason = isSiteAccessError(error) ? error.message : null;
+        await Task.findOneAndUpdate({ _id: task._id, projectId }, { $set: { lastError: { code: 'WP_UNREACHABLE', message: reason || 'WordPress could not be reached. Check the connection and try again.' } } });
+        throw new WeeklyTaskError('WP_UNREACHABLE', 502, reason || 'WordPress could not be reached. Check the connection in Settings and try again.', { cause: error?.code || null });
       }
-      if (!ctx?.bridge?.installed) throw new WeeklyTaskError('BRIDGE_REQUIRED', 422, 'Install or update the Odito SEO Bridge plugin to apply this task.');
+      if (!ctx?.bridge?.installed) throw new WeeklyTaskError('BRIDGE_REQUIRED', 422, 'Install or update the Odito plugin to apply this task.');
     }
     const connectionId = ctx?.connection?._id ? String(ctx.connection._id) : null;
     if (!connectionId) throw new WeeklyTaskError(platformOfTask(task) === 'wix' ? 'WIX_NOT_CONNECTED' : 'WP_UNREACHABLE', 502, platformOfTask(task) === 'wix' ? 'Odito could not use your Wix connection.' : 'WordPress could not be reached.');

@@ -8,7 +8,7 @@ import {
   getLeadCaptureSourceDir, leadCaptureZipVersion, resolveLeadCaptureDownload,
 } from './leadCapturePackage.js';
 import { readZipEntries } from './seoBridgePackage.js';
-import { parsePluginHeaderVersion } from './seoBridgeVersion.js';
+import { parsePluginHeaderVersion, getSeoBridgeSourceDir } from './seoBridgeVersion.js';
 
 const sourceVersion = parsePluginHeaderVersion(fs.readFileSync(path.join(getLeadCaptureSourceDir(), 'odito.php'), 'utf8'));
 const dirs = [];
@@ -34,8 +34,8 @@ test('the download is the current source version, installable, without developer
   assert.equal(leadCaptureZipVersion(d.buffer), sourceVersion);
   const names = readZipEntries(d.buffer).map((e) => e.name);
   assert.deepEqual([...new Set(names.map((n) => n.split('/')[0]))], [LEAD_CAPTURE_SLUG]);
-  for (const f of ['odito.php', 'uninstall.php', 'includes/class-odito-issues.php', 'admin/views/issues.php']) assert.ok(names.includes(`${LEAD_CAPTURE_SLUG}/${f}`), f);
-  assert.ok(!names.some((n) => n.includes('DIVI_HOOK') || n.includes('\\')));
+  for (const f of ['odito.php', 'uninstall.php', 'includes/class-odito-issues.php', 'admin/views/issues.php', 'includes/class-odito-seo-engine.php', 'includes/seo/class-rest-controller.php', 'includes/seo/Providers/RankMathProvider.php']) assert.ok(names.includes(`${LEAD_CAPTURE_SLUG}/${f}`), f);
+  assert.ok(!names.some((n) => n.includes('DIVI_HOOK') || n.includes('/tests/') || n.includes('\\')));
 });
 
 test('a changed source makes an older artifact stale', async () => {
@@ -53,4 +53,29 @@ test('refuses to package when the header, the constant and the Stable tag disagr
   assert.equal(assertLeadCaptureVersionConsistency(fakeSource()), '9.9.9');
   assert.throws(() => assertLeadCaptureVersionConsistency(fakeSource({ constant: '9.9.8' })), /ODITO_VERSION/);
   assert.throws(() => assertLeadCaptureVersionConsistency(fakeSource({ stable: '9.9.8' })), /Stable tag/);
+});
+
+// ── The SEO Bridge code merged into the plugin (2.0.0) ──────────────────────────────────────────
+
+const phpFiles = (dir) => fs.readdirSync(dir, { recursive: true }).map((f) => String(f).replaceAll('\\', '/')).filter((f) => f.endsWith('.php')).sort();
+const seoDir = path.join(getLeadCaptureSourceDir(), 'includes/seo');
+const bridgeDir = path.join(getSeoBridgeSourceDir(), 'includes');
+
+test('includes/seo is the same code as the separate SEO Bridge plugin, while both are supported', () => {
+  assert.deepEqual(phpFiles(seoDir), phpFiles(bridgeDir));
+  for (const f of phpFiles(bridgeDir)) {
+    const expected = fs.readFileSync(path.join(bridgeDir, f), 'utf8').replaceAll('\r\n', '\n')
+      .replaceAll('ODITO_SEO_BRIDGE_VERSION', 'ODITO_SEO_ENGINE_VERSION').replaceAll("'odito-seo-bridge'", "'odito-lead-capture'");
+    assert.ok(fs.readFileSync(path.join(seoDir, f), 'utf8').replaceAll('\r\n', '\n') === expected, `${f} differs: make the same change in odito-seo-bridge/includes and odito-wordpress-plugin/includes/seo`);
+  }
+});
+
+test('the merged code reports the Bridge version it was copied from, and the loader loads every file', () => {
+  const main = fs.readFileSync(path.join(getLeadCaptureSourceDir(), 'odito.php'), 'utf8');
+  const bridge = parsePluginHeaderVersion(fs.readFileSync(path.join(getSeoBridgeSourceDir(), 'odito-seo-bridge.php'), 'utf8'));
+  assert.equal(main.match(/define\( 'ODITO_SEO_ENGINE_VERSION', '([^']+)' \)/)?.[1], bridge);
+  assert.ok(!main.includes("define( 'ODITO_SEO_BRIDGE_VERSION'"), 'both plugins can be active: the constants must not clash');
+  const loader = fs.readFileSync(path.join(getLeadCaptureSourceDir(), 'includes/class-odito-seo-engine.php'), 'utf8');
+  const listed = [...loader.match(/const FILES = array\(([\s\S]*?)\);/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(listed.sort(), phpFiles(seoDir));
 });

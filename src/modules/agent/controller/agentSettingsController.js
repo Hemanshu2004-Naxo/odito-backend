@@ -68,7 +68,8 @@ export async function getToolsHandler(req, res) {
         // The site's platform (connection > address > crawl generator), so the UI offers the right connection.
         site: { platform: ctx.site?.platform || 'unknown', platformSource: ctx.site?.platformSource || 'none' },
         connections: {
-          wordpress: { connected: !!wp.connected },
+          // `problem`: why the site refuses Odito right now ({ code, title, message, steps }), or null.
+          wordpress: { connected: !!wp.connected, problem: wp.problem || null },
           wix: { connected: !!ctx.connections.wix?.connected, saved: !!ctx.connections.wix?.saved, homepageUrl: ctx.connections.wix?.homepageUrl || null },
           searchConsole: { connected: !!ctx.connections.searchConsole.connected },
           businessProfile: { connected: !!ctx.connections.businessProfile.connected },

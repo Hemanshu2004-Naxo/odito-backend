@@ -23,7 +23,7 @@ export const REFUSAL_MESSAGES = Object.freeze({
   ALREADY_REPLIED: 'This review already has a reply from the business, so no draft was saved.',
   TARGET_NOT_FOUND: 'That URL could not be matched to a page on the connected WordPress site.',
   LIMIT_REACHED: 'A usage limit for agent tools has been reached. Stop and report what you have so far.',
-  BRIDGE_REQUIRED: 'Agent changes need a known, recent version of the Odito SEO Bridge plugin on this site. Ask the site owner to install or update it.',
+  BRIDGE_REQUIRED: 'Agent changes need the current Odito plugin on this site. Ask the site owner to install or update it.',
   UPSTREAM_ERROR: 'The tool could not complete because a connected service failed. Try again later or use another tool.',
   // dataset tools
   UNKNOWN_DATASET: 'There is no dataset with that name. Call list_datasets to see the available datasets.',

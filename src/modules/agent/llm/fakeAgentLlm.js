@@ -90,7 +90,7 @@ export function nextFakeTurn(messages) {
     const page = parse(r?.content);
     if (!page || r?.is_error) {
       const code = parse(r?.content)?.error?.code || 'UNKNOWN';
-      return reply([{ type: 'text', text: `I could not read the page's current values (${code}), so I made no proposals. Connect WordPress with the Odito SEO Bridge to let me propose fixes.` }], 'end_turn', turn);
+      return reply([{ type: 'text', text: `I could not read the page's current values (${code}), so I made no proposals. Connect WordPress with the Odito plugin to let me propose fixes.` }], 'end_turn', turn);
     }
     const reason = (field, now) => `The current ${field} ${now ? `("${plain(unwrap(now)).slice(0, 60)}") ` : ''}is missing or outside the recommended length, so it may be cut off or ignored in search results. The new one names the page topic and the site.`;
     return reply([

@@ -54,6 +54,7 @@ export const PUBLIC_API = Object.freeze([
   // Called by other systems, each with its own proof.
   ['POST', '/wordpress/plugin/pair', 'one-time pairing token'],
   ['POST', '/wordpress/plugin/heartbeat', 'plugin id + secret (pluginAuth)'],
+  ['POST', '/wordpress/plugin/signing-key', 'plugin id + secret (pluginAuth)'],
   ['POST', '/wordpress/plugin/forms/sync', 'plugin id + secret (pluginAuth)'],
   ['POST', '/wordpress/plugin/submissions', 'plugin id + secret (pluginAuth)'],
   ['GET', '/wordpress/plugin/issues', 'plugin id + secret (pluginAuth)'],

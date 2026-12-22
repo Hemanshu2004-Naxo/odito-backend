@@ -195,7 +195,7 @@ describe('wordPressSeoFixService — faq_schema', () => {
 
     await assert.rejects(
       () => wordPressSeoFixService.applyFix(task, { approved: true }),
-      (e) => e.code === 'FIELD_NOT_WRITABLE' && /newer version of the Odito SEO Bridge/.test(e.message)
+      (e) => e.code === 'FIELD_NOT_WRITABLE' && /newer version of the Odito plugin/.test(e.message)
     );
     assert.equal(writes.length, 0);
   });

@@ -25,7 +25,8 @@
     "inspect:my-competitor-indexes": "node src/modules/competitors/scripts/inspectMyCompetitorIndexes.js",
     "test:competitors": "node --test --test-concurrency=1 \"src/modules/competitors/tests/*.test.js\"",
     "package:seo-bridge-plugin": "node src/modules/external_integration/scripts/packageSeoBridgePlugin.js",
-    "package:lead-capture-plugin": "node src/modules/external_integration/scripts/packageLeadCapturePlugin.js"
+    "package:lead-capture-plugin": "node src/modules/external_integration/scripts/packageLeadCapturePlugin.js",
+    "report:wordpress-push": "node scripts/reportWordPressPush.js"
   },
   "keywords": [
     "api",

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import axios from 'axios';
 
 import wordPressService, { WordPressConnectionError } from './wordPressService.js';
+import WordPressPluginInstallation from '../model/WordPressPluginInstallation.js';
 import WordPressConnection from '../model/WordPressConnection.js';
 import { __setResolverForTests } from '../net/wordPressHttp.js';
 
@@ -36,11 +37,14 @@ const connect = (siteUrl) => wordPressService.connectWordPress({
   projectId: 'p1', userId: 'u1', siteUrl, username: USER, applicationPassword: APP_PASSWORD,
 });
 
+const noInstallation = () => mock.method(WordPressPluginInstallation, 'findOne', () => ({ select: () => ({ lean: async () => null }) }));
+
 beforeEach(() => {
   calls = [];
   logs = [];
   mock.method(console, 'log', (...a) => { logs.push(a.map(String).join(' ')); });
   delete process.env.WP_DIAGNOSTIC_HOSTS;
+  noInstallation();
 });
 afterEach(() => mock.restoreAll());
 
@@ -98,6 +102,7 @@ describe('a connection is only marked successful when users/me returns 200', () 
     assert.equal(save.mock.callCount(), 0);
 
     mock.restoreAll();
+    noInstallation();
     mock.method(console, 'log', () => {});
     const saved = mock.method(WordPressConnection, 'findOneAndUpdate', async (_q, update) => ({ ...update.$set }));
     stubSite({ usersMe: { status: 200, data: { id: 7 }, headers: {} } });

@@ -139,8 +139,8 @@ function withDeps(deps = {}) {
 
 async function requireBridge(connection, d) {
   const status = await d.bridge.getBridgeStatus(connection);
-  if (!status.installed) throw new AuthorProfileError('BRIDGE_REQUIRED', 'Install the Odito SEO Bridge plugin on your site to save the author profile from Odito.', 409, { action: 'install_bridge' });
-  if (!status.authorProfileSupported) throw new AuthorProfileError('BRIDGE_UPDATE_REQUIRED', 'Update the Odito SEO Bridge plugin to version 1.10.0 or newer to save the author profile from Odito.', 409, { action: 'update_bridge' });
+  if (!status.installed) throw new AuthorProfileError('BRIDGE_REQUIRED', 'Install the Odito plugin on your site to save the author profile from Odito.', 409, { action: 'install_bridge' });
+  if (!status.authorProfileSupported) throw new AuthorProfileError('BRIDGE_UPDATE_REQUIRED', 'Update the Odito plugin on your site to save the author profile from Odito.', 409, { action: 'update_bridge' });
 }
 
 /** { authors: [...], topicSuggestions: [category names], siteName } for the post's authors. */

@@ -83,8 +83,8 @@ export function planBreadcrumbOutput({ bridge, state, preview = [], live = [] })
     return {
       ...base, status: 'update_plugin', pages: [], counts: {},
       message: bridge?.installed
-        ? `Update the Odito SEO Bridge plugin to ${BREADCRUMB_OUTPUT_MIN_BRIDGE} or newer to use this fix (this site has ${bridge.version || 'an unknown version'}). Settings → WordPress shows how.`
-        : `Install the Odito SEO Bridge plugin ${BREADCRUMB_OUTPUT_MIN_BRIDGE} or newer to use this fix. Settings → WordPress shows how.`,
+        ? 'Update the Odito plugin on this site to use this fix. Settings → Connected accounts shows how.'
+        : 'Install the Odito plugin on this site to use this fix. Settings → Connected accounts shows how.',
     };
   }
 

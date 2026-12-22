@@ -89,10 +89,10 @@ describe('plugin version and state', () => {
   test('Bridge older than 1.11.0 -> "Update the Odito SEO Bridge plugin to 1.11.0"', () => {
     const plan = planBreadcrumbOutput({ bridge: { installed: true, version: '1.10.1' }, state: null });
     assert.equal(plan.status, 'update_plugin');
-    assert.match(plan.message, /Update the Odito SEO Bridge plugin to 1\.11\.0 or newer to use this fix \(this site has 1\.10\.1\)/);
+    assert.match(plan.message, /Update the Odito plugin on this site to use this fix/);
   });
   test('no Bridge -> install message', () => {
-    assert.match(planBreadcrumbOutput({ bridge: { installed: false }, state: null }).message, /Install the Odito SEO Bridge plugin 1\.11\.0/);
+    assert.match(planBreadcrumbOutput({ bridge: { installed: false }, state: null }).message, /Install the Odito plugin on this site/);
   });
   test('switch already on -> already_on, nothing to approve', () => {
     const plan = planBreadcrumbOutput({ bridge: BRIDGE, state: { enabled: true }, preview: [{ url: page('/a/'), trail: TRAIL('/a/', 'A') }], live: [{ url: page('/a/'), html: html() }] });

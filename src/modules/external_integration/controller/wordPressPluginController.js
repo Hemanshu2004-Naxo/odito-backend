@@ -1,6 +1,7 @@
 import { validationResult } from 'express-validator';
 import { ResponseUtil } from '../../../utils/ResponseUtil.js';
-import wordPressPluginService, { SITE_URL_MISMATCH } from '../service/wordPressPluginService.js';
+import wordPressPluginService, { SITE_URL_MISMATCH, PluginSigningError } from '../service/wordPressPluginService.js';
+import { signedPushEnabled } from '../signing/signingKeys.js';
 import wordPressFormService from '../service/wordPressFormService.js';
 import { resolveSeoBridgeDownload } from '../service/seoBridgePackage.js';
 import { resolveLeadCaptureDownload } from '../service/leadCapturePackage.js';
@@ -12,6 +13,9 @@ function handleError(res, error, fallbackMessage) {
   if (error.code === SITE_URL_MISMATCH) {
     // A stable top-level code (like RATE_LIMITED / UNAUTHORIZED_PLUGIN) so the plugin can branch without parsing text.
     return res.status(400).json({ success: false, message: error.message, code: SITE_URL_MISMATCH });
+  }
+  if (error instanceof PluginSigningError) {
+    return res.status(error.statusCode).json({ success: false, message: error.message, code: error.code });
   }
   if (error.type === 'NOT_FOUND') {
     return res.status(404).json(ResponseUtil.notFound(error.message));
@@ -61,6 +65,28 @@ export async function getPluginStatus(req, res) {
     return res.status(200).json(ResponseUtil.success(status, 'Plugin status retrieved'));
   } catch (error) {
     return handleError(res, error, 'Failed to fetch plugin status');
+  }
+}
+
+// POST /api/wordpress/plugin/rotate-key { projectId }
+export async function rotateSigningKey(req, res) {
+  try {
+    if (firstValidationError(req, res)) return;
+    const result = await wordPressPluginService.requestSigningKeyRotation(req.projectId);
+    return res.status(202).json(ResponseUtil.success(result, 'The plugin will fetch a new key at its next check-in'));
+  } catch (error) {
+    return handleError(res, error, 'Failed to request a new key');
+  }
+}
+
+// DELETE /api/wordpress/plugin/connection?projectId=
+export async function disconnectPlugin(req, res) {
+  try {
+    if (firstValidationError(req, res)) return;
+    const result = await wordPressPluginService.revokePluginForProject(req.projectId);
+    return res.status(200).json(ResponseUtil.success(result, 'Plugin disconnected'));
+  } catch (error) {
+    return handleError(res, error, 'Failed to disconnect the plugin');
   }
 }
 
@@ -148,9 +174,10 @@ export async function pairPlugin(req, res) {
   try {
     if (firstValidationError(req, res)) return;
 
-    const { token, siteUrl, wordpressVersion, pluginVersion } = req.body;
-    const result = await wordPressPluginService.pairPlugin({ token, siteUrl, wordpressVersion, pluginVersion });
+    const { token, siteUrl, wordpressVersion, pluginVersion, wpUserId } = req.body;
+    const result = await wordPressPluginService.pairPlugin({ token, siteUrl, wordpressVersion, pluginVersion, wpUserId });
 
+    res.set('Cache-Control', 'no-store');
     return res.status(201).json(ResponseUtil.created(result, 'Plugin paired successfully'));
   } catch (error) {
     return handleError(res, error, 'Failed to pair plugin');
@@ -163,9 +190,23 @@ export async function heartbeat(req, res) {
     if (firstValidationError(req, res)) return;
 
     await wordPressPluginService.recordHeartbeat(req.pluginInstallation, req.body);
-    return res.status(200).json(ResponseUtil.success(null, 'Heartbeat recorded'));
+    // Tells the plugin to fetch a new signing key (POST /signing-key). Older plugins ignore the answer's data.
+    const rotate = signedPushEnabled() && !!req.pluginInstallation.signing_rotate_requested_at;
+    return res.status(200).json(ResponseUtil.success(rotate ? { rotateSigningKey: true } : null, 'Heartbeat recorded'));
   } catch (error) {
     return handleError(res, error, 'Failed to record heartbeat');
+  }
+}
+
+// POST /api/wordpress/plugin/signing-key { siteUrl, wpUserId? } -> { keyId, key }, the key exactly once
+export async function issueSigningKey(req, res) {
+  try {
+    if (firstValidationError(req, res)) return;
+    const result = await wordPressPluginService.issueSigningKey(req.pluginInstallation, { siteUrl: req.body.siteUrl, wpUserId: req.body.wpUserId ?? null });
+    res.set('Cache-Control', 'no-store');
+    return res.status(201).json(ResponseUtil.created(result, 'Signing key issued'));
+  } catch (error) {
+    return handleError(res, error, 'Failed to issue a signing key');
   }
 }
 

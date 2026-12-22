@@ -341,8 +341,8 @@ async function getSiteSchema(projectId) {
     return {
       supported: false,
       reason: !bridgeStatus.installed || bridgeStatus.provider === 'none'
-        ? 'The Odito SEO Bridge is required for site-level schema fixes.'
-        : 'This WordPress site is running an older version of the Odito SEO Bridge that does not yet support site-level schema fixes. Update the plugin, then try again.',
+        ? 'The Odito plugin is required for site-level schema fixes.'
+        : 'This WordPress site is running an older version of the Odito plugin that does not yet support site-level schema fixes. Update the plugin, then try again.',
       bridgeVersion: bridgeStatus.bridgeVersion,
       provider: bridgeStatus.provider,
     };

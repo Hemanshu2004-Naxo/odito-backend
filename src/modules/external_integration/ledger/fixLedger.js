@@ -6,6 +6,7 @@
 
 import crypto from 'crypto';
 import { FIX_ACTIVE_STATUSES } from '../model/WordPressFixRecord.js';
+import { SITE_ACCESS_CODES } from '../signing/pushErrors.js';
 
 export const STALE_APPLYING_MS = 5 * 60 * 1000;
 
@@ -37,7 +38,8 @@ export function isResumable(record, now = new Date()) {
 
 const DEFINITE_FAILURE_CODES = new Set([
   'PERMISSION_DENIED', 'INVALID_CREDENTIALS', 'FIELD_NOT_WRITABLE', 'PLUGIN_NOT_SUPPORTED', 'VALIDATION_FAILED',
-  'SITE_UNREACHABLE', 'SSL_ERROR', 'EXPECTED_STATE_REQUIRED',
+  'SITE_UNREACHABLE', 'SSL_ERROR', 'EXPECTED_STATE_REQUIRED', 'RATE_LIMITED', 'SITE_REDIRECTS', 'SITE_URL_BLOCKED',
+  ...SITE_ACCESS_CODES, // the paired plugin was not reached, or refused the request before running it
 ]);
 
 /**

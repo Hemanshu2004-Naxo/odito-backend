@@ -1,0 +1,165 @@
+{
+  "note": "Shared by the Node signer and the PHP verifier. The key is a test value.",
+  "pluginId": "11111111-2222-4333-8444-555555555555",
+  "keyId": "k_0011223344556677",
+  "key": "test-key-not-a-secret-0123456789abcdefghijk",
+  "cases": [
+    {
+      "name": "status read",
+      "method": "GET",
+      "route": "/odito/v1/status",
+      "query": [],
+      "body": null,
+      "timestamp": 1766400000,
+      "nonce": "cfcd208495d565ef66e7dff9f98764da",
+      "canonicalQuery": "",
+      "stringToSign": "ODITO-HMAC-SHA256-V1\n11111111-2222-4333-8444-555555555555\nk_0011223344556677\nGET\n/odito/v1/status\n\n1766400000\ncfcd208495d565ef66e7dff9f98764da\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "336631499cb5ce71850e7bdf55daa3075fc5572509c44aec0b7b4ef0d9b3b80e"
+    },
+    {
+      "name": "conditional write",
+      "method": "PUT",
+      "route": "/odito/v1/seo/12",
+      "query": [],
+      "body": "{\"field\":\"title\",\"value\":\"Best Plumber in Leeds\",\"expected\":\"\"}",
+      "timestamp": 1766400001,
+      "nonce": "c4ca4238a0b923820dcc509a6f75849b",
+      "canonicalQuery": "",
+      "stringToSign": "ODITO-HMAC-SHA256-V1\n11111111-2222-4333-8444-555555555555\nk_0011223344556677\nPUT\n/odito/v1/seo/12\n\n1766400001\nc4ca4238a0b923820dcc509a6f75849b\nfdd453fde59a89c4e56b0d6d797d1b540e134cc424c5e10c878a6fb044c2c53d",
+      "signature": "e1d1bd863991b9c7b2fc583c9e8b3ae6dea65764766f4ceaea82131746b0b02e"
+    },
+    {
+      "name": "unicode body",
+      "method": "PUT",
+      "route": "/odito/v1/seo/12",
+      "query": [],
+      "body": "{\"field\":\"title\",\"value\":\"Café – 東京 🍜\"}",
+      "timestamp": 1766400002,
+      "nonce": "c81e728d9d4c2f636f067f89cc14862c",
+      "canonicalQuery": "",
+      "stringToSign": "ODITO-HMAC-SHA256-V1\n11111111-2222-4333-8444-555555555555\nk_0011223344556677\nPUT\n/odito/v1/seo/12\n\n1766400002\nc81e728d9d4c2f636f067f89cc14862c\ne5671921bdbe2738666f64e962e2b8fa3e31cc94a9f7d7b57edfbfe9aa0a6957",
+      "signature": "954b122af639047f9cf38d44b96b0dafda356acf1c38fcc99fb69a1a9eedcbd5"
+    },
+    {
+      "name": "query is sorted",
+      "method": "GET",
+      "route": "/wp/v2/pages/7",
+      "query": [
+        [
+          "context",
+          "edit"
+        ],
+        [
+          "_fields",
+          "id,link,title.raw"
+        ]
+      ],
+      "body": null,
+      "timestamp": 1766400003,
+      "nonce": "eccbc87e4b5ce2fe28308fd9f2a7baf3",
+      "canonicalQuery": "_fields=id%2Clink%2Ctitle.raw&context=edit",
+      "stringToSign": "ODITO-HMAC-SHA256-V1\n11111111-2222-4333-8444-555555555555\nk_0011223344556677\nGET\n/wp/v2/pages/7\n_fields=id%2Clink%2Ctitle.raw&context=edit\n1766400003\neccbc87e4b5ce2fe28308fd9f2a7baf3\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "b90bbe264e404eef3d539b7acfe7c5522d440cba45a1c81703749de06f8c2603"
+    },
+    {
+      "name": "query with reserved characters",
+      "method": "GET",
+      "route": "/wp/v2/media",
+      "query": [
+        [
+          "search",
+          "it's 100% (new)+photo & more*!"
+        ],
+        [
+          "per_page",
+          "100"
+        ],
+        [
+          "page",
+          "1"
+        ]
+      ],
+      "body": null,
+      "timestamp": 1766400004,
+      "nonce": "a87ff679a2f3e71d9181a67b7542122c",
+      "canonicalQuery": "page=1&per_page=100&search=it%27s%20100%25%20%28new%29%2Bphoto%20%26%20more%2A%21",
+      "stringToSign": "ODITO-HMAC-SHA256-V1\n11111111-2222-4333-8444-555555555555\nk_0011223344556677\nGET\n/wp/v2/media\npage=1&per_page=100&search=it%27s%20100%25%20%28new%29%2Bphoto%20%26%20more%2A%21\n1766400004\na87ff679a2f3e71d9181a67b7542122c\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "e7836aa5650a73d2143eedea1fe4bec6638fa9f73a16d088ac8100b2e2c1f4d8"
+    },
+    {
+      "name": "unicode and empty query values",
+      "method": "GET",
+      "route": "/wp/v2/pages",
+      "query": [
+        [
+          "slug",
+          "über-uns"
+        ],
+        [
+          "status",
+          ""
+        ]
+      ],
+      "body": null,
+      "timestamp": 1766400005,
+      "nonce": "e4da3b7fbbce2345d7772b0674a318d5",
+      "canonicalQuery": "slug=%C3%BCber-uns&status=",
+      "stringToSign": "ODITO-HMAC-SHA256-V1\n11111111-2222-4333-8444-555555555555\nk_0011223344556677\nGET\n/wp/v2/pages\nslug=%C3%BCber-uns&status=\n1766400005\ne4da3b7fbbce2345d7772b0674a318d5\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "99b31589a3fffcfac660d6acacd4c391c866e2e892565a5cd92451f139bdfef7"
+    },
+    {
+      "name": "delete with query",
+      "method": "DELETE",
+      "route": "/odito/v1/schema-overrides/5/author_missing",
+      "query": [
+        [
+          "expected_entry_hash",
+          "abc123"
+        ]
+      ],
+      "body": null,
+      "timestamp": 1766400006,
+      "nonce": "1679091c5a880faf6fb5e6087eb1b2dc",
+      "canonicalQuery": "expected_entry_hash=abc123",
+      "stringToSign": "ODITO-HMAC-SHA256-V1\n11111111-2222-4333-8444-555555555555\nk_0011223344556677\nDELETE\n/odito/v1/schema-overrides/5/author_missing\nexpected_entry_hash=abc123\n1766400006\n1679091c5a880faf6fb5e6087eb1b2dc\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "bb86cf5af08e488b80d2581ec3b374c465237a13bcf1a8ce14d1ced1265152c4"
+    },
+    {
+      "name": "empty json body",
+      "method": "POST",
+      "route": "/odito/v1/disconnect",
+      "query": [],
+      "body": null,
+      "timestamp": 1766400007,
+      "nonce": "8f14e45fceea167a5a36dedd4bea2543",
+      "canonicalQuery": "",
+      "stringToSign": "ODITO-HMAC-SHA256-V1\n11111111-2222-4333-8444-555555555555\nk_0011223344556677\nPOST\n/odito/v1/disconnect\n\n1766400007\n8f14e45fceea167a5a36dedd4bea2543\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "0cf75838c096f2d94a673430d977660491238de41a9cb828f8e658440af1f6ee"
+    },
+    {
+      "name": "list in the query",
+      "method": "GET",
+      "route": "/odito/v1/breadcrumbs/preview",
+      "query": [
+        [
+          "urls[]",
+          "https://example.com/a b/?x=1&y=2"
+        ],
+        [
+          "urls[]",
+          "https://example.com/"
+        ],
+        [
+          "context",
+          "edit"
+        ]
+      ],
+      "body": null,
+      "timestamp": 1766400008,
+      "nonce": "c9f0f895fb98ab9159f51fd0297e236d",
+      "canonicalQuery": "context=edit&urls%5B%5D=https%3A%2F%2Fexample.com%2Fa%20b%2F%3Fx%3D1%26y%3D2&urls%5B%5D=https%3A%2F%2Fexample.com%2F",
+      "stringToSign": "ODITO-HMAC-SHA256-V1\n11111111-2222-4333-8444-555555555555\nk_0011223344556677\nGET\n/odito/v1/breadcrumbs/preview\ncontext=edit&urls%5B%5D=https%3A%2F%2Fexample.com%2Fa%20b%2F%3Fx%3D1%26y%3D2&urls%5B%5D=https%3A%2F%2Fexample.com%2F\n1766400008\nc9f0f895fb98ab9159f51fd0297e236d\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "6a758198237de6ad05d72d94707ceaa00308ba73ed55b09fc798a0a211c3c290"
+    }
+  ]
+}

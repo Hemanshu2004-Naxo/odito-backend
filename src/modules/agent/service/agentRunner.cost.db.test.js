@@ -52,7 +52,7 @@ describe('precheck', () => {
     assert.equal(h.modelCalls, 0);
     assert.equal(run.status, 'blocked');
     assert.equal(run.stopReason, 'precheck');
-    assert.match(run.finalSummary, /1\.5\.0 or newer/);
+    assert.match(run.finalSummary, /older version of the Odito plugin/);
     assert.match(run.finalSummary, /then run this again\.$/);
     assert.equal(run.error.code, 'BRIDGE_TOO_OLD');
     assert.equal(run.counters.steps, 0); assert.equal(run.costEstimate.usd, 0);
@@ -121,12 +121,12 @@ describe('model, thinking, tools and caching per task type', () => {
     assert.equal(run.taskType, 'simple'); assert.equal(run.model, 'claude-haiku-5-5');
     assert.equal(run.costPlan.focus, 'alt'); assert.equal(run.limits.maxSteps, 4);
   });
-  test('fix_issues: Sonnet 5.5, adaptive thinking at low effort, 3500 max_tokens, every available tool', async (t) => {
+  test('fix_issues: Haiku 5.5, adaptive thinking at low effort, 3500 max_tokens, every available tool', async (t) => {
     if (skip(t)) return;
     const h = createHarness({ cost: cost(), script: [() => reply([text('Nothing to fix.')], 'end_turn')] });
     const run = await finished(h, (await h.start({ kind: 'fix_issues', maxProposals: 2 })).runId);
     const req = h.requests[0];
-    assert.equal(req.model, 'claude-sonnet-5-5');
+    assert.equal(req.model, 'claude-haiku-5-5');
     assert.deepEqual(req.thinking, { type: 'adaptive' }); assert.deepEqual(req.outputConfig, { effort: 'low' });
     assert.equal(req.maxTokens, 3500);
     const all = (await h.registry.toAnthropicTools({ projectId: h.projectId, userId: h.userId, runId: 'x', connections: { wordpress: { connected: true, bridgeInstalled: true, bridgeVersion: '1.7.0' }, searchConsole: { connected: false }, businessProfile: { connected: false } } }).catch(() => null));

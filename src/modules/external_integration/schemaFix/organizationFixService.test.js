@@ -143,7 +143,7 @@ describe('preview — the typed fix contract (read-only)', () => {
     // 2026-12-14: a Person site is held back (the switch to Company is the AI agent's guided fix, and needs Bridge 1.12.0).
     assert.equal(p.plan.status, 'blocked');
     assert.equal(p.plan.code, 'BRIDGE_UPDATE_REQUIRED');
-    assert.match(p.plan.message, /update the Odito plugin to v1\.12\.0/);
+    assert.match(p.plan.message, /needs a newer version of the Odito plugin/);
     assert.ok(p.plan.manual.length > 0);
     assert.equal(p.approvalStatus, 'not_available');
 
@@ -169,7 +169,7 @@ describe('preview — the typed fix contract (read-only)', () => {
     if (skip(t)) return;
     const old = withProject(world());
     old.bridge.status = { installed: true, provider: 'rank_math', siteSchemaSupported: true, organizationTypeSupported: false, bridgeVersion: '1.3.1' };
-    await assert.rejects(getOrganizationFixPreview(old.task, old.deps), (e) => e.code === 'FIELD_NOT_WRITABLE' && /1\.4\.0/.test(e.message) && e.details.reason === 'bridge_outdated');
+    await assert.rejects(getOrganizationFixPreview(old.task, old.deps), (e) => e.code === 'FIELD_NOT_WRITABLE' && /newer version of the Odito plugin/.test(e.message) && e.details.reason === 'bridge_outdated');
     const none = withProject(world());
     none.bridge.status = { installed: false, provider: 'none' };
     await assert.rejects(getOrganizationFixPreview(none.task, none.deps), (e) => e.code === 'FIELD_NOT_WRITABLE' && e.details.reason === 'bridge_not_installed');

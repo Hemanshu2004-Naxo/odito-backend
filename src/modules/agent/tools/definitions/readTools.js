@@ -216,7 +216,7 @@ export function createReadTools(overrides = {}, { config = toolConfig() } = {}) 
 
   const readPageSeo = {
     name: 'read_page_seo',
-    description: 'Reads one page\'s current SEO values live from WordPress through the Odito SEO Bridge: meta title, meta description, canonical and the FAQ schema Odito manages. Also lists the page\'s images and their alt text as seen in Odito\'s last crawl. Use it before proposing a change, to see the current value. It cannot change anything.',
+    description: 'Reads one page\'s current SEO values live from WordPress through the Odito plugin: meta title, meta description, canonical and the FAQ schema Odito manages. Also lists the page\'s images and their alt text as seen in Odito\'s last crawl. Use it before proposing a change, to see the current value. It cannot change anything.',
     kind: 'read',
     risk: 'low',
     requires: ['bridge'],
@@ -230,7 +230,7 @@ export function createReadTools(overrides = {}, { config = toolConfig() } = {}) 
       const pageUrl = call.urls.pageUrl;
       // The per-post SEO reader the agent writers use exists from Bridge 1.5.0 (an unknown version is tried).
       const version = ctx.connections.wordpress?.bridgeVersion;
-      if (version && !(await d.bridgeAtLeast(version, BRIDGE_READ_MIN_VERSION))) throw refusal('NOT_AVAILABLE', `This tool needs Odito SEO Bridge ${BRIDGE_READ_MIN_VERSION} or later on the site.`);
+      if (version && !(await d.bridgeAtLeast(version, BRIDGE_READ_MIN_VERSION))) throw refusal('NOT_AVAILABLE', 'This tool needs a newer version of the Odito plugin on the site.');
       const [connection, bridge] = await Promise.all([d.wordPressConnection(ctx.projectId), d.bridge()]);
       const [seo, faq, crawled] = await Promise.all([
         bridge.readSeoData(connection, target.id),

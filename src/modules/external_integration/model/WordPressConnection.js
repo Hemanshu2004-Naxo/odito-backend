@@ -51,9 +51,9 @@ export function encryptCredential(plainText) {
  * A value without the prefix is a legacy plaintext row and is returned as-is (scripts/encryptPlaintextCredentials.js
  * encrypts those). A failed decrypt returns null and logs a value-free warning naming the model, field and _id.
  * @param {string} cipherText
- * @param {{ field?: string, documentId?: string|null }} [context] where the value came from, for the warning only
+ * @param {{ model?: string, field?: string, documentId?: string|null }} [context] where the value came from, for the warning only
  */
-export function decryptCredential(cipherText, { field = 'application_password', documentId = null } = {}) {
+export function decryptCredential(cipherText, { model = 'WordPressConnection', field = 'application_password', documentId = null } = {}) {
   if (!cipherText || typeof cipherText !== 'string' || !cipherText.startsWith(ENCRYPTION_PREFIX)) {
     return cipherText;
   }
@@ -66,7 +66,7 @@ export function decryptCredential(cipherText, { field = 'application_password', 
     const decrypted = Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]);
     return decrypted.toString('utf8');
   } catch (error) {
-    logDecryptFailure({ model: 'WordPressConnection', field, documentId, error });
+    logDecryptFailure({ model, field, documentId, error });
     return null;
   }
 }

@@ -141,7 +141,7 @@ describe('suggestions: dislike -> regenerate (max 3 kept) -> choose', () => {
 
   test('a refused proposal leaves the suggestion as it was, with the reason', async (t) => {
     if (skip(t)) return;
-    toolResult = () => ({ isError: true, code: 'BRIDGE_REQUIRED', content: JSON.stringify({ error: { code: 'BRIDGE_REQUIRED', message: 'Update the Odito SEO Bridge.' } }) });
+    toolResult = () => ({ isError: true, code: 'BRIDGE_REQUIRED', content: JSON.stringify({ error: { code: 'BRIDGE_REQUIRED', message: 'Update the Odito plugin.' } }) });
     const s = await create();
     await assert.rejects(svc.choose({ projectId: PROJECT, suggestionId: s._id, project: PROJ, user: USER }), code('BRIDGE_REQUIRED'));
     const fresh = await AgentSuggestion.findById(s._id);

@@ -484,7 +484,7 @@ describe('sameAs apply — Bridge / provider capability', () => {
     stub.bridgeStatus = { installed: false, provider: 'none', providers: [], bridgeVersion: null, siteSchemaSupported: false };
     await assert.rejects(
       () => apply(makeTask(), { additionalProfiles: [LI] }),
-      (e) => e.code === 'FIELD_NOT_WRITABLE' && /requires the Odito SEO Bridge/.test(e.message)
+      (e) => e.code === 'FIELD_NOT_WRITABLE' && /requires the Odito plugin/.test(e.message)
     );
     assert.equal(calls.length, 0);
   });
@@ -493,7 +493,7 @@ describe('sameAs apply — Bridge / provider capability', () => {
     stub.bridgeStatus = { bridgeVersion: '1.0.0', siteSchemaSupported: false };
     await assert.rejects(
       () => apply(makeTask(), { additionalProfiles: [LI] }),
-      (e) => e.code === 'FIELD_NOT_WRITABLE' && /newer version of the Odito SEO Bridge/.test(e.message) && e.statusCode === 422
+      (e) => e.code === 'FIELD_NOT_WRITABLE' && /newer version of the Odito plugin/.test(e.message) && e.statusCode === 422
     );
     assert.equal(calls.length, 0);
   });

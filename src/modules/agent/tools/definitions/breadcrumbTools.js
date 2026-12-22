@@ -70,7 +70,7 @@ export async function previewBreadcrumbFix(ctx, { pageUrls = null } = {}, d = de
   try {
     preview = await bridge.previewBreadcrumbOutput(site.connection, urls);
   } catch {
-    throw refusal('UPSTREAM_ERROR', 'The Odito SEO Bridge did not answer the breadcrumb preview. Try again in a minute.', { retryable: true });
+    throw refusal('UPSTREAM_ERROR', 'The Odito plugin did not answer the breadcrumb preview. Try again in a minute.', { retryable: true });
   }
   const live = await d.fetchPages(urls, site.connection.site_url);
   const plan = planBreadcrumbOutput({ bridge: site.bridge, state: preview, preview: preview?.pages || [], live });
@@ -100,7 +100,7 @@ export function createBreadcrumbTools(overrides = {}) {
 
   const preview = {
     name: 'breadcrumb_fix_preview',
-    description: 'Checks the site-wide BreadcrumbList fix for every page with an open "BreadcrumbList Schema Missing" finding: the Odito SEO Bridge version, whether each live page already has a BreadcrumbList (and who prints it), and the exact trail Odito would add. Read only. status: ready (call propose_breadcrumb_schema once), already_present, conflict, already_on, update_plugin, not_connected, nothing_to_do, no_findings. This is ONE site-wide fix: never go page by page.',
+    description: 'Checks the site-wide BreadcrumbList fix for every page with an open "BreadcrumbList Schema Missing" finding: whether the Odito plugin on the site is recent enough, whether each live page already has a BreadcrumbList (and who prints it), and the exact trail Odito would add. Read only. status: ready (call propose_breadcrumb_schema once), already_present, conflict, already_on, update_plugin, not_connected, nothing_to_do, no_findings. This is ONE site-wide fix: never go page by page.',
     kind: 'read',
     risk: 'low',
     requires: [],

@@ -78,7 +78,7 @@ describe('breadcrumb tools', () => {
     const [preview] = createBreadcrumbTools(deps({ site: async () => ({ connection: { site_url: SITE }, bridge: { installed: true, version: '1.10.1' } }) }));
     const out = await preview.handler(ctx, {});
     assert.equal(out.status, 'update_plugin');
-    assert.match(out.message, /Update the Odito SEO Bridge plugin to 1\.11\.0/);
+    assert.match(out.message, /Update the Odito plugin on this site/);
   });
 
   test('propose: ONE change for all pages, trails from the Bridge (never the model); refused when not ready', async () => {

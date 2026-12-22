@@ -3,6 +3,9 @@ import { wordPressHttp, privateHostsAllowed, SafeFetchError, SSRF_ERROR } from '
 import WordPressConnection from '../model/WordPressConnection.js';
 import { validateUrl, normalizeUrl } from '../../../services/websiteExtractionService.js';
 import wordPressPluginService from './wordPressPluginService.js';
+import WordPressPluginInstallation from '../model/WordPressPluginInstallation.js';
+import { canApplyFixes, pluginConnection, pluginProblem, sendThroughPlugin } from './pluginTransport.js';
+import { signedPushEnabled } from '../signing/signingKeys.js';
 
 /**
  * WordPress Connection Service
@@ -12,10 +15,12 @@ import wordPressPluginService from './wordPressPluginService.js';
  * lifecycle (connect/verify/status/disconnect). Controllers stay thin —
  * they authenticate, authorize, validate, and call these functions.
  *
- * Uses WordPress Application Passwords (HTTP Basic auth), not OAuth —
- * WordPress core has no OAuth flow of its own, and Application Passwords
- * are the standard, host-portable connection mechanism (available on any
- * WP ≥ 5.6 site over HTTPS, no third-party plugin required).
+ * Two ways to reach a site, chosen per project by getHydratedConnectionOrThrow():
+ *   1. the paired Odito plugin, with signed requests (pluginTransport.js); the
+ *      main way, nothing to type in;
+ *   2. a WordPress Application Password (HTTP Basic auth), for sites connected
+ *      that way before, and as the fallback of 1.
+ * Callers do not see the difference: they pass the connection to wpRequest().
  *
  * IMPORTANT — the connection lifecycle functions in this file (connect/
  * verify/status/disconnect) remain read-only: nothing they do installs,
@@ -222,6 +227,13 @@ function classifyError(error, { authAttached = false } = {}) {
   }
 
   return new WordPressConnectionError('UNKNOWN_ERROR', 'Could not connect to this WordPress site.', 502);
+}
+
+/** A signed request that failed on the way (signing/pushErrors.js); `help` holds the steps shown to the user. */
+function transportError({ code, message, statusCode, title = null, steps = [] }) {
+  const error = new WordPressConnectionError(code, message, statusCode);
+  if (steps.length) error.help = { title, steps };
+  return error;
 }
 
 /**
@@ -482,6 +494,14 @@ async function detectInstalledPlugins(siteUrl, username, applicationPassword) {
  */
 async function wpRequest(connection, { method = 'GET', path, data, timeout, skipErrorClassification = false } = {}) {
   const isWrite = method !== 'GET';
+  if (connection.transport === 'plugin') {
+    const sent = await sendThroughPlugin(connection, { method, path, data, timeout: timeout || (isWrite ? WP_SEO_WRITE_TIMEOUT_MS : WP_SEO_READ_TIMEOUT_MS) });
+    if (sent.fallback) return wpRequest(sent.fallback, { method, path, data, timeout, skipErrorClassification });
+    if (sent.failure) throw transportError(sent.failure);
+    const ok = sent.response.status >= 200 && sent.response.status < 300;
+    if (!ok && !skipErrorClassification) throw isWrite ? classifyWriteError({ response: sent.response }) : classifyError({ response: sent.response });
+    return sent.response;
+  }
   let response;
   try {
     response = await wordPressHttp(method, wpApiUrl(connection.site_url, path), {
@@ -516,18 +536,26 @@ async function uploadMedia(connection, { buffer, filename, mimeType, altText = '
   if (!Buffer.isBuffer(buffer) || !buffer.length) throw new WordPressConnectionError('WRITE_FAILED', 'There is no image to upload.', 422);
   if (!UPLOAD_MIME.has(mimeType)) throw new WordPressConnectionError('WRITE_FAILED', 'Only JPEG, PNG or WEBP images can be uploaded.', 422);
   if (!/^[a-z0-9][a-z0-9._-]{0,120}\.(jpe?g|png|webp)$/i.test(String(filename || ''))) throw new WordPressConnectionError('WRITE_FAILED', 'Invalid file name.', 422);
+  const path = '/wp-json/wp/v2/media';
+  const limits = { timeout, maxBodyLength: 16 * 1024 * 1024, maxContentLength: 4 * 1024 * 1024 };
+  const disposition = { 'Content-Disposition': `attachment; filename="${filename}"` };
   let response;
-  try {
-    response = await wordPressHttp('POST', wpApiUrl(connection.site_url, '/wp-json/wp/v2/media'), {
+  let via = connection;
+  if (connection.transport === 'plugin') {
+    const sent = await sendThroughPlugin(connection, { method: 'POST', path, data: buffer, contentType: mimeType, headers: disposition, ...limits });
+    if (sent.failure) throw transportError(sent.failure);
+    response = sent.response;
+    via = sent.fallback;
+  }
+  if (!response) try {
+    response = await wordPressHttp('POST', wpApiUrl(via.site_url, path), {
       data: buffer,
-      timeout,
-      maxBodyLength: 16 * 1024 * 1024,
-      maxContentLength: 4 * 1024 * 1024,
+      ...limits,
       validateStatus: () => true,
       headers: {
-        Authorization: buildAuthHeader(connection.username, connection.application_password),
+        Authorization: buildAuthHeader(via.username, via.application_password),
         'Content-Type': mimeType,
-        'Content-Disposition': `attachment; filename="${filename}"`,
+        ...disposition,
       },
     }, { viaRequest: true });
   } catch (error) {
@@ -573,11 +601,33 @@ async function resolveWordPressResource(connection, pageUrl, options) {
 //  toJSON transform (which only protects hydrated-document serialization,
 //  not the .lean() reads used elsewhere in this file).
 // ═══════════════════════════════════════════════════════════════════════
-function toStatusShape(connection) {
+function toStatusShape(connection, installation = null) {
+  if (canApplyFixes(installation)) {
+    const problem = pluginProblem(installation);
+    return {
+      connected: true,
+      status: 'connected',
+      method: 'plugin',
+      siteUrl: installation.site_url,
+      siteName: connection?.site_name ?? null,
+      wordpressVersion: installation.wordpress_version,
+      pluginDetection: { status: 'unavailable', reason: null, count: null },
+      seoProvider: installation.seo_provider || connection?.detected_seo_provider || 'none',
+      seoProviders: ['none', 'multiple', null, undefined].includes(installation.seo_provider) ? connection?.detected_seo_providers || [] : [installation.seo_provider],
+      seoProviderDetectedAt: null,
+      lastVerifiedAt: installation.last_push?.ok ? installation.last_push.at : null,
+      lastError: problem?.message ?? null,
+      problem,
+      connectedAt: installation.connected_at,
+      applicationPassword: connection ? { saved: true, status: connection.status, siteUrl: connection.site_url } : { saved: false },
+    };
+  }
   if (!connection) {
     return { connected: false, status: 'not_connected' };
   }
   return {
+    method: 'application_password',
+    applicationPassword: { saved: true, status: connection.status, siteUrl: connection.site_url },
     connected: connection.status === 'connected',
     status: connection.status,
     siteUrl: connection.site_url,
@@ -654,6 +704,9 @@ async function connectWordPress({ projectId, userId, siteUrl, username, applicat
   const pluginSummary = await detectInstalledPlugins(normalizedUrl, username, applicationPassword);
   const seoProvider = detectSeoProvider({ pluginSummary, namespaces: rootInfo.namespaces });
 
+  // The site keeps the id its earlier fixes are filed under when they were made through the plugin.
+  const installation = await WordPressPluginInstallation.findOne({ project_id: projectId }).select('connection_ref_id').lean();
+
   // 4. Only now, after verification succeeded, encrypt + persist. Upsert on
   // project_id (the unique key) so reconnecting with new credentials
   // replaces the existing row instead of erroring on the duplicate key.
@@ -678,6 +731,7 @@ async function connectWordPress({ projectId, userId, siteUrl, username, applicat
         last_verified_at: now,
         last_error: null,
       },
+      ...(installation?.connection_ref_id ? { $setOnInsert: { _id: installation.connection_ref_id } } : {}),
     },
     { returnDocument: 'after', upsert: true, runValidators: true, setDefaultsOnInsert: true }
   );
@@ -695,9 +749,7 @@ async function verifyWordPressConnection(projectId) {
   // Hydrated (non-lean) document — needed so the application_password
   // getter transparently decrypts it for the outbound WordPress call below.
   const connection = await WordPressConnection.findOne({ project_id: projectId });
-  if (!connection) {
-    throw new WordPressConnectionError('NOT_CONNECTED', 'No WordPress connection exists for this project.', 404);
-  }
+  if (!connection) return checkPluginConnection(projectId);
 
   const siteUrl = connection.site_url;
   const username = connection.username;
@@ -730,13 +782,34 @@ async function verifyWordPressConnection(projectId) {
   }
 }
 
+/** One signed request to the plugin's own status route, by the plugin only (no Application Password), then the new status. */
+async function checkPluginConnection(projectId) {
+  const row = await loadInstallation(projectId);
+  if (!canApplyFixes(row)) throw notConnected(row);
+  const sent = await sendThroughPlugin(pluginConnection(row), { method: 'GET', path: '/wp-json/odito/v1/status' });
+  if (sent.failure) throw transportError(sent.failure);
+  if (sent.response.status !== 200) throw classifyError({ response: sent.response });
+  return getConnectionStatus(projectId);
+}
+
 /** Status read — never touches WordPress, purely a DB read. */
 async function getConnectionStatus(projectId) {
-  const connection = await WordPressConnection.findOne({ project_id: projectId })
-    .select('-application_password')
-    .lean();
-  return toStatusShape(connection);
+  const [connection, installation] = await Promise.all([
+    WordPressConnection.findOne({ project_id: projectId }).select('-application_password').lean(),
+    loadInstallation(projectId),
+  ]);
+  return toStatusShape(connection, installation);
 }
+
+/** The project's active plugin installation, or null. Not read at all while signed requests are switched off. */
+async function loadInstallation(projectId) {
+  if (!signedPushEnabled()) return null;
+  return WordPressPluginInstallation.findOne({ project_id: projectId, status: 'active' }).lean();
+}
+
+const notConnected = (installation) => new WordPressConnectionError('NOT_CONNECTED', installation
+  ? 'The Odito plugin is connected, but it may not apply fixes yet. In WordPress, update the plugin if needed, then open Settings → Odito and click "Allow Odito to apply fixes".'
+  : 'No WordPress connection exists for this project.', 404);
 
 /**
  * Hydrated (non-lean) connection lookup for callers that need to make an
@@ -747,10 +820,12 @@ async function getConnectionStatus(projectId) {
  * connected project is loaded" stays defined in exactly one place.
  */
 async function getHydratedConnectionOrThrow(projectId) {
-  const connection = await WordPressConnection.findOne({ project_id: projectId });
-  if (!connection) {
-    throw new WordPressConnectionError('NOT_CONNECTED', 'No WordPress connection exists for this project.', 404);
-  }
+  const [connection, installation] = await Promise.all([
+    WordPressConnection.findOne({ project_id: projectId }),
+    loadInstallation(projectId),
+  ]);
+  if (canApplyFixes(installation)) return pluginConnection(installation, connection);
+  if (!connection) throw notConnected(installation);
   if (connection.status !== 'connected') {
     throw new WordPressConnectionError(
       'NOT_CONNECTED',
@@ -762,28 +837,23 @@ async function getHydratedConnectionOrThrow(projectId) {
 }
 
 /**
- * Removes Odito's own stored connection record only. No outbound request
- * to WordPress is made — disconnecting cannot delete WordPress data,
- * disable plugins, or modify anything on the customer's site, because
- * nothing here ever talks to the site at all.
+ * Removes the saved Application Password. The paired plugin is a connection of its own and stays connected; it ends with
+ * wordPressPluginService.revokePluginForProject(). Only when there is no password to remove (the plugin is the project's
+ * whole connection) does "disconnect WordPress" mean the plugin. Nothing on the customer's site is changed.
  */
 async function disconnectWordPress(projectId) {
-  const result = await WordPressConnection.deleteOne({ project_id: projectId });
-
-  // Phase 3A: disconnecting the WordPress Application Password connection
-  // also revokes any paired plugin credential (Section 27) — the plugin
-  // must stop being able to call heartbeat/forms-sync once the underlying
-  // WordPress connection is gone. Best-effort: a missing/already-revoked
-  // installation is a no-op, and this must never block or fail the
-  // disconnect itself (the user's intent — "disconnect WordPress" — is
-  // already satisfied by the WordPressConnection delete above).
-  try {
-    await wordPressPluginService.revokePluginForProject(projectId);
-  } catch (error) {
-    console.error('[WORDPRESS] Failed to revoke plugin installation on disconnect:', error.message);
+  const connection = await WordPressConnection.findOneAndDelete({ project_id: projectId }).select('_id').lean();
+  if (connection) {
+    // The plugin may take over later: keep the id this site's fixes are filed under.
+    try {
+      await WordPressPluginInstallation.updateOne({ project_id: projectId, connection_ref_id: null }, { $set: { connection_ref_id: connection._id } });
+    } catch (error) {
+      console.error('[WORDPRESS] Could not keep the connection id on disconnect:', error.message);
+    }
+    return { deleted: true, pluginRevoked: false };
   }
-
-  return { deleted: result.deletedCount > 0 };
+  const { revoked } = await wordPressPluginService.revokePluginForProject(projectId);
+  return { deleted: revoked, pluginRevoked: revoked };
 }
 
 export default {
@@ -791,6 +861,7 @@ export default {
   verifyWordPressConnection,
   getConnectionStatus,
   disconnectWordPress,
+  checkPluginConnection,
   // Phase 4 additions — consumed by adapters/, wordPressSeoDataService.js,
   // and wordPressSeoFixService.js. Not used by the Phase 2 connection
   // lifecycle routes themselves.

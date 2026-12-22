@@ -127,6 +127,8 @@ const agentChangeSchema = new mongoose.Schema({
   // Written BEFORE a request leaves, so a crash leaves evidence: in_flight -> landed | not_written | unknown.
   writeState: { type: String, enum: ['pending', 'in_flight', 'landed', 'not_written', 'unknown'], default: 'pending' },
   writeMode: { type: String, enum: [null, 'conditional', 'read_then_write'], default: null },
+  // WordPress only: how the newest write was sent.
+  delivery: { transport: { type: String, enum: [null, 'plugin', 'application_password'], default: null } },
   verification: {
     ok: { type: Boolean, default: null },
     at: { type: Date, default: null },

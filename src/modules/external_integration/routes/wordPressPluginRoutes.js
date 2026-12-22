@@ -12,6 +12,7 @@ import {
   issuesQueryValidator,
   startFixValidator,
   fixIdValidator,
+  signingKeyValidator,
 } from '../validator/wordPressPluginValidator.js';
 import { submitFormValidator } from '../validator/wordPressSubmissionValidator.js';
 import {
@@ -26,6 +27,9 @@ import {
   getIssues,
   startFix,
   getFix,
+  rotateSigningKey,
+  disconnectPlugin,
+  issueSigningKey,
 } from '../controller/wordPressPluginController.js';
 import { submitForm } from '../controller/wordPressSubmissionController.js';
 
@@ -129,6 +133,16 @@ const fixStatusLimiter = rateLimit({
   message: { ok: false, success: false, message: 'Too many status requests. Please try again in a few minutes.', code: 'RATE_LIMITED' },
 });
 
+/** POST /signing-key: needed once per site, and once per rotation. */
+const signingKeyLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.pluginInstallation?.plugin_id || ipKeyGenerator(req.ip),
+  message: { success: false, message: 'Too many key requests. Please try again later.', code: 'RATE_LIMITED' },
+});
+
 /**
  * Content-Length pre-check (Section 32 — payload size limits). The global
  * body parser (server.js, express.json({ limit: '50mb' })) already applies
@@ -157,6 +171,8 @@ function limitSubmissionSize(req, res, next) {
 router.post('/pairing-token', auth, pairingTokenLimiter, projectIdBodyValidator, validateProjectAccess(), generatePairingToken);
 router.get('/status', auth, projectIdQueryValidator, validateProjectAccess(), getPluginStatus);
 router.get('/forms', auth, projectIdQueryValidator, validateProjectAccess(), listForms);
+router.post('/rotate-key', auth, pairingTokenLimiter, projectIdBodyValidator, validateProjectAccess(), rotateSigningKey);
+router.delete('/connection', auth, projectIdQueryValidator, validateProjectAccess(), disconnectPlugin);
 router.get('/download', auth, downloadPlugin);
 router.get('/seo-bridge/download', auth, downloadSeoBridgePlugin);
 
@@ -166,6 +182,8 @@ router.get('/seo-bridge/download', auth, downloadSeoBridgePlugin);
 
 router.post('/pair', pairLimiter, pairPluginValidator, pairPlugin);
 router.post('/heartbeat', heartbeatLimiter, pluginAuth, heartbeatValidator, heartbeat);
+// A key for Odito's own signed requests to the site: the first one, or a rotation.
+router.post('/signing-key', pluginAuth, signingKeyLimiter, signingKeyValidator, issueSigningKey);
 router.post('/forms/sync', formsSyncLimiter, pluginAuth, formsSyncValidator, syncForms);
 // pluginAuth runs BEFORE the limiter here (opposite order from the two
 // routes above) so submissionLimiter can key by plugin installation.

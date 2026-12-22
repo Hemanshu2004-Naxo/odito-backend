@@ -144,7 +144,7 @@ function classifyBridgeResponse(status, data) {
   if (status >= 500) {
     return new WordPressConnectionError('WRITE_FAILED', 'Failed to write this change to WordPress.', 502);
   }
-  return new WordPressConnectionError('UNKNOWN_ERROR', 'Could not complete this request through the Odito SEO Bridge.', 502);
+  return new WordPressConnectionError('UNKNOWN_ERROR', 'Could not complete this request through the Odito plugin.', 502);
 }
 
 /** For the /seo/{postId} routes, where every non-2xx status is a genuine, meaningful error. */
@@ -178,7 +178,7 @@ async function getBridgeStatus(connection) {
     throw new WordPressConnectionError('INVALID_CREDENTIALS', 'Invalid WordPress username or Application Password.', 401);
   }
   if (result.status < 200 || result.status >= 300) {
-    throw new WordPressConnectionError('UNKNOWN_ERROR', 'Could not determine Odito SEO Bridge status.', 502);
+    throw new WordPressConnectionError('UNKNOWN_ERROR', 'Could not read the status of the Odito plugin.', 502);
   }
 
   const data = result.data || {};
@@ -237,7 +237,7 @@ async function getBridgeCapabilities(connection) {
     skipErrorClassification: true,
   });
   if (result.status < 200 || result.status >= 300) {
-    throw new WordPressConnectionError('UNKNOWN_ERROR', 'Could not read Odito SEO Bridge capabilities.', 502);
+    throw new WordPressConnectionError('UNKNOWN_ERROR', 'Could not read what the Odito plugin supports on this site.', 502);
   }
 
   const data = result.data || {};

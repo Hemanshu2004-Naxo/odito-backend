@@ -21,7 +21,7 @@ const isWix = (task) => task?.fix?.platform === 'wix';
 const autoSteps = (what, bounds, wix = false) => [
   `Check the suggested ${what} for each item and edit it if you want${bounds ? ` (${bounds})` : ''}.`,
   'Press Preview: Odito reads the live value from your site and shows the before and after.',
-  wix ? 'Press Approve & apply. Odito saves and publishes the changes through your Wix connection, one page at a time.' : 'Press Approve & apply. Odito writes the changes through the Odito SEO Bridge, one at a time.',
+  wix ? 'Press Approve & apply. Odito saves and publishes the changes through your Wix connection, one page at a time.' : 'Press Approve & apply. Odito writes the changes through the Odito plugin, one at a time.',
   'You can undo each change with one click. Odito confirms the result after the next site crawl.',
 ];
 const manualSteps = (what, bounds, wix = false) => (wix ? [

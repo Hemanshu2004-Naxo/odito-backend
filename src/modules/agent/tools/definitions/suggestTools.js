@@ -103,7 +103,7 @@ export function createSuggestTools(overrides = {}) {
     maxResultChars: 2_000,
     async handler(ctx, input, call) {
       const proposable = canPropose(ctx);
-      if (proposable && !SUGGEST_FIRST_FIELDS.includes(input.field)) throw refusal('NOT_AVAILABLE', 'WordPress and the Odito SEO Bridge are connected: use the propose_* tool so the owner can approve it in the chat.');
+      if (proposable && !SUGGEST_FIRST_FIELDS.includes(input.field)) throw refusal('NOT_AVAILABLE', 'WordPress is connected through the Odito plugin: use the propose_* tool so the owner can approve it in the chat.');
       const spec = SUGGEST_FIELDS[input.field];
       const value = clean(input.value);
       if (!value) throw refusal('INVALID_INPUT', 'value is empty.', { field: 'value' });

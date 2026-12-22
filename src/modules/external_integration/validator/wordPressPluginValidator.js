@@ -29,6 +29,18 @@ export const pairPluginValidator = [
     .optional({ checkFalsy: true }).trim().isLength({ max: 20 }),
   body('pluginVersion')
     .optional({ checkFalsy: true }).trim().isLength({ max: 20 }),
+  body('wpUserId')
+    .optional({ values: 'null' }).isInt({ min: 1 }).withMessage('wpUserId must be a WordPress user id').toInt(),
+];
+
+// POST /signing-key: wpUserId is sent when an administrator clicked "Allow Odito to apply fixes", not on a rotation.
+export const signingKeyValidator = [
+  body('siteUrl')
+    .isString().withMessage('siteUrl is required')
+    .trim()
+    .isURL({ require_protocol: true, protocols: ['http', 'https'] }).withMessage('siteUrl must be a valid URL'),
+  body('wpUserId')
+    .optional({ values: 'null' }).isInt({ min: 1 }).withMessage('wpUserId must be a WordPress user id').toInt(),
 ];
 
 // GET /issues: only `url` and `severity`; any other query key is refused (checkExact), as is a repeated key (an array).

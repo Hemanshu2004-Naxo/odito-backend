@@ -8,6 +8,7 @@
  * Pure: no database access, so every state is unit-tested. Output fields are whitelisted and plain text.
  */
 import { plainText } from './pluginIssuesService.js';
+import { SITE_ACCESS_CODES } from '../signing/pushErrors.js';
 
 export const FIX_STATUSES = Object.freeze(['queued', 'running', 'awaiting_approval', 'needs_input', 'applied', 'failed', 'rejected', 'cancelled']);
 /** A fix in one of these is still going: a second click returns it instead of starting another run. */
@@ -34,8 +35,8 @@ const RUN_ERROR_CODE = Object.freeze({
   WORDPRESS_NOT_CONNECTED: 'NEEDS_WP_CONNECTION', BRIDGE_NOT_INSTALLED: 'NEEDS_BRIDGE', BRIDGE_TOO_OLD: 'NEEDS_BRIDGE',
 });
 const MESSAGE = Object.freeze({
-  NEEDS_WP_CONNECTION: 'Odito is not connected to this WordPress site for making changes. Connect WordPress in Odito Settings, then try again.',
-  NEEDS_BRIDGE: 'The Odito SEO Bridge plugin is missing or out of date on this site. Install the latest version, then try again.',
+  NEEDS_WP_CONNECTION: 'Odito is not allowed to apply fixes on this site yet. An administrator can allow it in WordPress under Settings → Odito.',
+  NEEDS_BRIDGE: 'The Odito plugin on this site is out of date. Install the latest version, then try again.',
   BUDGET_EXCEEDED: 'Odito\'s AI reached its usage limit for today, so this fix stopped. Try again tomorrow.',
   FIX_FAILED: 'Odito could not finish this fix. Try again, or open it in Odito for details.',
   needs_input: 'Odito needs your answer before it can continue.',
@@ -72,7 +73,7 @@ export function deriveFixStatus({ root, runs = [], changes = [], suggestions = [
   const active = runs.filter((r) => ACTIVE.includes(r.status));
   const last = runs[runs.length - 1] || root;
   const has = (s) => items.some((i) => i.status === s);
-  let status; let errorCode = null;
+  let status; let errorCode = null; let errorMessage = null;
   if (active.length) status = active.some((r) => r.status === 'running') ? 'running' : 'queued';
   else if (has('awaiting_approval')) status = 'awaiting_approval';
   else if (has('running')) status = 'running';
@@ -86,6 +87,10 @@ export function deriveFixStatus({ root, runs = [], changes = [], suggestions = [
 
   if (status === 'failed') {
     errorCode = last.stopReason === 'daily_token_cap' ? 'BUDGET_EXCEEDED' : (RUN_ERROR_CODE[last.error?.code] || 'FIX_FAILED');
+    // Odito could not use the site (blocked, wrong clock...): that text is written for the site's owner, so it is passed on.
+    const failedChange = changes.filter((c) => c.status === 'failed').sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0))[0];
+    const problem = [failedChange?.error, last.error].find((e) => SITE_ACCESS_CODES.includes(e?.code));
+    if (problem) { errorCode = problem.code; errorMessage = plainText(problem.message, 400)?.replace(/^I can't make these changes yet\. /, '') ?? MESSAGE.FIX_FAILED; }
   }
   const applied = items.filter((i) => i.status === 'applied');
   const total = root.origin?.totalPages || 1;
@@ -94,7 +99,7 @@ export function deriveFixStatus({ root, runs = [], changes = [], suggestions = [
     changes: items.map(({ field, page_url, before, after, status: s }) => ({ field: String(field), page_url, before, after, status: s })),
     pagesDone: applied.some((i) => i.site) ? total : Math.min(total, new Set(applied.map((i) => i.page_url)).size),
     errorCode,
-    errorMessage: errorCode ? MESSAGE[errorCode] : (status === 'needs_input' ? MESSAGE.needs_input : null),
+    errorMessage: errorMessage ?? (errorCode ? MESSAGE[errorCode] : (status === 'needs_input' ? MESSAGE.needs_input : null)),
   };
 }
 

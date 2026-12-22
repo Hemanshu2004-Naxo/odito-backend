@@ -156,7 +156,7 @@ describe('This week on a Wix site', () => {
     assert.equal(task.manualFallback, false, 'Wix is connected: not DIY');
     assert.equal(task.fix.platform, 'wix');
     assert.match(task.explanation.steps.join(' '), /Wix connection/);
-    assert.doesNotMatch(task.explanation.steps.join(' '), /WordPress|SEO Bridge/);
+    assert.doesNotMatch(task.explanation.steps.join(' '), /WordPress|Odito plugin/);
     assert.ok(!(plan.notes || []).some((n) => /CONNECT_/.test(n.code)));
 
     const pv = await taskService.preview({ projectId: P, taskId: task._id, values: { [PRODUCT]: META_1, [POST]: META_2 }, userId: OWNER });

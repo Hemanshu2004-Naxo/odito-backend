@@ -66,6 +66,15 @@ test('a video opens only with its own signed link, and supports seeking', async 
   assert.equal(await status(`/videos/notes.txt${new URL(good).search}`), 403);
 });
 
+test('over HTTP: a signed link is served as video/mp4, an expired one is refused, and one whose file is missing is 404', async () => {
+  const res = await fetch(signVideoUrl(stored));
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /^video\/mp4/);
+  assert.equal(res.headers.get('accept-ranges'), 'bytes');
+  assert.equal(await status(signVideoUrl(stored, 3600, Date.now() - 2 * 3600e3)), 403);
+  assert.equal(await status(signVideoUrl(stored.replace(FILE, FILE.replace('b', 'c')))), 404, 'rendered into another folder');
+});
+
 test('links expire: about an hour to watch, 7 days when copied', () => {
   const now = Date.now();
   const check = (url, at) => { const u = new URL(url); return isValidVideoLink(FILE, u.searchParams.get('exp'), u.searchParams.get('sig'), at); };

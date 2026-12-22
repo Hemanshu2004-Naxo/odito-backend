@@ -110,11 +110,11 @@ export function planOrganizationFix({ evidence, site, provider, context = {}, ca
   const pre = [];
   if (site.kind !== 'company') {
     if (site.kind !== 'person') {
-      return out('unsupported', reason('SITE_KIND_UNKNOWN', 'Rank Math does not report whether this site is a company or a person (update the Odito SEO Bridge), so the Organization settings are not changed.'));
+      return out('unsupported', reason('SITE_KIND_UNKNOWN', 'Rank Math does not report whether this site is a company or a person (update the Odito plugin), so the Organization settings are not changed.'));
     }
     const manual = organizationManualSteps({ provider, missing: missingNow, company: true, module: missingNow.includes('address') && !site.localSeoActive });
     if (!capabilities.organizationKindSupported) {
-      const message = `Rank Math publishes this site as a Person, so there is no Organization entity. Switching it to Company through Odito needs the Odito SEO Bridge plugin ${ORGANIZATION_KIND_MIN_BRIDGE} or newer: update the Odito plugin to v${ORGANIZATION_KIND_MIN_BRIDGE} to use this fix.`;
+      const message = 'Rank Math publishes this site as a Person, so there is no Organization entity. Switching it to Company through Odito needs a newer version of the Odito plugin: update it on this site to use this fix.';
       return out('blocked', reason('BRIDGE_UPDATE_REQUIRED', message), { blocked: [{ field: 'kind', code: 'BRIDGE_UPDATE_REQUIRED', message }], manual });
     }
     if (!guided.company) {
@@ -197,9 +197,9 @@ export function planOrganizationFix({ evidence, site, provider, context = {}, ca
     const haveWire = addressToWire(have);
     const label = (f) => formatAddress(f);
     if (!capabilities.organizationAddressSupported) {
-      blocked.push({ field: 'address', code: 'BRIDGE_UPDATE_REQUIRED', message: 'Writing the business address requires Odito SEO Bridge 1.6.0 or newer. Update the plugin on this WordPress site, then apply this fix.' });
+      blocked.push({ field: 'address', code: 'BRIDGE_UPDATE_REQUIRED', message: 'Writing the business address requires a newer version of the Odito plugin. Update it on this WordPress site, then apply this fix.' });
     } else if (!site.localSeoActive && !capabilities.organizationKindSupported) {
-      blocked.push({ field: 'address', code: 'LOCAL_SEO_REQUIRED', message: `Rank Math only publishes a business address while its Local SEO module is switched on, and it is off on this site. Enable it in Rank Math → Dashboard → Modules → Local SEO (or update the Odito plugin to v${ORGANIZATION_KIND_MIN_BRIDGE} so Odito can switch it on with your approval), then apply this fix.` });
+      blocked.push({ field: 'address', code: 'LOCAL_SEO_REQUIRED', message: `Rank Math only publishes a business address while its Local SEO module is switched on, and it is off on this site. Enable it in Rank Math → Dashboard → Modules → Local SEO (or update the Odito plugin so Odito can switch it on with your approval), then apply this fix.` });
     } else if (!haveWire) {
       if (!site.localSeoActive) enableLocalSeo();
       changes.push({ field: 'address', kind: 'set', before: '', after: wantWire, source: proposal.status === 'confirmed_by_owner' ? 'owner_confirmed' : (proposal.sources?.[0] || 'verified_address') });

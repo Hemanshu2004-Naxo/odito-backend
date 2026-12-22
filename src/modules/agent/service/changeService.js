@@ -35,6 +35,8 @@ import { agentConfig } from '../config.js';
 import { WriterError, writeFailureKind, canonicalJson, sameValue } from '../tools/writerContract.js';
 import { WRITERS } from '../tools/writers/index.js';
 import { compareVersions, isVersionAtLeast } from '../../external_integration/service/seoBridgeVersion.js';
+import { isSiteAccessError } from '../../external_integration/signing/pushErrors.js';
+import { transportOf } from '../../external_integration/service/pluginTransport.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 
 export class ChangeError extends Error {
@@ -77,6 +79,11 @@ export async function defaultSiteContext(projectId, tool = null) {
   return { projectId: String(projectId), connection, bridge: { installed: !!status.installed, version: status.bridgeVersion || null } };
 }
 
+/** How a WordPress write reaches the site: 'plugin' (signed request) | 'application_password'; null for other platforms. */
+const deliveryOf = (site) => (site?.connection && site.bridge ? transportOf(site.connection) : null);
+/** The site's own explanation when Odito could not use it (blocked, wrong clock...), otherwise the general text. */
+const siteMessage = (error, fallback) => (error?.code === 'BRIDGE_REQUIRED' || isSiteAccessError(error) ? error.message : fallback);
+
 const higherVersion = (a, b) => (a && b ? ((compareVersions(a, b) ?? 0) >= 0 ? a : b) : a || b);
 
 export function createChangeService({
@@ -96,6 +103,10 @@ export function createChangeService({
     return w;
   };
   const eq = (writer, a, b) => (typeof writer.equals === 'function' ? writer.equals(a, b) : sameValue(a, b));
+  /** The saved password may have taken over during the write (service/pluginTransport.js): record what was really used. */
+  async function noteDelivery(change, site) {
+    if (site?.connection?.transport === 'plugin' && site.connection.usePassword) await Model.updateOne({ _id: change._id }, { $set: { 'delivery.transport': deliveryOf(site) } });
+  }
   const leaseUntil = () => new Date(now().getTime() + config.leaseMs);
 
   function requiredBridge(writer, values) {
@@ -108,7 +119,7 @@ export function createChangeService({
   function assertBridge(site, min) {
     const version = site?.bridge?.version || null;
     if (!site?.bridge?.installed || !isVersionAtLeast(version, min, { unknownIs: false })) {
-      throw new ChangeError('BRIDGE_REQUIRED', 422, `Agent changes need the Odito SEO Bridge ${min} or newer on this site.`, { required: min, installed: version });
+      throw new ChangeError('BRIDGE_REQUIRED', 422, 'Agent changes need the current Odito plugin on this site. Install or update it, then try again.', { required: min, installed: version });
     }
   }
   const conditionalFor = (writer, site, values) => writer.conditionalWrites?.(site, values) === true;
@@ -303,23 +314,24 @@ export function createChangeService({
       site = await siteContext(projectId, started.tool);
       assertBridgeFor(writer, site, { before: started.before, after: started.after });
     } catch (error) {
-      return fail(error.code || 'SITE_UNAVAILABLE', error.code === 'BRIDGE_REQUIRED' ? error.message : 'The site could not be prepared for this change.');
+      return fail(error.code || 'SITE_UNAVAILABLE', siteMessage(error, 'The site could not be prepared for this change.'));
     }
 
     let live;
-    try { live = await readLive(writer, site, started.target); } catch (error) { return fail(error.code || 'READ_FAILED', 'The live value could not be read; nothing was written.'); }
+    try { live = await readLive(writer, site, started.target); } catch (error) { return fail(error.code || 'READ_FAILED', siteMessage(error, 'The live value could not be read; nothing was written.')); }
     if (!eq(writer, live, started.before)) return fail('LIVE_VALUE_CHANGED', 'The live value changed since this change was proposed; nothing was written.');
     try { await preflight(writer, site, started.target); } catch (error) { return fail(error.code || 'PREFLIGHT_FAILED', error.message); }
 
     const values = { before: started.before, after: started.after };
     const conditional = conditionalFor(writer, site, values);
-    await Model.updateOne({ _id: started._id, status: 'executing' }, { $set: { writeState: 'in_flight', writeMode: conditional ? 'conditional' : 'read_then_write', bridgeVersion: site.bridge?.version ?? null } });
+    await Model.updateOne({ _id: started._id, status: 'executing' }, { $set: { writeState: 'in_flight', writeMode: conditional ? 'conditional' : 'read_then_write', bridgeVersion: site.bridge?.version ?? null, 'delivery.transport': deliveryOf(site) } });
     try {
       await writer.write(site, started.target, started.after, { expected: started.before, conditional });
+      await noteDelivery(started, site);
     } catch (error) {
       const kind = writeFailureKind(error);
       if (kind === 'conflict') return fail('LIVE_VALUE_CHANGED', 'The site refused the write because the value changed; nothing was written.');
-      if (kind === 'refused') return fail(error.code || 'WRITE_REFUSED', error.message && writer.platform ? error.message : 'The site refused this change; nothing was written.');
+      if (kind === 'refused') return fail(error.code || 'WRITE_REFUSED', error.message && writer.platform ? error.message : siteMessage(error, 'The site refused this change; nothing was written.'));
       if (kind === 'partial') return finishPartial(finish, writer, site, started, error);
       return finish('apply_uncertain', { writeState: 'unknown', error: { code: error?.code || 'WRITE_OUTCOME_UNKNOWN', message: 'The write may or may not have landed; the site will be re-read to decide.' } }, 'WRITE_OUTCOME_UNKNOWN');
     }
@@ -403,7 +415,7 @@ export function createChangeService({
       site = await siteContext(projectId, started.tool);
       assertBridgeFor(writer, site, values);
     } catch (error) {
-      return backToPrior(error.code || 'SITE_UNAVAILABLE', error.code === 'BRIDGE_REQUIRED' ? error.message : 'The site could not be prepared for the undo.');
+      return backToPrior(error.code || 'SITE_UNAVAILABLE', siteMessage(error, 'The site could not be prepared for the undo.'));
     }
 
     let live;
@@ -490,7 +502,7 @@ export function createChangeService({
       site = await siteContext(projectId, started.tool);
       assertBridgeFor(writer, site, { before: started.before, after: started.after });
     } catch (error) {
-      return stop(error.code || 'SITE_UNAVAILABLE', error.code === 'BRIDGE_REQUIRED' ? error.message : 'The site could not be prepared for the reapply; nothing was written.');
+      return stop(error.code || 'SITE_UNAVAILABLE', siteMessage(error, 'The site could not be prepared for the reapply; nothing was written.'));
     }
 
     let live;
@@ -500,9 +512,10 @@ export function createChangeService({
 
     const values = { before: started.before, after: started.after };
     const conditional = conditionalFor(writer, site, values);
-    await Model.updateOne({ _id: started._id, status: 'executing' }, { $set: { writeState: 'in_flight', writeMode: conditional ? 'conditional' : 'read_then_write', bridgeVersion: site.bridge?.version ?? null } });
+    await Model.updateOne({ _id: started._id, status: 'executing' }, { $set: { writeState: 'in_flight', writeMode: conditional ? 'conditional' : 'read_then_write', bridgeVersion: site.bridge?.version ?? null, 'delivery.transport': deliveryOf(site) } });
     try {
       await writer.write(site, started.target, started.after, { expected: started.before, conditional });
+      await noteDelivery(started, site);
     } catch (error) {
       const kind = writeFailureKind(error);
       if (kind === 'conflict') return stop('REAPPLY_CONFLICT', 'The site refused the reapply because the value changed; nothing was written.');

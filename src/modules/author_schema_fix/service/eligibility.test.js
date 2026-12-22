@@ -17,7 +17,7 @@ describe('site state', () => {
     assert.equal(siteStateOf({ connected: true, bridge: { installed: false } }).state, 'bridge_missing');
     const old = siteStateOf({ connected: true, bridge: { installed: true, bridgeVersion: '1.7.0', provider: 'rank_math' } });
     assert.equal(old.state, 'bridge_update');
-    assert.match(old.message, /^Update Odito plugin to fix automatically: your site has version 1\.7\.0, this fix needs 1\.10\.1/);
+    assert.match(old.message, /^Update the Odito plugin on your site/);
     assert.equal(siteStateOf({ connected: true, bridge: { installed: true, bridgeVersion: '1.10.0', provider: 'yoast' } }).state, 'bridge_update');
     assert.equal(siteStateOf({ connected: true, error: new Error('timeout') }).state, 'unreachable');
     assert.equal(ready('aioseo').state, 'out_of_scope');

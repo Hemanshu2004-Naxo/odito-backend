@@ -548,7 +548,7 @@ describe('wordPressSeoDataService.getSiteSchema()', () => {
 
     const result = await wordPressSeoDataService.getSiteSchema('project-1');
     assert.equal(result.supported, false);
-    assert.match(result.reason, /Bridge is required/i);
+    assert.match(result.reason, /Odito plugin is required/);
   });
 
   test('Bridge active but ambiguous ("multiple"): refused with 409, never silently falls back', async () => {

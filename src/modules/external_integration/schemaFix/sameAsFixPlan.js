@@ -90,13 +90,13 @@ export function planSameAsFix({ selection = [], removals = [], entity, site, pro
       : `Organization sameAs can only be changed through Rank Math. ${provider && provider !== 'none' ? `This site uses ${provider}.` : 'No supported SEO plugin was detected.'}`));
   }
   if (!capabilities.siteSchemaSupported) {
-    return out('blocked', reason('BRIDGE_UPDATE_REQUIRED', 'Writing Organization sameAs requires Odito SEO Bridge 1.4.0 or newer. Update the plugin on this WordPress site, then try again.'),
-      { blocked: [{ field: 'sameAs', code: 'BRIDGE_UPDATE_REQUIRED', message: 'Update the Odito SEO Bridge plugin.' }] });
+    return out('blocked', reason('BRIDGE_UPDATE_REQUIRED', 'Writing Organization sameAs requires a newer version of the Odito plugin. Update it on this WordPress site, then try again.'),
+      { blocked: [{ field: 'sameAs', code: 'BRIDGE_UPDATE_REQUIRED', message: 'Update the Odito plugin.' }] });
   }
   if (site?.kind !== 'company') {
     return unsupported(reason('SITE_IS_PERSON', site?.kind === 'person'
       ? 'This site is configured in Rank Math as a person, not a company, so it publishes no Organization entity to add profiles to.'
-      : 'Rank Math does not report whether this site is a company or a person (update the Odito SEO Bridge), so the Organization is not changed.'));
+      : 'Rank Math does not report whether this site is a company or a person (update the Odito plugin), so the Organization is not changed.'));
   }
   if (entity.state === 'multiple_entities') {
     return unsupported(reason('DUPLICATE_ENTITIES', 'The site publishes more than one Organization entity. Odito will not guess which one to edit or merge them. Resolve the duplicate first, then add the profiles to the one that remains.'));

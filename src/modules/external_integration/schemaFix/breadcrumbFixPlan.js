@@ -89,8 +89,8 @@ export function planBreadcrumbFix({ trail, live = null, enabledNow = null, provi
       : `Breadcrumbs can only be switched on through Rank Math. ${provider && provider !== 'none' ? `This site uses ${provider}.` : 'No supported SEO plugin was detected.'}`));
   }
   if (!capabilities.siteSchemaSupported) {
-    return out('blocked', reason('BRIDGE_UPDATE_REQUIRED', 'Switching on breadcrumbs requires Odito SEO Bridge 1.4.0 or newer. Update the plugin on this WordPress site, then try again.'),
-      { blocked: [{ field: BREADCRUMB_FIELD, code: 'BRIDGE_UPDATE_REQUIRED', message: 'Update the Odito SEO Bridge plugin.' }] });
+    return out('blocked', reason('BRIDGE_UPDATE_REQUIRED', 'Switching on breadcrumbs requires a newer version of the Odito plugin. Update it on this WordPress site, then try again.'),
+      { blocked: [{ field: BREADCRUMB_FIELD, code: 'BRIDGE_UPDATE_REQUIRED', message: 'Update the Odito plugin.' }] });
   }
   if (enabledNow === true) {
     return unsupported(reason('BREADCRUMBS_ALREADY_ON', 'Rank Math breadcrumbs are already switched on, yet this page outputs no BreadcrumbList. Something else prevents it (the breadcrumb setting for this content type, a theme override or another plugin), and Odito cannot change that. Publish the trail below instead.'));

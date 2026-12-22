@@ -132,7 +132,7 @@ describe('POST /fix: refusals', () => {
   test('NEEDS_WP_CONNECTION: none, or one that no longer works', async () => {
     connection = null;
     const b = await refused(TITLE, 409, 'NEEDS_WP_CONNECTION');
-    assert.match(b.message, /Odito Settings/);
+    assert.match(b.message, /update the Odito plugin on this site to version 2\.0\.0|Settings → Odito/);
     assert.equal(b.settings_url, `https://app.example/app/settings/profile?project=${PROJECT}`);
     connection = { site_url: SITE, status: 'verification_failed' };
     await refused(TITLE, 409, 'NEEDS_WP_CONNECTION');
@@ -289,6 +289,8 @@ describe('GET /fix/:runId', () => {
     assert.equal(await code({ error: { code: 'WORDPRESS_NOT_CONNECTED' } }), 'NEEDS_WP_CONNECTION');
     assert.equal(await code({ error: { code: 'BRIDGE_TOO_OLD' } }), 'NEEDS_BRIDGE');
     assert.equal(await code({ stopReason: 'daily_token_cap' }), 'BUDGET_EXCEEDED');
+    const blocked = (await get({}, { status: 'blocked', error: { code: 'SITE_BLOCKING_ODITO', message: "I can't make these changes yet. Your site is blocking Odito: a firewall refused it." } })).body;
+    assert.deepEqual([blocked.status, blocked.error_code, blocked.error_message], ['failed', 'SITE_BLOCKING_ODITO', 'Your site is blocking Odito: a firewall refused it.']);
   });
 
   test('shape: before/after as plain text, no internal fields, recheck state', async () => {

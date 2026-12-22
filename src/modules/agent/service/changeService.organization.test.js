@@ -205,7 +205,7 @@ describe('organization_schema: Person -> Company (guided fix)', () => {
     if (!mongoAvailable) return t.skip('no local MongoDB');
     bridge.org = { ...PERSON };
     bridgeVersion = '1.11.0';
-    await assert.rejects(guided(), (e) => e.code === 'BRIDGE_REQUIRED' && /1\.12\.0 or newer/.test(e.message));
+    await assert.rejects(guided(), (e) => e.code === 'BRIDGE_REQUIRED' && e.details?.required === '1.12.0' && /current Odito plugin/.test(e.message));
     assert.equal(bridge.puts.length, 0);
   });
 });

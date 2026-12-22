@@ -20,7 +20,7 @@ export default [
   }),
   defineDataset({
     name: 'wordpress_fixes', module: 'work', page: 'Fix history',
-    description: 'Fixes Odito applied to the WordPress site through the Bridge plugin (outside the agent): fix type, page, status (applied, verified, rolled_back, conflict_detected) and dates.',
+    description: 'Fixes Odito applied to the WordPress site through the Odito plugin (outside the agent): fix type, page, status (applied, verified, rolled_back, conflict_detected) and dates.',
     collection: 'wordpress_fix_records', projectField: 'projectId',
     fields: {
       fix_type: f('fixType', 'string', 'Kind of fix'),

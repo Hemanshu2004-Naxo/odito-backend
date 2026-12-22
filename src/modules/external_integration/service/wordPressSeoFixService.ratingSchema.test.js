@@ -163,7 +163,7 @@ describe('wordPressSeoFixService — aggregate_rating', () => {
     mock.method(oditoSeoBridgeService, 'getBridgeStatus', async () => ({ installed: false, provider: 'none', providers: [], bridgeVersion: null, siteSchemaSupported: false, faqSchemaSupported: false, ratingSchemaSupported: false }));
     const second = new mongoose.Types.ObjectId(); createdProjectIds.push(second);
     projectId = second;
-    await assert.rejects(async () => wordPressSeoFixService.applyFix(await setup(second), { approved: true }), (e) => e.code === 'FIELD_NOT_WRITABLE' && /requires the Odito SEO Bridge plugin/.test(e.message));
+    await assert.rejects(async () => wordPressSeoFixService.applyFix(await setup(second), { approved: true }), (e) => e.code === 'FIELD_NOT_WRITABLE' && /requires the Odito plugin/.test(e.message));
     assert.equal(writes.length, 0);
   });
 

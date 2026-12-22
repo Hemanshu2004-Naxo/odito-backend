@@ -1,7 +1,7 @@
 /**
  * How a weekly auto task reaches the site.
  *
- *   WordPress (Odito SEO Bridge) when WordPress is connected; otherwise a tested Wix connection; otherwise nothing
+ *   WordPress (the Odito plugin, or the SEO Bridge with an Application Password) when WordPress is connected; otherwise a tested Wix connection; otherwise nothing
  *   (the task is shown as DIY with the suggested value: manualFallback).
  *   Wix writes SEO titles and meta descriptions only (Item SEO Tags); alt text on Wix stays DIY.
  *
@@ -10,6 +10,7 @@
  */
 import mongoose from 'mongoose';
 import { detectSitePlatform } from '../../external_integration/service/sitePlatform.js';
+import { canApplyFixes, pluginConnection } from '../../external_integration/service/pluginTransport.js';
 import { fieldsOf } from './fields.js';
 
 export const PLATFORM_FIELDS = Object.freeze({
@@ -39,12 +40,16 @@ export function sitePlatformOf(ctx) {
 /** { wordpress: {connected, connectionId}, wix: {connected, connectionId}, site: {platform} } from the database. */
 export async function loadSiteConnections(projectId, { db = mongoose.connection.db, mainUrl } = {}) {
   const pid = new mongoose.Types.ObjectId(String(projectId));
-  const [wp, wix, project] = await Promise.all([
+  const [wp, plugin, wix, project] = await Promise.all([
     db.collection('wordpressconnections').findOne({ project_id: pid }, { projection: { status: 1 } }),
+    db.collection('wordpressplugininstallations').findOne({ project_id: pid, status: 'active' }, { projection: { status: 1, site_url: 1, project_id: 1, signing_key_id: 1, pending_signing_key_id: 1, connection_ref_id: 1 } }),
     db.collection('wixconnections').findOne({ project_id: pid }, { projection: { status: 1, 'homepage.item_id': 1 } }),
     mainUrl === undefined ? db.collection('seoprojects').findOne({ _id: pid }, { projection: { main_url: 1 } }) : null,
   ]);
-  const wordpress = { connected: !!wp && wp.status === 'connected', connectionId: wp?._id ? String(wp._id) : null };
+  // The same choice, and the same id, as wordPressService.getHydratedConnectionOrThrow().
+  const wordpress = canApplyFixes(plugin)
+    ? { connected: true, connectionId: String(pluginConnection(plugin)._id) }
+    : { connected: !!wp && wp.status === 'connected', connectionId: wp?._id ? String(wp._id) : null };
   const wixState = { connected: !!wix && wix.status === 'connected' && !!wix.homepage?.item_id, connectionId: wix?._id ? String(wix._id) : null };
   const loadCrawlSignals = async () => {
     const doc = await db.collection('seo_page_data').findOne({ projectId: pid }, { sort: { _id: -1 }, projection: { 'meta_tags.generator': 1, cms: 1 } });

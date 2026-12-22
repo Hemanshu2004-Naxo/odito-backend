@@ -2,7 +2,7 @@
  * Builds the tool context (ctx) on the SERVER, from an authenticated request or a job, never from tool input.
  *
  *   ctx = { projectId, project: { id, name, mainUrl, industry }, userId, runId, plan: { id, status },
- *           connections: { wordpress: { connected, bridgeInstalled, bridgeVersion },
+ *           connections: { wordpress: { connected, bridgeInstalled, bridgeVersion, problem },
  *                          wix: { connected, homepageUrl, siteUrl },
  *                          searchConsole: { connected, siteUrl }, analytics: { connected }, businessProfile: { connected } },
  *           site: { platform, platformSource } }
@@ -12,6 +12,7 @@
  * existing services. The returned object is deeply frozen, so no handler can change it.
  */
 import mongoose from 'mongoose';
+import { isSiteAccessError } from '../../external_integration/signing/pushErrors.js';
 
 const deepFreeze = (o) => {
   if (o && typeof o === 'object' && !Object.isFrozen(o)) {
@@ -22,14 +23,15 @@ const deepFreeze = (o) => {
 };
 
 async function defaultLoadConnections({ projectId, userId, mainUrl = null }) {
-  const [{ default: WordPressConnection }, { default: GoogleConnection }, { default: WixConnection }, { detectSitePlatform }] = await Promise.all([
-    import('../../external_integration/model/WordPressConnection.js'),
+  const [{ default: wordPressService }, { default: GoogleConnection }, { default: WixConnection }, { detectSitePlatform }] = await Promise.all([
+    import('../../external_integration/service/wordPressService.js'),
     import('../../app_user/model/GoogleConnection.js'),
     import('../../external_integration/model/WixConnection.js'),
     import('../../external_integration/service/sitePlatform.js'),
   ]);
   const [wp, wix, sc, ga, gbp] = await Promise.all([
-    WordPressConnection.findOne({ project_id: projectId, status: 'connected' }),
+    // The paired plugin or a saved Application Password; null when neither works.
+    wordPressService.getHydratedConnectionOrThrow(projectId).catch((error) => { if (['NOT_CONNECTED', 'NEEDS_RECONNECT'].includes(error?.code) || [404, 409].includes(error?.statusCode)) return null; throw error; }),
     // Projection without api_key: ctx never holds a credential.
     WixConnection.findOne({ project_id: projectId }, { status: 1, site_url: 1, 'homepage.url': 1, 'homepage.item_id': 1 }).lean(),
     GoogleConnection.findOne({ user_id: userId, project_id: projectId, purpose: 'search_console', status: 'active' }, { search_console_site_url: 1 }).lean(),
@@ -37,12 +39,17 @@ async function defaultLoadConnections({ projectId, userId, mainUrl = null }) {
     GoogleConnection.findOne({ user_id: userId, project_id: projectId, purpose: 'business_profile', status: 'active' }, { business_location_id: 1 }).lean(),
   ]);
   let bridge = { installed: false, version: null };
+  let problem = null;
   if (wp) {
     try {
       const { default: bridgeService } = await import('../../external_integration/service/oditoSeoBridgeService.js');
       const status = await bridgeService.getBridgeStatus(wp);
       bridge = { installed: !!status.installed, version: status.bridgeVersion || null };
-    } catch { /* site unreachable now: treat as no Bridge; WordPress tools needing it are simply not listed */ }
+    } catch (error) {
+      // Site unreachable now: treat as no Bridge; WordPress tools needing it are simply not listed. When the plugin connection
+      // knows why (blocked, wrong clock, not allowed any more), the precheck says that instead of "install the plugin".
+      if (isSiteAccessError(error) || error?.help) problem = { code: error.code, title: error.help?.title ?? null, message: error.message, steps: error.help?.steps ?? [] };
+    }
   }
   // Wix counts as connected only once Test Connection matched the homepage (the only page Odito can write on Wix).
   const wixConnected = wix?.status === 'connected' && !!wix?.homepage?.item_id;
@@ -53,7 +60,7 @@ async function defaultLoadConnections({ projectId, userId, mainUrl = null }) {
   } catch { /* unknown */ }
   return {
     site,
-    wordpress: { connected: !!wp, bridgeInstalled: bridge.installed, bridgeVersion: bridge.version },
+    wordpress: { connected: !!wp, bridgeInstalled: bridge.installed, bridgeVersion: bridge.version, problem },
     wix: { connected: wixConnected, saved: !!wix, homepageUrl: wixConnected ? wix.homepage.url || null : null, siteUrl: wixConnected ? wix.site_url || wix.homepage.url || null : null },
     searchConsole: { connected: !!sc?.search_console_site_url, siteUrl: sc?.search_console_site_url || null },
     analytics: { connected: !!ga?.analytics_property_id },

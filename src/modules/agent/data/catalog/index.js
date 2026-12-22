@@ -13,7 +13,7 @@ import work from './work.js';
 export const EXCLUDED_COLLECTIONS = Object.freeze([
   // credentials, identities, connections
   'users', 'refreshtokens', 'otps', 'passwordresetsessions', 'googleconnections', 'wordpressconnections', 'wordpresspairingtokens',
-  'wordpressplugininstallations', 'socialaccounts', 'meta_oauth_states', 'pendingmetaconnections',
+  'wordpressplugininstallations', 'wordpress_signed_calls', 'socialaccounts', 'meta_oauth_states', 'pendingmetaconnections',
   // billing / admin
   'transactions', 'creditpurchases', 'pagepurchases', 'webhookevents', 'customplanrequests', 'systemadminauditlogs', 'auditiq_service_requests',
   // job state, queues, provider logs, caches, usage

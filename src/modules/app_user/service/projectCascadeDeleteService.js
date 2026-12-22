@@ -86,6 +86,9 @@ const CASCADE_REGISTRY = [
 
   // 7. Integrations
   { category: 'integrations', collection: 'googleconnections', field: 'project_id' },
+  // The paired WordPress plugin (holds the encrypted signing key) and the log of signed requests.
+  { category: 'integrations', collection: 'wordpressplugininstallations', field: 'project_id' },
+  { category: 'integrations', collection: 'wordpress_signed_calls', field: 'project_id' },
   { category: 'integrations', collection: 'analytics_data', field: 'project_id' },
   { category: 'integrations', collection: 'search_console_data', field: 'project_id' },
   { category: 'integrations', collection: 'business_profile_data', field: 'project_id' },
