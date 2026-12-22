@@ -675,7 +675,7 @@ const startServer = async () => {
 
 
 
-  server.listen(PORT, () => {
+  server.listen(PORT, process.env.HOST || '127.0.0.1', () => {
 
     markStartupComplete(); // readiness turns green only once the database is connected, the schedulers are registered and the port is open
 
