@@ -83,7 +83,7 @@ class FastAccessibilityService {
       // ─── Step 1: Launch browser ──────────────────────────────────────
       browser = await launchUntrustedBrowser({
         headless: true,
-        executablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+        executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome-stable',
         args: CHROME_ARGS,
         defaultViewport: { width: 1280, height: 720 },
         timeout: 10_000,

@@ -88,7 +88,7 @@ export async function generateHomepageAuditPDF(auditId) {
 
     browser = await puppeteer.launch({
       headless: true,
-      executablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+      executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome-stable',
       args: [
         '--no-sandbox',
         '--disable-setuid-sandbox',
