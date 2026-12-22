@@ -29,6 +29,7 @@ export function toPublicRun(r) {
     projectId: id(r.projectId),
     conversationId: id(r.conversationId ?? r._id),
     weeklyTaskId: id(r.weeklyTaskId ?? null),
+    origin: r.origin?.source ? { source: r.origin.source, installationId: id(r.origin.installationId), wpUser: r.origin.wpUser ? { id: r.origin.wpUser.id ?? null, name: r.origin.wpUser.name ?? null } : null, issueCode: r.origin.issueCode ?? null, pageUrl: r.origin.pageUrl ?? null } : null,
     authorFix: r.authorFix?.pages?.length ? { issueCode: r.authorFix.issueCode, pages: r.authorFix.pages.map((p) => ({ url: p.url, taskId: id(p.taskId) })) } : null,
     task: { kind: r.task?.kind ?? null, text: r.task?.text ?? null, maxProposals: r.task?.maxProposals ?? null },
     status: r.status,

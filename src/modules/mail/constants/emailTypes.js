@@ -32,6 +32,9 @@ export const MAIL_TYPES = {
   // WordPress Lead Capture (Phase 3C)
   NEW_WORDPRESS_LEAD: 'new_wordpress_lead',
 
+  // "Fix with AI" started from WordPress waits for the owner's approval (plain text; at most one per project per hour)
+  WORDPRESS_FIX_APPROVAL: 'wordpress_fix_approval',
+
   // Weekly Tasks (Step 2B): the week's plan is ready — task titles only, owner only, with an unsubscribe link.
   WEEKLY_PLAN_READY: 'weekly_plan_ready',
 };

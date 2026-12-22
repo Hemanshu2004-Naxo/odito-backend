@@ -1,36 +1,35 @@
 /**
  * Issue Metadata Configuration
- * Maps issue_code → difficulty level for the On-Page Issues dashboard.
- * Default difficulty is "medium" if not listed here.
+ * Maps issue_code -> difficulty level for the On-Page Issues dashboard and the WordPress plugin's issue list.
+ * Default difficulty comes from severity (see resolveIssueDifficulty) when a code is not listed here.
+ *
+ * Keys are the Python rules' `rule_id` values exactly as stored in seo_page_issues.issue_code (lowercase snake_case,
+ * python_workers/scraper/workers/seo/page_analysis/rules/categories/*.py). issueMetadata.test.js fails if a key is not a
+ * real rule id. This table used to be keyed by upper-case names (TITLE_TOO_SHORT, MULTIPLE_H1...) that no rule emits, so
+ * no entry ever matched and every issue fell back to its severity (a high-severity short title showed as "hard").
  */
 
 export const ISSUE_METADATA = {
   // Easy fixes
-  META_DESC_MISSING: { difficulty: "easy" },
-  META_DESC_TOO_SHORT: { difficulty: "easy" },
-  META_DESC_TOO_LONG: { difficulty: "easy" },
-  TITLE_MISSING: { difficulty: "easy" },
-  TITLE_TOO_SHORT: { difficulty: "easy" },
-  TITLE_TOO_LONG: { difficulty: "easy" },
-  H1_MISSING: { difficulty: "easy" },
-  MULTIPLE_H1: { difficulty: "easy" },
-  IMAGES_MISSING_ALT: { difficulty: "easy" },
-  SOCIAL_TAGS_MISSING: { difficulty: "easy" },
-  NOINDEX_ON_KEY_PAGE: { difficulty: "easy" },
-  MULTIPLE_TITLE_TAGS: { difficulty: "easy" },
+  meta_description_missing: { difficulty: "easy" },
+  meta_description_too_short: { difficulty: "easy" },
+  meta_description_too_long: { difficulty: "easy" },
+  title_missing: { difficulty: "easy" },
+  title_too_short: { difficulty: "easy" },
+  title_too_long: { difficulty: "easy" },
+  h1_missing: { difficulty: "easy" },
+  multiple_h1_tags: { difficulty: "easy" },
+  images_missing_alt_text: { difficulty: "easy" },
+  og_tags_missing: { difficulty: "easy" },
+  twitter_card_tags_missing: { difficulty: "easy" },
+  multiple_title_tags: { difficulty: "easy" },
 
   // Medium fixes
-  CANONICAL_MISSING: { difficulty: "medium" },
-  CANONICAL_MISMATCH: { difficulty: "medium" },
-  INTERNAL_LINKS_NONE: { difficulty: "medium" },
-  EXTERNAL_LINKS_NONE: { difficulty: "medium" },
+  canonical_tag_errors: { difficulty: "medium" },
 
   // Hard fixes
-  SCHEMA_MISSING: { difficulty: "hard" },
-  STRUCTURED_DATA_MISSING: { difficulty: "hard" },
-  CONTENT_TOO_SHORT: { difficulty: "hard" },
-  PAGE_SPEED_SLOW: { difficulty: "hard" },
-  MOBILE_FRIENDLY_ISSUES: { difficulty: "hard" },
+  schema_markup: { difficulty: "hard" },
+  thin_content: { difficulty: "hard" },
 };
 
 /**
@@ -132,6 +131,19 @@ export const CANONICAL_ISSUE_TITLES = {
 export const DEFAULT_DIFFICULTY = "medium";
 
 /**
+ * Short, plain-text "how to fix" line for an issue_code, or null.
+ *
+ * TODO: add per-issue-code recommendations (a `recommendation` string next to `difficulty` in ISSUE_METADATA above). The
+ * WordPress plugin's issue list (GET /api/wordpress/plugin/issues) already sends this field and shows it when present; it
+ * is null for every issue until those entries exist. The Python rules' own optional `recommendation` field is used first
+ * when a rule sets it (almost none do today).
+ */
+export function resolveIssueRecommendation(issue_code) {
+  const value = typeof issue_code === 'string' && issue_code ? ISSUE_METADATA[issue_code.toLowerCase()]?.recommendation : null;
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+/**
  * Severity → difficulty, used only when a rule has no explicit ISSUE_METADATA
  * entry above. Difficulty and severity are independent concepts in the
  * product model (e.g. a medium-severity missing meta description is an EASY
@@ -164,7 +176,8 @@ const SEVERITY_TO_DIFFICULTY = {
  * @returns {'easy'|'medium'|'hard'}
  */
 export function resolveIssueDifficulty({ issue_code, severity } = {}) {
-  const meta = issue_code ? ISSUE_METADATA[issue_code] : null;
+  // Case-insensitive, so a legacy upper-case code still finds its lower-case entry.
+  const meta = typeof issue_code === 'string' && issue_code ? ISSUE_METADATA[issue_code.toLowerCase()] : null;
   if (meta && meta.difficulty) return meta.difficulty;
 
   const bySeverity = SEVERITY_TO_DIFFICULTY[severity?.toLowerCase()];

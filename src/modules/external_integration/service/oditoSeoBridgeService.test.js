@@ -38,7 +38,7 @@ describe('oditoSeoBridgeService.getBridgeStatus()', () => {
       data: { installed: true, bridge_version: '1.0.0', provider: 'yoast', providers: ['yoast'], wordpress_version: '6.6' },
     }));
     const result = await oditoSeoBridgeService.getBridgeStatus(fakeConnection);
-    assert.deepEqual(result, { installed: true, provider: 'yoast', providers: ['yoast'], bridgeVersion: '1.0.0', siteSchemaSupported: false, faqSchemaSupported: false, ratingSchemaSupported: false, organizationTypeSupported: false, organizationAddressSupported: false, mediaAltSupported: false, conditionalWritesSupported: false, pageFactsSupported: false, authorSchemaFixSupported: false, authorProfileSupported: false, rankMathPageSchemaNodesSupported: false });
+    assert.deepEqual(result, { installed: true, provider: 'yoast', providers: ['yoast'], bridgeVersion: '1.0.0', siteSchemaSupported: false, faqSchemaSupported: false, ratingSchemaSupported: false, organizationTypeSupported: false, organizationAddressSupported: false, organizationKindSupported: false, mediaAltSupported: false, conditionalWritesSupported: false, pageFactsSupported: false, authorSchemaFixSupported: false, authorProfileSupported: false, rankMathPageSchemaNodesSupported: false });
   });
 
   test('a Bridge version reporting supports.site_schema is surfaced as siteSchemaSupported', async () => {

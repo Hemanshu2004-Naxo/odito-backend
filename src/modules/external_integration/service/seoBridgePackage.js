@@ -68,7 +68,7 @@ function walkFiles(dir, base = '') {
   return found.sort();
 }
 
-function sha256(buffer) {
+export function sha256(buffer) {
   return crypto.createHash('sha256').update(buffer).digest('hex');
 }
 
@@ -121,10 +121,13 @@ export function assertSeoBridgeVersionConsistency(sourceDir = getSeoBridgeSource
  * @property {string} sourceDir
  */
 
-/** @returns {Promise<SeoBridgePackage>} */
-export async function buildSeoBridgePackage({ sourceDir = getSeoBridgeSourceDir() } = {}) {
-  const version = assertSeoBridgeVersionConsistency(sourceDir);
-  const relativePaths = walkFiles(sourceDir);
+/**
+ * Zips a plugin folder under ONE root folder (the slug). Shared by every Odito WordPress plugin.
+ * @param {{ sourceDir: string, slug: string, exclude?: (relativePath: string) => boolean }} input
+ * @returns {Promise<{ buffer: Buffer, contentSha256: string, files: {path: string, size: number, sha256: string}[] }>}
+ */
+export async function zipPluginFolder({ sourceDir, slug, exclude = () => false }) {
+  const relativePaths = walkFiles(sourceDir).filter((relative) => !exclude(relative));
 
   const files = relativePaths.map((relative) => {
     const content = fs.readFileSync(path.join(sourceDir, relative));
@@ -150,14 +153,14 @@ export async function buildSeoBridgePackage({ sourceDir = getSeoBridgeSourceDir(
       const segments = relative.split('/').slice(0, -1);
       for (let i = 1; i <= segments.length; i += 1) directories.add(segments.slice(0, i).join('/'));
     }
-    archive.append(Buffer.alloc(0), { name: `${SEO_BRIDGE_SLUG}/`, date: zipDate });
+    archive.append(Buffer.alloc(0), { name: `${slug}/`, date: zipDate });
     for (const directory of [...directories].sort()) {
-      archive.append(Buffer.alloc(0), { name: `${SEO_BRIDGE_SLUG}/${directory}/`, date: zipDate });
+      archive.append(Buffer.alloc(0), { name: `${slug}/${directory}/`, date: zipDate });
     }
     // Every entry is nested under the ONE root folder — the slug — so the
     // main file always lands at <slug>/<slug>.php, never <slug>/<slug>/<slug>.php.
     for (const file of files) {
-      archive.append(file.content, { name: `${SEO_BRIDGE_SLUG}/${file.path}`, date: zipDate });
+      archive.append(file.content, { name: `${slug}/${file.path}`, date: zipDate });
     }
     archive.finalize();
   });
@@ -167,14 +170,14 @@ export async function buildSeoBridgePackage({ sourceDir = getSeoBridgeSourceDir(
     .update(files.map((f) => `${f.path}\n${f.sha256}`).join('\n'))
     .digest('hex');
 
-  return {
-    buffer,
-    version,
-    fileName: `${SEO_BRIDGE_SLUG}-${version}.zip`,
-    contentSha256,
-    files: files.map(({ path: p, size, sha256: hash }) => ({ path: p, size, sha256: hash })),
-    sourceDir,
-  };
+  return { buffer, contentSha256, files: files.map(({ path: p, size, sha256: hash }) => ({ path: p, size, sha256: hash })) };
+}
+
+/** @returns {Promise<SeoBridgePackage>} */
+export async function buildSeoBridgePackage({ sourceDir = getSeoBridgeSourceDir() } = {}) {
+  const version = assertSeoBridgeVersionConsistency(sourceDir);
+  const { buffer, contentSha256, files } = await zipPluginFolder({ sourceDir, slug: SEO_BRIDGE_SLUG });
+  return { buffer, version, fileName: `${SEO_BRIDGE_SLUG}-${version}.zip`, contentSha256, files, sourceDir };
 }
 
 /**

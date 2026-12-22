@@ -93,6 +93,7 @@ import { startAutomationScheduler } from './src/modules/aiCampaign/service/autom
 import { startInvestigationRecoveryScheduler } from './src/modules/ai-investigation/service/recoveryScheduler.js';
 import { startAgentChangeScheduler } from './src/modules/agent/service/changeScheduler.js';
 import { startAgentRunRecoveryScheduler } from './src/modules/agent/service/agentRunRecovery.js';
+import { startPluginFixNoticeScheduler } from './src/modules/external_integration/service/pluginFixNotices.js';
 import { startWeeklyPlanScheduler } from './src/modules/weekly_tasks/scheduler/weeklyPlanScheduler.js';
 import { startGoogleAioVisibilityScheduler } from './src/modules/ai_visibility/google_aio_visibility/workers/recoveryScheduler.js';
 import { startReviewSnapshotScheduler } from './src/services/businessProfileReviewSnapshotScheduler.js';
@@ -318,6 +319,10 @@ const startServer = async () => {
   // AI SEO agent runs: a run whose lease expired (process died) becomes "interrupted"; never resumed, no tool call repeated.
   // Opt-out via AGENT_RUN_RECOVERY_ENABLED=false.
   startAgentRunRecoveryScheduler();
+
+  // Fixes started from WordPress: the approval email that had to wait for its project's one-per-hour limit.
+  // Opt-out via PLUGIN_FIX_EMAIL_ENABLED=false.
+  startPluginFixNoticeScheduler();
 
   // Google AI Overview Visibility: same recovery model (queued runs, expired leases). OFF unless GOOGLE_AIO_VISIBILITY_ENABLED=true.
   startGoogleAioVisibilityScheduler();

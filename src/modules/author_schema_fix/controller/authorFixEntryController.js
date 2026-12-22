@@ -48,43 +48,66 @@ export async function getAuthorFixEligibilityHandler(req, res) {
   }
 }
 
+export class AuthorFixHandoffError extends Error {
+  constructor(status, code, message) { super(message); this.name = 'AuthorFixHandoffError'; this.status = status; this.code = code; }
+}
+
+/**
+ * The handoff itself, shared by the dashboard route below and the WordPress plugin's "Fix with AI" (pluginFixService):
+ * re-checks eligibility, creates the fix tasks and starts the chat. Throws AuthorFixHandoffError on a refusal; a runner
+ * refusal (AgentRunError) passes through.
+ * @param {{ projectId, userId: string, planId?: string|null, issueCode: string, pageUrls?: string[]|null, origin?: object|null }} input
+ * @param deps (tests) { eligibility, ensureTask, getRunner }
+ * @returns {Promise<{ runId: string, pages: { url: string, taskId: string }[], totalPages: number }>}
+ */
+export async function startAuthorFixHandoff({ projectId, userId, planId = null, issueCode, pageUrls = null, origin = null }, deps = {}) {
+  if (!AUTHOR_FIX_ISSUE_CODES.includes(issueCode)) throw new AuthorFixHandoffError(400, 'INVALID_INPUT', 'issueCode must be one of the seven author & schema issues.');
+  const wanted = Array.isArray(pageUrls) ? pageUrls.filter((u) => typeof u === 'string' && u.length <= 2048).slice(0, 500) : null;
+
+  const eligibility = await (deps.eligibility || getAuthorFixEligibility)(projectId);
+  const verdict = eligibility.issues?.[issueCode];
+  if (!verdict) throw new AuthorFixHandoffError(404, 'ISSUE_NOT_OPEN', 'This issue is not open on any page in the latest audit.');
+  if (verdict.who !== 'auto') {
+    const code = verdict.who === 'update' ? 'BRIDGE_UPDATE_REQUIRED' : 'NOT_AUTO_FIXABLE';
+    throw new AuthorFixHandoffError(409, code, verdict.reason || 'Odito cannot fix this issue automatically on this site.');
+  }
+  const wantedSet = wanted?.length ? new Set(wanted.map(norm)) : null;
+  const supported = verdict.pages.filter((p) => p.supported && (!wantedSet || wantedSet.has(norm(p.url))));
+  if (!supported.length) throw new AuthorFixHandoffError(409, 'NOT_AUTO_FIXABLE', 'None of these pages can be fixed automatically. Open the issue to see the steps.');
+
+  const chosen = supported.slice(0, MAX_HANDOFF_PAGES);
+  const pages = [];
+  for (const p of chosen) {
+    // eslint-disable-next-line no-await-in-loop
+    const task = await (deps.ensureTask || ensureFixTask)({ projectId, issueCode, pageUrl: p.url, userId });
+    pages.push({ url: p.url, taskId: String(task._id) });
+  }
+  const runner = await (deps.getRunner || (async () => (await import('../../agent/service/agentRunner.js')).getAgentRunner()))();
+  const { runId } = await runner.startRun({
+    projectId,
+    userId,
+    planId,
+    task: { kind: 'custom', text: buildAuthorFixMessage(issueCode, chosen, supported.length) },
+    authorFix: { issueCode, pages },
+    ...(origin ? { origin: { ...origin, pageUrl: pages[0].url, totalPages: supported.length } } : {}),
+  });
+  return { runId, pages, totalPages: supported.length };
+}
+
 /** deps (tests): { eligibility, ensureTask, getRunner } */
 export function createStartAuthorFixRunHandler(deps = {}) {
   return async function startAuthorFixRunHandler(req, res) {
     try {
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const issueCode = typeof body.issueCode === 'string' ? body.issueCode : '';
-      if (!AUTHOR_FIX_ISSUE_CODES.includes(issueCode)) return fail(res, 400, 'INVALID_INPUT', 'issueCode must be one of the seven author & schema issues.');
-      const wanted = Array.isArray(body.pageUrls) ? body.pageUrls.filter((u) => typeof u === 'string' && u.length <= 2048).slice(0, 500) : null;
-
-      const eligibility = await (deps.eligibility || getAuthorFixEligibility)(req.projectId);
-      const verdict = eligibility.issues?.[issueCode];
-      if (!verdict) return fail(res, 404, 'ISSUE_NOT_OPEN', 'This issue is not open on any page in the latest audit.');
-      if (verdict.who !== 'auto') {
-        const code = verdict.who === 'update' ? 'BRIDGE_UPDATE_REQUIRED' : 'NOT_AUTO_FIXABLE';
-        return fail(res, 409, code, verdict.reason || 'Odito cannot fix this issue automatically on this site.');
-      }
-      const wantedSet = wanted?.length ? new Set(wanted.map(norm)) : null;
-      const supported = verdict.pages.filter((p) => p.supported && (!wantedSet || wantedSet.has(norm(p.url))));
-      if (!supported.length) return fail(res, 409, 'NOT_AUTO_FIXABLE', 'None of these pages can be fixed automatically. Open the issue to see the steps.');
-
-      const userId = String(req.user?._id || req.user?.id);
-      const chosen = supported.slice(0, MAX_HANDOFF_PAGES);
-      const pages = [];
-      for (const p of chosen) {
-        // eslint-disable-next-line no-await-in-loop
-        const task = await (deps.ensureTask || ensureFixTask)({ projectId: req.projectId, issueCode, pageUrl: p.url, userId });
-        pages.push({ url: p.url, taskId: String(task._id) });
-      }
-      const runner = await (deps.getRunner || (async () => (await import('../../agent/service/agentRunner.js')).getAgentRunner()))();
-      const { runId } = await runner.startRun({
+      const { runId, pages, totalPages } = await startAuthorFixHandoff({
         projectId: req.projectId,
-        userId,
+        userId: String(req.user?._id || req.user?.id),
         planId: req.user?.subscription?.plan ?? null,
-        task: { kind: 'custom', text: buildAuthorFixMessage(issueCode, chosen, supported.length) },
-        authorFix: { issueCode, pages },
-      });
-      return res.status(202).json({ success: true, data: { runId, issueCode, pages, totalPages: supported.length } });
+        issueCode,
+        pageUrls: body.pageUrls,
+      }, deps);
+      return res.status(202).json({ success: true, data: { runId, issueCode, pages, totalPages } });
     } catch (error) {
       if (error?.name === 'AgentRunError' || (error?.code && Number.isInteger(error?.statusCode || error?.status))) {
         return fail(res, error.statusCode || error.status || 503, error.code || 'AGENT_UNAVAILABLE', error.message);

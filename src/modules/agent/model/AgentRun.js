@@ -47,6 +47,26 @@ const agentRunSchema = new mongoose.Schema({
     }, { _id: false }),
     default: null,
   },
+  // Where the run was started when that was not the dashboard. Set by the server (pluginFixService), never from a dashboard
+  // request body, and only on the chat's FIRST run: follow-ups are the owner's own messages in Odito.
+  //   installationId  the authenticated WordPress plugin installation
+  //   wpUser          who clicked, as the plugin reported it: INFORMATION ONLY, never used for permissions
+  //   issueCode, urlKey  what was asked (urlKey = utils/siteHost pageUrlKey; null = every affected page): the duplicate guard
+  //   pageUrl         the crawled URL of the first page; totalPages: pages with the issue at that moment
+  //   recheck         the page check started after a change was applied (pluginFixRecheck.js)
+  origin: {
+    type: new mongoose.Schema({
+      source: { type: String, enum: ['wordpress_plugin'], required: true },
+      installationId: { type: mongoose.Schema.Types.ObjectId, default: null },
+      wpUser: { type: new mongoose.Schema({ id: { type: Number, default: null }, name: { type: String, default: null, maxlength: 100 } }, { _id: false }), default: null },
+      issueCode: { type: String, default: null, maxlength: 64 },
+      urlKey: { type: String, default: null, maxlength: 2048 },
+      pageUrl: { type: String, default: null, maxlength: 2048 },
+      totalPages: { type: Number, default: null },
+      recheck: { type: new mongoose.Schema({ state: { type: String, enum: ['started', 'skipped'] }, pageUrl: { type: String, default: null }, at: { type: Date, default: null } }, { _id: false }), default: null },
+    }, { _id: false }),
+    default: null,
+  },
   task: {
     kind: { type: String, enum: TASK_KINDS, required: true },
     text: { type: String, default: null, maxlength: 2000 },     // the user's own text (custom) or the server-built task

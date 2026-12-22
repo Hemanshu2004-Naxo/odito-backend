@@ -1,13 +1,18 @@
-import path from 'path';
-import fs from 'fs';
 import { validationResult } from 'express-validator';
 import { ResponseUtil } from '../../../utils/ResponseUtil.js';
-import wordPressPluginService from '../service/wordPressPluginService.js';
+import wordPressPluginService, { SITE_URL_MISMATCH } from '../service/wordPressPluginService.js';
 import wordPressFormService from '../service/wordPressFormService.js';
 import { resolveSeoBridgeDownload } from '../service/seoBridgePackage.js';
+import { resolveLeadCaptureDownload } from '../service/leadCapturePackage.js';
+import pluginFixService, { PluginFixError } from '../service/pluginFixService.js';
+import pluginIssuesService, { PluginIssuesError } from '../service/pluginIssuesService.js';
 
 /** Same error-shape convention as leadController.js/wordPressController.js. */
 function handleError(res, error, fallbackMessage) {
+  if (error.code === SITE_URL_MISMATCH) {
+    // A stable top-level code (like RATE_LIMITED / UNAUTHORIZED_PLUGIN) so the plugin can branch without parsing text.
+    return res.status(400).json({ success: false, message: error.message, code: SITE_URL_MISMATCH });
+  }
   if (error.type === 'NOT_FOUND') {
     return res.status(404).json(ResponseUtil.notFound(error.message));
   }
@@ -72,16 +77,26 @@ export async function listForms(req, res) {
 }
 
 // GET /api/wordpress/plugin/download
-// Login-gated only (no project-specific data in the file itself) — streams
-// the pre-built plugin package. See odito-wordpress-plugin/ for source;
-// the .zip is a build artifact, not committed source.
+// Login-gated only (no project-specific data in the file itself). Built from odito-wordpress-plugin/ on every request, like
+// the SEO Bridge below, so a download is never older than the source; the packaged .zip is only the fallback.
 export async function downloadPlugin(req, res) {
   try {
-    const zipPath = path.resolve(process.cwd(), 'storage', 'plugin', 'odito-lead-capture.zip');
-    if (!fs.existsSync(zipPath)) {
+    const download = await resolveLeadCaptureDownload();
+    if (!download) {
       return res.status(404).json(ResponseUtil.notFound('Plugin package is not currently available'));
     }
-    return res.download(zipPath, 'odito-lead-capture.zip');
+    if (download.kind === 'prebuilt') {
+      console.warn(`[WORDPRESS_PLUGIN] Serving the pre-built Odito Lead Capture artifact (${download.version}): the plugin source was not found next to the backend.`);
+    }
+    res.set({
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="${download.fileName}"`,
+      'Content-Length': String(download.buffer.length),
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      'X-Odito-Plugin-Version': download.version,
+      'Access-Control-Expose-Headers': 'Content-Disposition, X-Odito-Plugin-Version',
+    });
+    return res.status(200).send(download.buffer);
   } catch (error) {
     return handleError(res, error, 'Failed to download plugin package');
   }
@@ -151,6 +166,74 @@ export async function heartbeat(req, res) {
     return res.status(200).json(ResponseUtil.success(null, 'Heartbeat recorded'));
   } catch (error) {
     return handleError(res, error, 'Failed to record heartbeat');
+  }
+}
+
+// GET /api/wordpress/plugin/issues[?url=&severity=]
+// Response shape (stable, read by the PHP plugin): { ok, project, last_audit_at, [page], counts, issues }.
+// Errors: { ok: false, success: false, code, message } — a stable `code` the plugin can branch on.
+export async function getIssues(req, res) {
+  const fail = (status, code, message) => res.status(status).json({ ok: false, success: false, code, message });
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return fail(400, 'INVALID_QUERY', errors.array()[0].msg);
+
+    const result = await pluginIssuesService.getIssuesForInstallation(req.pluginInstallation, {
+      url: req.query.url || undefined,
+      severity: req.query.severity || undefined,
+    });
+
+    // Counts as "seen" (same last_seen_at as a heartbeat). Never fails the read.
+    try {
+      await wordPressPluginService.recordHeartbeat(req.pluginInstallation);
+    } catch (error) {
+      console.error('[WORDPRESS_PLUGIN] Failed to record last_seen_at on issues read:', error.message);
+    }
+
+    res.set('Cache-Control', 'no-store');
+    return res.status(200).json(result);
+  } catch (error) {
+    if (error instanceof PluginIssuesError) return fail(error.statusCode, error.code, error.message);
+    console.error('[WORDPRESS_PLUGIN] Failed to load issues:', error.message, error.stack);
+    return fail(500, 'INTERNAL_ERROR', 'Failed to load issues. Please try again later.');
+  }
+}
+
+// Errors of the two fix routes: { ok: false, success: false, code, message }, like GET /issues.
+function fixError(res, error) {
+  const fail = (status, code, message) => res.status(status).json({ ok: false, success: false, code, message });
+  if (error instanceof PluginFixError) return res.status(error.statusCode).json({ ok: false, success: false, code: error.code, message: error.message, ...(error.extra || {}) });
+  console.error('[WORDPRESS_PLUGIN] Fix request failed:', error.message, error.stack);
+  return fail(500, 'INTERNAL_ERROR', 'Something went wrong. Please try again later.');
+}
+
+// POST /api/wordpress/plugin/fix { issue_code, title?, url?, wp_user? } -> { ok, run_id, status, review_url }
+// 202 when a fix was started, 200 when the same fix is already going and is returned instead.
+export async function startFix(req, res) {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return res.status(400).json({ ok: false, success: false, code: 'INVALID_INPUT', message: errors.array()[0].msg });
+    const { existing, ...result } = await pluginFixService.startFix(req.pluginInstallation, {
+      issueCode: req.body.issue_code,
+      title: req.body.title ?? null,
+      url: req.body.url ?? null,
+      wpUser: req.body.wp_user ? { id: req.body.wp_user.id ?? null, name: req.body.wp_user.name ?? null } : null,
+    });
+    res.set('Cache-Control', 'no-store');
+    return res.status(existing ? 200 : 202).json(result);
+  } catch (error) {
+    return fixError(res, error);
+  }
+}
+
+// GET /api/wordpress/plugin/fix/:runId
+export async function getFix(req, res) {
+  try {
+    if (!validationResult(req).isEmpty()) return fixError(res, new PluginFixError(404, 'FIX_NOT_FOUND', 'This fix was not found.'));
+    res.set('Cache-Control', 'no-store');
+    return res.status(200).json(await pluginFixService.getFix(req.pluginInstallation, req.params.runId));
+  } catch (error) {
+    return fixError(res, error);
   }
 }
 

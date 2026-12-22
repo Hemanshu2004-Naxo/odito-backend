@@ -44,40 +44,8 @@ export function toToolAvailability(rows, ctx, { minBridgeVersion, isAtLeast }) {
  * the manual steps instead of "Fix with AI". No live page is fetched here; the agent re-checks the live site before proposing.
  */
 export async function getCapabilitiesHandler(req, res) {
-  const { capabilitiesForClient } = await import('../capabilities.js');
-  const capabilities = capabilitiesForClient();
-  try {
-    const conditional = capabilities.filter((c) => c.notFixableSources.length || c.needsInputWhenMissing.length);
-    if (conditional.length && req.project?._id) {
-      const [{ default: mongoose }, { organizationManualSteps }, { entitySourceLabel, rankMathOrganizationId }] = await Promise.all([
-        import('mongoose'),
-        import('../../external_integration/schemaFix/organizationGuidance.js'),
-        import('../../schema-evidence/organizationEntitiesClient.js'),
-      ]);
-      const codes = conditional.flatMap((c) => c.issueCodes);
-      const rows = await mongoose.connection.db.collection('seo_page_issues')
-        .find({ projectId: new mongoose.Types.ObjectId(String(req.project._id)), status: 'open', issue_code: { $in: codes } }, { projection: { issue_code: 1, context: 1, page_url: 1 } })
-        .limit(200).toArray();
-      for (const c of conditional) {
-        const orgs = rows.filter((r) => c.issueCodes.includes(r.issue_code) && r.context?.organization).map((r) => ({ ...r.context.organization, url: r.page_url }));
-        if (!orgs.length) continue; // audited before sources were recorded: unknown, the agent checks the live site
-        // A theme / snippet entity under Rank Math's own @id (<home>/#organization) is the same entity: Rank Math completes it.
-        const foreign = orgs.find((o) => c.notFixableSources.includes(o.source) && !(o.source !== 'yoast' && o.entity_id && o.entity_id === rankMathOrganizationId(o.url)));
-        const missing = [...new Set(orgs.flatMap((o) => o.missing || []))];
-        if (foreign) {
-          c.site = {
-            fixable: false, needsInput: false,
-            reason: `The Organization schema is printed by ${entitySourceLabel(foreign.source)}, not by your SEO plugin, so Odito cannot change it.`,
-            manual: organizationManualSteps({ provider: foreign.source === 'yoast' ? 'yoast' : 'rank_math', missing, foreign: foreign.source === 'yoast' ? null : { source: foreign.source, id: foreign.entity_id, types: foreign.types }, personBy: foreign.seo_plugin_person }),
-          };
-        } else {
-          c.site = { fixable: true, needsInput: missing.some((f) => c.needsInputWhenMissing.includes(f)) || orgs.some((o) => o.status === 'missing' && o.seo_plugin_person), reason: null, manual: [] };
-        }
-      }
-    }
-  } catch (error) {
-    console.warn('[AGENT] capability site conditions unavailable:', error?.message);
-  }
+  const { capabilitiesForProject } = await import('../service/capabilityConditions.js');
+  const capabilities = await capabilitiesForProject(req.project?._id);
   return res.json({ success: true, data: { capabilities } });
 }
 

@@ -6,6 +6,7 @@ import wordPressService, { WordPressConnectionError } from '../../external_integ
 import fixPlanService, { FixPlanError } from '../../author_schema_fix/service/fixPlanService.js';
 import authorProfileService from '../../author_schema_fix/service/authorProfileService.js';
 import fixTasks from '../../author_schema_fix/service/fixTasks.js';
+import { recheckAfterAuthorFix } from '../../external_integration/service/pluginFixRecheck.js';
 
 /**
  * HTTP layer for the Author & Schema Auto-Fix (WordPress). Every handler loads the Task, proves the caller owns the
@@ -175,7 +176,7 @@ export async function approveAuthorSchemaFix(req, res) {
 
 /**
  * POST /tasks/:taskId/author-schema-fix/apply { planId } -> { code, plan }. Apply writes, reads the live page back through
- * the Bridge and is done: no crawl runs afterwards (the owner can start one with reverify).
+ * the Bridge and is done: no crawl runs afterwards (the owner can start one with reverify), except for a fix started from WordPress.
  */
 export async function applyAuthorSchemaFix(req, res) {
   try {
@@ -187,6 +188,8 @@ export async function applyAuthorSchemaFix(req, res) {
     const connection = await resolveTarget(task, deps);
     const input = { planId, projectId: task.projectId, taskId: task._id, connection, userId: req.user?._id || null };
     const result = await deps.service.applyPlan(input);
+    // Only when this fix was started from WordPress: checks the page again in the background (pluginFixRecheck.js).
+    recheckAfterAuthorFix({ projectId: task.projectId, taskId: task._id, pageUrl: task.pageUrl, pageStatus: result.plan?.pageStatus });
     return res.status(200).json({ success: true, data: { code: result.code, plan: result.plan, reverifyStarted: false } });
   } catch (error) { return sendError(res, req, 'applyAuthorSchemaFix', error); }
 }

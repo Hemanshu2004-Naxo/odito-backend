@@ -203,7 +203,7 @@ function _deriveTitle(msg) {
  * Issue codes with no CANONICAL_ISSUE_TITLES entry keep deriving from
  * issue_message as before.
  */
-function resolveIssueTitle(issue_code, data_path, issue_message) {
+export function resolveIssueTitle(issue_code, data_path, issue_message) {
   const entry = CANONICAL_ISSUE_TITLES[issue_code];
   if (typeof entry === 'string') return entry;
   if (entry && typeof entry === 'object') {

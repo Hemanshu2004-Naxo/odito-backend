@@ -3,6 +3,8 @@ import WordPressPairingToken from '../model/WordPressPairingToken.js';
 import WordPressPluginInstallation from '../model/WordPressPluginInstallation.js';
 import WordPressForm from '../model/WordPressForm.js';
 import SeoProject from '../../app_user/model/SeoProject.js';
+import WordPressConnection from '../model/WordPressConnection.js';
+import { normalizeSiteHost } from '../../../utils/siteHost.js';
 import { NotFoundError, ValidationError, AccessDeniedError } from '../../../utils/ErrorUtil.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 
@@ -24,6 +26,30 @@ import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 
 const PAIRING_TOKEN_BYTES = 32;
 const PAIRING_TOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
+
+export const SITE_URL_MISMATCH = 'SITE_URL_MISMATCH';
+
+/** Pairing refused because the plugin's site is not this project's website. 400, token left unused. */
+export class SiteUrlMismatchError extends ValidationError {
+  constructor() {
+    super('This WordPress site does not match the website of the Odito project the pairing token was created for. Generate the token from the project for this site.');
+    this.code = SITE_URL_MISMATCH;
+  }
+}
+
+/**
+ * The site hosts a project's plugin may pair from: the host of SeoProject.main_url and, when the project has a WordPress
+ * connection, the host of its site_url. www and non-www are the same host (see utils/siteHost.js). Unparseable values are
+ * left out, so a project with neither yields an empty list and every pairing is refused.
+ */
+export function allowedSiteHosts(project, connection) {
+  const hosts = new Set();
+  for (const value of [project?.main_url, connection?.site_url]) {
+    const host = normalizeSiteHost(value);
+    if (host) hosts.add(host);
+  }
+  return [...hosts];
+}
 
 function sha256Hex(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -62,7 +88,7 @@ async function generatePairingToken({ projectId, userId }) {
  * long-lived plugin credential. Never trusts a project ID from the plugin
  * — the project is resolved entirely from the token itself.
  */
-async function pairPlugin({ token, siteUrl, wordpressVersion, pluginVersion, wordpressConnectionId }) {
+async function pairPlugin({ token, siteUrl, wordpressVersion, pluginVersion }) {
   if (!token || typeof token !== 'string') {
     throw new ValidationError('A pairing token is required');
   }
@@ -84,6 +110,27 @@ async function pairPlugin({ token, siteUrl, wordpressVersion, pluginVersion, wor
   if (record.expires_at.getTime() < Date.now()) {
     LoggerUtil.security('plugin_pairing_failed', String(record.user_id), { reason: 'token_expired', projectId: String(record.project_id) });
     throw new AccessDeniedError('This pairing token has expired');
+  }
+
+  // Site check, BEFORE the token is claimed, so a mismatch leaves the token usable for the right site.
+  // This prevents MISTAKES (a token pasted into the wrong WordPress site), not attacks: siteUrl is whatever the plugin
+  // reports (home_url()), so anyone holding a token can claim any address. The one-time token is the real proof of
+  // identity; this check only makes sure the site that says it is pairing is the project's own website.
+  const [project, connection] = await Promise.all([
+    SeoProject.findById(record.project_id).select('project_name main_url').lean(),
+    WordPressConnection.findOne({ project_id: record.project_id }).select('_id site_url').lean(),
+  ]);
+  const allowed = allowedSiteHosts(project, connection);
+  const submittedHost = normalizeSiteHost(siteUrl);
+  if (!submittedHost || !allowed.includes(submittedHost)) {
+    await WordPressPairingToken.updateOne({ _id: record._id }, { $inc: { attempts: 1 } });
+    LoggerUtil.security('plugin_pairing_failed', String(record.user_id), {
+      reason: allowed.length ? 'site_url_mismatch' : 'site_url_unverifiable',
+      projectId: String(record.project_id),
+      submittedHost,
+      allowedHosts: allowed,
+    });
+    throw new SiteUrlMismatchError();
   }
 
   // Claim the token atomically — a concurrent second request presenting the
@@ -112,7 +159,8 @@ async function pairPlugin({ token, siteUrl, wordpressVersion, pluginVersion, wor
     {
       $set: {
         project_id: claimed.project_id,
-        wordpress_connection_id: wordpressConnectionId || null,
+        // The project's WordPress (Application Password) connection, when it has one.
+        wordpress_connection_id: connection?._id || null,
         site_url: siteUrl,
         plugin_id: pluginId,
         credential_hash: credentialHash,
@@ -129,13 +177,8 @@ async function pairPlugin({ token, siteUrl, wordpressVersion, pluginVersion, wor
 
   LoggerUtil.service('WordPressPlugin', 'pair', 'completed', { projectId: String(claimed.project_id), pluginId });
 
-  // Read-only lookup purely for display in the plugin's own settings page
-  // (Section 12's "Odito Project: Sapphire Digital Agency" example) — not
-  // persisted on the installation document itself, since it's derivable
-  // from project_id at any time and would just be a second copy to keep in
-  // sync.
-  const project = await SeoProject.findById(installation.project_id).select('project_name').lean();
-
+  // project_name is shown in the plugin's own settings page — not persisted on the installation, it is derivable from
+  // project_id at any time (the project was read above for the site check).
   return {
     pluginId,
     secret, // returned exactly once — never persisted, never logged again

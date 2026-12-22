@@ -118,11 +118,13 @@ describe('weekly tasks handoff', () => {
     const { toPublicRun } = await import('../controller/agentRunController.js');
     const h = createHarness({ issues: ISSUES, script: [() => reply([text('Done.')], 'end_turn'), () => reply([text('Done.')], 'end_turn')] });
     const weeklyTaskId = new mongoose.Types.ObjectId().toString();
-    const a = await h.runner.startRun({ projectId: h.projectId, userId: h.userId, planId: h.user.subscription.plan, task: { kind: 'custom', text: 'Weekly task test' }, weeklyTaskId });
+    const a = await h.runner.startRun({ projectId: h.projectId, userId: h.userId, planId: h.user.subscription.plan, task: { kind: 'custom', text: 'Weekly task test' }, weeklyTaskId, origin: { source: 'wordpress_plugin', issueCode: 'title_too_short', wpUser: { id: 3, name: 'Ann' } } });
     await finished(h, a.runId);
     const runA = await AgentRun.findById(a.runId).lean();
     assert.equal(String(runA.weeklyTaskId), weeklyTaskId);
     assert.equal(toPublicRun(runA).weeklyTaskId, weeklyTaskId);
+    const stored = (await AgentRun.findById(a.runId).lean()).origin;
+    assert.deepEqual([stored.source, stored.issueCode, stored.wpUser.name], ['wordpress_plugin', 'title_too_short', 'Ann'], 'a fix started from WordPress stays traceable');
     const b = await h.runner.startRun({ projectId: h.projectId, userId: h.userId, planId: h.user.subscription.plan, task: { kind: 'custom', text: 'Not weekly' }, weeklyTaskId: 'not-an-id' });
     await finished(h, b.runId);
     const runB = await AgentRun.findById(b.runId).lean();

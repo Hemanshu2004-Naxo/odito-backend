@@ -170,7 +170,7 @@ export function createAgentRunner({
   }
 
   // ── start ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-  async function startRun({ projectId, userId, planId = null, task, conversationId = null, weeklyTaskId = null, authorFix = null }) {
+  async function startRun({ projectId, userId, planId = null, task, conversationId = null, weeklyTaskId = null, authorFix = null, origin = null }) {
     if (!config.runsEnabled) throw new AgentRunError(RUN_ERROR.DISABLED, 'Agent runs are turned off.', 503);
     if (!llm.isAvailable()) throw new AgentRunError(RUN_ERROR.NOT_CONFIGURED, 'The AI provider is not configured.', 503);
     const kind = task?.kind;
@@ -262,6 +262,7 @@ export function createAgentRunner({
       // Weekly Tasks handoff only (server-side caller); never taken from a request body.
       weeklyTaskId: weeklyTaskId && /^[0-9a-f]{24}$/i.test(String(weeklyTaskId)) ? oid(weeklyTaskId) : null,
       authorFix: fix,
+      origin: !chatId && origin ? origin : null, // server-side callers only (pluginFixService); the schema bounds every field
       task: { kind, text: kind === 'custom' ? text : null, maxProposals },
       status: 'queued', model: runModel, promptVersion: AGENT_PROMPT_VERSION, limits,
       taskType: plan?.taskType ?? null, costPlan: plan ? { ...plan, model: runModel } : null,

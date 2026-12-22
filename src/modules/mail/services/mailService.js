@@ -20,6 +20,7 @@ import { WeeklyPlanReady } from '../templates/weekly/WeeklyPlanReady.js';
 import { CustomPlanRequestReceived } from '../templates/sales/CustomPlanRequestReceived.js';
 import { CustomPlanRequestAdminNotification } from '../templates/sales/CustomPlanRequestAdminNotification.js';
 import { AuditIqRequestAdminNotification } from '../templates/sales/AuditIqRequestAdminNotification.js';
+import { wordPressFixApprovalText } from '../templates/wordpress/fixApprovalText.js';
 import { MAIL_TYPES } from '../constants/emailTypes.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 
@@ -61,6 +62,9 @@ const TEMPLATE_REGISTRY = {
   // WordPress Lead Capture (Phase 3C)
   [MAIL_TYPES.NEW_WORDPRESS_LEAD]: { subject: 'New lead received from your website — Odito', Component: NewWordPressLead },
 
+  // Plain text: `text(data)` instead of a Component
+  [MAIL_TYPES.WORDPRESS_FIX_APPROVAL]: { subject: 'Fixes waiting for your approval — Odito', text: wordPressFixApprovalText },
+
   // Weekly Tasks
   [MAIL_TYPES.WEEKLY_PLAN_READY]: { subject: 'Your SEO tasks for this week — Odito', Component: WeeklyPlanReady },
 
@@ -93,10 +97,10 @@ export async function sendMail(type, to, data = {}) {
     return false;
   }
 
-  const html = await render(React.createElement(entry.Component, data));
+  const content = entry.text ? { text: entry.text(data) } : { html: await render(React.createElement(entry.Component, data)) };
 
   try {
-    await provider.send({ to, subject: entry.subject, html, from: FROM_ADDRESS });
+    await provider.send({ to, subject: entry.subject, ...content, from: FROM_ADDRESS });
     LoggerUtil.info('Email sent', { type, to });
     return true;
   } catch (error) {

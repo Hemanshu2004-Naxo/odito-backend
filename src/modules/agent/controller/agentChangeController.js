@@ -6,6 +6,7 @@
  */
 import mongoose from 'mongoose';
 import AgentChange, { CHANGE_STATUSES, CHANGE_TOOLS } from '../model/AgentChange.js';
+import { recheckAfterChange } from '../../external_integration/service/pluginFixRecheck.js';
 import { getChangeService, ChangeError } from '../service/changeService.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 
@@ -133,6 +134,8 @@ export async function approveChange(req, res) {
   }
   try {
     const change = await service.execute(args);
+    // A fix started from WordPress: check the page again in the background so its issue clears. Any other change: does nothing.
+    recheckAfterChange(change);
     return res.status(200).json({ success: true, data: toPublicChange(change) });
   } catch (error) {
     // Approved, but execution could not start (e.g. it expired in between). The stored change says what state it is in.

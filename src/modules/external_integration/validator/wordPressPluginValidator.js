@@ -1,4 +1,4 @@
-import { body, query } from 'express-validator';
+import { body, query, checkExact, param } from 'express-validator';
 
 // ── Odito-dashboard-authenticated routes (JWT) ──────────────────────────
 
@@ -29,6 +29,51 @@ export const pairPluginValidator = [
     .optional({ checkFalsy: true }).trim().isLength({ max: 20 }),
   body('pluginVersion')
     .optional({ checkFalsy: true }).trim().isLength({ max: 20 }),
+];
+
+// GET /issues: only `url` and `severity`; any other query key is refused (checkExact), as is a repeated key (an array).
+export const issuesQueryValidator = [
+  checkExact([
+    query('url')
+      .optional()
+      .isString().withMessage('url must be a single value')
+      .trim()
+      .isLength({ min: 1, max: 2048 }).withMessage('url must be at most 2048 characters')
+      .isURL({ require_protocol: true, protocols: ['http', 'https'] }).withMessage('url must be a full http(s) URL'),
+    query('severity')
+      .optional()
+      .isString().withMessage('severity must be a single value')
+      .isIn(['high', 'medium', 'low', 'info']).withMessage('severity must be one of: high, medium, low, info'),
+  ], { locations: ['query'], message: 'Only the url and severity query parameters are supported' }),
+];
+
+// POST /fix: which issue, optionally on one page. Unknown keys are refused; wp_user is recorded for information only.
+export const startFixValidator = [
+  checkExact([
+    body('issue_code')
+      .isString().withMessage('issue_code is required')
+      .matches(/^[a-z0-9_]{1,64}$/).withMessage('issue_code is not valid'),
+    body('title')
+      .optional({ values: 'null' })
+      .isString().withMessage('title must be text')
+      .isLength({ max: 300 }).withMessage('title must be at most 300 characters'),
+    body('url')
+      .optional({ values: 'null' })
+      .isString().withMessage('url must be a single value')
+      .trim()
+      .isLength({ min: 1, max: 2048 }).withMessage('url must be at most 2048 characters')
+      .isURL({ require_protocol: true, protocols: ['http', 'https'] }).withMessage('url must be a full http(s) URL'),
+    body('wp_user').optional({ values: 'null' }).isObject().withMessage('wp_user must be an object'),
+    body('wp_user.id').optional({ values: 'null' }).isInt({ min: 0 }).withMessage('wp_user.id must be a number').toInt(),
+    body('wp_user.name')
+      .optional({ values: 'null' })
+      .isString().withMessage('wp_user.name must be text')
+      .isLength({ max: 250 }).withMessage('wp_user.name is too long'),
+  ], { locations: ['body'], message: 'Only issue_code, title, url and wp_user are supported' }),
+];
+
+export const fixIdValidator = [
+  param('runId').matches(/^[0-9a-f]{24}$/i).withMessage('The fix id is not valid'),
 ];
 
 export const heartbeatValidator = [
