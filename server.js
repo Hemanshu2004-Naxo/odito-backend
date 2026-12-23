@@ -686,6 +686,13 @@ const startServer = async () => {
         .catch((error) => console.warn('[SOCIAL_AI_DESIGN] image model check could not run:', error?.message));
     }
 
+    // Can the Python worker tell page types ("Schema type doesn't match page")? Logs one clear line, never blocks the boot.
+    if (process.env.NODE_ENV !== 'test') {
+      import('./src/modules/author_schema_fix/service/pageTypeServiceCheck.js')
+        .then(({ runPageTypeStartupCheck }) => runPageTypeStartupCheck())
+        .catch((error) => console.error('[PAGE-TYPE] startup check could not run:', error?.message));
+    }
+
     console.log(`✓ Server is listening on port ${PORT}`);
 
     const serviceUrls = {

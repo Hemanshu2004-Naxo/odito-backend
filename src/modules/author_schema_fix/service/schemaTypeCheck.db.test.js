@@ -132,9 +132,31 @@ describe('check: every affected page, read-only', () => {
   test('a Python worker still on the old version (no page_type): every page is left alone, nothing breaks', async () => {
     const site = fakeSite(['policy', 'contact']);
     const { v, d, args } = await checked(site, { fetchPage: async ({ url }) => ({ graph: site.rendered(site.pages.get(url)).graph }) });
-    for (const p of Object.values(v)) assert.deepEqual([p.state, p.check.verdict, p.check.code, p.jsonLd], ['checked', 'manual', 'analyzer_outdated', null]);
+    for (const p of Object.values(v)) assert.deepEqual([p.state, p.blocked, p.error.code, p.check, p.jsonLd], ['failed', true, 'ANALYZER_OUTDATED', null, null]);
     await assert.rejects(() => service.startPreviews({ ...args, urls: [v.policy.url] }, d), (e) => e.code === 'PAGE_NOT_FIXABLE');
     await assert.rejects(() => service.startPreviews(args, d));
+  });
+
+  test('page-type service down: one problem for the card, a clear log line, and "Try again" reads only those pages', async () => {
+    const site = fakeSite(['policy', 'contact']);
+    const lines = [];
+    const log = { ...quiet, error: (l) => lines.push(l) };
+    const down = async ({ url }) => {
+      if (url.includes('policy')) throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8000'), { name: 'PageStructureError', code: 'WORKER_UNAVAILABLE' });
+      return site.rendered(site.pages.get(url));
+    };
+    const { d, check, args } = await checked(site, { fetchPage: down, log });
+    const before = await view(check, d);
+    assert.equal(before.problem.pages, 1);
+    assert.doesNotMatch(JSON.stringify(before), /ECONNREFUSED|127\.0/);
+    assert.ok(lines.some((l) => /WORKER_UNAVAILABLE.*ECONNREFUSED/.test(l)));
+    const read = [];
+    const up = depsFor(site, { fetchPage: async ({ url }) => { read.push(url); return site.rendered(site.pages.get(url)); } });
+    await (await service.retryCheck(args, up)).run();
+    const after = await view(check, up);
+    assert.deepEqual([read.length, after.problem, byKind(after).policy.check.verdict, byKind(after).contact.check.verdict], [1, null, 'fix', 'fix']);
+    await assert.rejects(() => service.retryCheck(args, up), (e) => e.code === 'NOTHING_TO_RETRY');
+    await assert.rejects(() => service.retryCheck({ ...args, projectId: new mongoose.Types.ObjectId() }, up), (e) => e.code === 'CHECK_NOT_FOUND');
   });
 
   test('page text never reaches the card', () => {

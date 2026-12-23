@@ -3,6 +3,7 @@
  *
  *   startCheck    reads every affected page LIVE and decides what it is (python shared/page_schema_type.py) and what has
  *                 to change (rules/pageType.js). Read-only; works without a plugin connection.
+ *   retryCheck    reads the pages that could not be checked once more, in the same check ("Try again").
  *   startPreviews makes the normal fix plan (fixPlanService) for the chosen pages, limited to this one issue.
  *   startApply    records the owner's approval of the exact version shown (approvePlan), then applies each page
  *                 (applyPlan re-reads the live page and refuses when its schema changed). One failing page never stops the rest.
@@ -15,7 +16,7 @@ import SchemaTypeCheck, { CHECK_JOB_STALE_MS } from '../model/SchemaTypeCheck.js
 import fixPlanService, { FixPlanError, jobErrorOf } from './fixPlanService.js';
 import { ensureFixTask, resolveTarget, startTaskPreview } from './fixTasks.js';
 import { getSiteState, siteBlock } from './eligibility.js';
-import { fetchPageStructure } from '../collector/pageStructureClient.js';
+import { fetchPageStructure, PageStructureError } from '../collector/pageStructureClient.js';
 import { planSchemaType, EDITABLE_PAGE_TYPES } from '../rules/pageType.js';
 import { applySchemaOps } from '../validator.js';
 import { typesOf } from '../../schema-evidence/schemaGraph.js';
@@ -29,6 +30,12 @@ const SITE_CONCURRENCY = 2; // plan reads go through the customer's WordPress
 
 const SOURCE_LABELS = { rank_math: 'Rank Math', yoast: 'Yoast', aioseo: 'All in One SEO', odito: 'Odito', other: 'Theme or other plugin', microdata: 'Theme (microdata)' };
 const READ_FAILED = 'Odito could not read this page. Check that it loads, then try again.';
+
+/** The page-type service itself failed (not this page): the card says it once, with "Try again". */
+const SERVICE_CODES = new Set(['WORKER_UNAVAILABLE', 'ANALYZER_OUTDATED']);
+export const SERVICE_MESSAGE = 'Odito can\'t check page types right now. Nothing was changed on your website. Try again in a few minutes.';
+/** `analyzer_outdated` = checks saved before a missing page type counted as a failure. */
+const isBlocked = (p) => (p.state === 'failed' && SERVICE_CODES.has(p.error?.code)) || (p.state === 'checked' && p.check?.code === 'analyzer_outdated');
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 
@@ -135,15 +142,30 @@ async function runCheck(id, urls, d) {
   await pool(urls, CHECK_CONCURRENCY, async (url) => {
     try {
       await setPage(d, id, url, { state: 'checking' });
-      const { check, jsonLd } = checkOf(await d.fetchPage({ url, bypassCache: true }));
+      const rendered = await d.fetchPage({ url, bypassCache: true });
+      if (!rendered?.page_type) throw new PageStructureError('ANALYZER_OUTDATED', 'The Python worker answered without page_type: it runs a version older than the backend. Deploy and restart it.');
+      const { check, jsonLd } = checkOf(rendered);
       await setPage(d, id, url, { state: 'checked', check, jsonLd, error: null });
     } catch (error) {
-      d.log.warn(`[SCHEMA-TYPE] check failed | checkId=${id} | code=${error?.code || 'INTERNAL'}`);
-      const message = error?.code === 'WORKER_UNAVAILABLE' ? jobErrorOf(error).message : READ_FAILED;
+      const service = SERVICE_CODES.has(error?.code);
+      if (service) d.log.error(`[SCHEMA-TYPE] page-type service failed | checkId=${id} | code=${error.code} | ${error.message}`);
+      else d.log.warn(`[SCHEMA-TYPE] check failed | checkId=${id} | code=${error?.code || 'INTERNAL'}`);
+      const message = service ? SERVICE_MESSAGE : READ_FAILED;
       await setPage(d, id, url, { state: 'failed', error: { code: String(error?.code || 'READ_FAILED'), message } }).catch(() => {});
     } finally { await step(d, id).catch(() => {}); }
   });
   await finish(d, id).catch(() => {});
+}
+
+/** "Try again": reads only the pages that could not be checked, in the same check, so a reload shows the new result. */
+export async function retryCheck({ checkId, projectId }, deps = {}) {
+  const d = withDeps(deps);
+  const failed = (p) => p.state === 'failed' || isBlocked(p) || ['pending', 'checking'].includes(p.state);
+  const urls = (await loadCheck({ checkId, projectId }, deps)).pages.filter(failed).map((p) => p.url);
+  if (!urls.length) throw new FixPlanError('NOTHING_TO_RETRY', 'Every page is already checked.');
+  await claim(d, { checkId, projectId }, 'check', urls.length); // refuses while a job runs, so "checking" above means interrupted
+  for (const url of urls) await setPage(d, checkId, url, { state: 'pending', error: null, check: null, jsonLd: null }); // eslint-disable-line no-await-in-loop
+  return { run: () => runCheck(checkId, urls, d) };
 }
 
 export async function loadCheck({ checkId, projectId }, deps = {}) {
@@ -280,7 +302,7 @@ export async function describeCheck(check, { refreshSite = false } = {}, deps = 
     const live = running ? p : { ...p, fixState: null, state: ['pending', 'checking'].includes(p.state) ? 'failed' : p.state };
     const message = (plan?.results || []).map((r) => r.message).find(Boolean) || plan?.pageStatusReason || null;
     return {
-      url: p.url, state: live.state, error: p.error || (live.state === 'failed' ? { code: 'INTERRUPTED', message: 'This check was interrupted. Start it again.' } : null),
+      url: p.url, state: live.state, blocked: !running && isBlocked(p), error: p.error || (live.state === 'failed' ? { code: 'INTERRUPTED', message: 'This check was interrupted. Start it again.' } : null),
       check: p.check || null,
       jsonLd: block ? p.jsonLd || null : null,
       taskId: p.taskId ? String(p.taskId) : null,
@@ -302,8 +324,9 @@ export async function describeCheck(check, { refreshSite = false } = {}, deps = 
     site: { state: site.state, ready: !block, title: block?.title || null, message: block?.message || null, action: block?.action || null },
     job: { kind: check.job?.kind || null, running, done: check.job?.done || 0, total: check.job?.total || 0 },
     editableTypes: EDITABLE_PAGE_TYPES,
+    problem: pages.some((p) => p.blocked) ? { message: SERVICE_MESSAGE, pages: pages.filter((p) => p.blocked).length } : null,
     pages,
   };
 }
 
-export default { startCheck, startPreviews, startApply, loadCheck, describeCheck, checkOf, affectedUrls, outcomeOf };
+export default { startCheck, retryCheck, startPreviews, startApply, loadCheck, describeCheck, checkOf, affectedUrls, outcomeOf };

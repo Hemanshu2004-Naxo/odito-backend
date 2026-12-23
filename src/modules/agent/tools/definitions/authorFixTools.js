@@ -211,14 +211,14 @@ export function createAuthorFixTools(deps = {}) {
       const VERDICTS = { fix: 'ready to fix', correct: 'already correct', manual: 'manual', needs_review: 'needs review' };
       const stateOf = (p) => (p.outcome && !['ready', 'skipped'].includes(p.outcome) ? p.outcome : p.state === 'failed' ? 'could not be read' : VERDICTS[p.check?.verdict] || 'being checked');
       const counts = {};
-      const lines = view.pages.map((p) => {
+      const lines = view.pages.filter((p) => !p.blocked).map((p) => {
         const s = stateOf(p);
         counts[s] = (counts[s] || 0) + 1;
         const c = p.check;
         return `${p.url}: ${s}${c ? `; ${c.label}; has ${c.currentTypes.join(' + ') || 'none'}; needs ${c.recommended.join(' + ')}; ${c.confidence} confidence${c.note ? `; ${c.note}` : ''}` : ''}${p.fixError ? `; ${p.fixError.message}` : ''}`;
       });
       return {
-        pages: clip(lines.join(' | '), 9000), summary: `${view.pages.length} pages: ${Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(', ')}`,
+        pages: clip(lines.join(' | '), 9000), summary: `${view.pages.length} pages: ${[...Object.entries(counts).map(([k, n]) => `${n} ${k}`), ...(view.problem ? [`${view.problem.pages} not checked. ${view.problem.message} The card has a "Try again" button.`] : [])].join(', ')}`,
         still_checking: view.job.running, site_ready: view.site.ready, site_message: view.site.message,
       };
     },

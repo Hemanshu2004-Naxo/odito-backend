@@ -4,7 +4,7 @@
  * always loaded with that project id.
  *
  *   GET  /:checkId            the card (?refresh=1 reads the plugin state again)
- *   POST /:checkId/restart    reads every page live again (a new check of the same pages) -> { checkId }
+ *   POST /:checkId/restart    "Try again": reads the pages that could not be checked once more -> the card
  *   POST /:checkId/preview    { urls?, types? }  -> before/after for these pages
  *   POST /:checkId/apply      { pages: [{ url, planId, fingerprint }] } the versions the owner approved
  */
@@ -33,10 +33,9 @@ export const getSchemaTypeCheckHandler = handler('get', async (req, res) => (
 ));
 
 export const restartSchemaTypeCheckHandler = handler('restart', async (req, res) => {
-  const old = await service.loadCheck(idsOf(req));
-  const { check, run } = await service.startCheck({ projectId: req.projectId, userId: userOf(req), pageUrls: old.pages.map((p) => p.url) });
+  const { run } = await service.retryCheck(idsOf(req));
   background(run, 'check');
-  return res.status(202).json({ success: true, data: { checkId: String(check._id) } });
+  return res.status(202).json({ success: true, data: await view(req) });
 });
 
 export const previewSchemaTypesHandler = handler('preview', async (req, res) => {
