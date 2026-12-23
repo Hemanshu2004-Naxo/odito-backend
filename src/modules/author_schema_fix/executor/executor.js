@@ -23,6 +23,7 @@ import { idempotencyKey, claimFixRecord, classifyWriteError } from '../../extern
 import { typesOf, isArticleNode, nodeById } from '../../schema-evidence/schemaGraph.js';
 import AuthorPersonLedger from '../model/AuthorPersonLedger.js';
 import { unitsFor, inverseHeadingOps } from './units.js';
+import { decodeText } from '../rules/serviceNode.js';
 
 export const FIX_TYPE = 'author_schema_fix';
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -244,6 +245,12 @@ export function verifyUnits(units, facts) {
       for (const op of unit.ops) {
         if (op.op === 'jsonld.set_type') add(`${op.node_id} @type`, op.to, (() => { const t = typesOf(nodeById(graph, op.node_id)); return t.length === 1 ? t[0] : t; })());
         else if (op.op === 'jsonld.remove_node') add(`${op.node_id} removed`, true, !nodeById(graph, op.node_id));
+        else if (op.op === 'jsonld.service_node') {
+          const node = nodeById(graph, op.node_id);
+          add('Service items on the page', 1, graph.filter((n) => typesOf(n).includes('Service')).length);
+          for (const [k, v] of Object.entries(op.fields)) add(`service.${k}`, decodeText(v), node ? decodeText(node[k]) : undefined);
+          add('page item main entity', { '@id': op.node_id }, nodeById(graph, op.page_node_id)?.mainEntity);
+        }
         else {
           const node = articleTarget(graph, op);
           for (const [k, v] of Object.entries(op.fields)) add(`article.${k}`, v, node ? node[k] : undefined);
@@ -291,6 +298,12 @@ export function verifyRollback(units, facts, { restoredFields = [] } = {}) {
         } else if (op.op === 'jsonld.remove_node') {
           const back = Boolean(nodeById(graph, op.node_id));
           add(`${op.node_id} back`, true, back, back);
+        } else if (op.op === 'jsonld.service_node') {
+          const node = nodeById(graph, op.node_id);
+          if (op.create) add(`${op.node_id} removed`, true, !node, !node);
+          else for (const [k, v] of Object.entries(op.fields)) add(`service.${k}`, `not ${short(v)}`, node ? node[k] : undefined, !(node && sameJson(decodeText(node[k]), decodeText(v))));
+          // a link that was there before is not Odito's to remove: only checked when Odito's own node is gone
+          if (op.create) { const m = nodeById(graph, op.page_node_id)?.mainEntity; add('page item main entity', `not ${op.node_id}`, m, m?.['@id'] !== op.node_id); }
         } else {
           const node = articleTarget(graph, op);
           for (const [k, v] of Object.entries(op.fields)) add(`article.${k}`, `not ${short(v)}`, node ? node[k] : undefined, !(node && sameJson(node[k], v)));

@@ -48,7 +48,7 @@ export function summarizePlan(plan) {
       manual_steps: clip(ops.filter((o) => o.op === 'manual.instruction').slice(0, 3).map((o) => o.text).join(' | '), 900),
       offers_author_box: ops.some((o) => o.op === 'author_box.enable_offer'),
       heading_changes: ops.filter((o) => ['heading.retag', 'builder.heading_level'].includes(o.op)).length,
-      schema_changes: clip(ops.filter((o) => ['jsonld.set_type', 'jsonld.remove_node', 'schema_evidence.update'].includes(o.op))
+      schema_changes: clip(ops.filter((o) => ['jsonld.set_type', 'jsonld.remove_node', 'jsonld.service_node', 'schema_evidence.update'].includes(o.op))
         .map((o) => o.reason || o.op).join(' | '), 600),
     };
   });
@@ -188,7 +188,7 @@ export function createAuthorFixTools(deps = {}) {
 
   const schemaCheck = {
     name: 'author_fix_schema_check',
-    description: 'Reads the schema type check of this chat: every affected page, what kind of page it is, the schema type it has, the type it needs, and whether it is ready to fix, already correct, manual or needs review, plus what was fixed, undone or failed. The server does the check and it waits for it. The owner already sees the full table with buttons (generate, before/after, apply, undo) under your answer: never repeat the table or list every page. Answer in at most 3 short sentences: how many pages need a change and which kinds, what needs the owner (needs review, manual, or site_message when the plugin cannot apply fixes), and that they choose in the table. Never say search engines penalise this. Give manual steps only when the owner asks or the page is manual. It never changes anything.',
+    description: 'Reads the schema type check of this chat: every checked page, what kind of page it is, the schema type it has, the type it needs, and whether it is ready to fix, already correct, manual or needs review, plus what was fixed, undone or failed. The server does the check and it waits for it. The owner already sees the full table with buttons (generate, before/after, apply, undo) under your answer: never repeat the table or list every page. Every page that needs a change also has ready schema with paste steps in the card, so never say Odito cannot help with a page. Answer in at most 3 short sentences: how many pages were checked, how many need a change and which kinds, what needs the owner (their OK, an answer, a plugin update, or site_message), and that they can apply it in the card or copy the ready schema from it. Never write schema code yourself. Never say search engines penalise this. It never changes anything.',
     kind: 'read',
     risk: 'low',
     requires: [],
@@ -208,18 +208,19 @@ export function createAuthorFixTools(deps = {}) {
           await new Promise((r) => { setTimeout(r, d.pollMs).unref?.(); }); // eslint-disable-line no-await-in-loop
         }
       } catch (error) { throw asRefusal(error); }
-      const VERDICTS = { fix: 'ready to fix', correct: 'already correct', manual: 'manual', needs_review: 'needs review' };
-      const stateOf = (p) => (p.outcome && !['ready', 'skipped'].includes(p.outcome) ? p.outcome : p.state === 'failed' ? 'could not be read' : VERDICTS[p.check?.verdict] || 'being checked');
+      const VERDICTS = { fix: 'ready to fix', correct: 'already correct', manual: 'ready schema to copy and paste', needs_review: 'needs the owner\'s OK first', needs_answer: 'needs the owner\'s answer in the card (which service this page is about)' };
+      const stateOf = (p) => (p.outcome && !['ready', 'skipped'].includes(p.outcome) ? p.outcome : p.needsUpdate ? 'needs an Odito plugin update first' : p.state === 'failed' ? 'could not be read' : VERDICTS[p.check?.verdict] || 'being checked');
       const counts = {};
-      const lines = view.pages.filter((p) => !p.blocked).map((p) => {
+      const lines = view.pages.filter((p) => !p.blocked).flatMap((p) => {
         const s = stateOf(p);
         counts[s] = (counts[s] || 0) + 1;
         const c = p.check;
+        if (c?.verdict === 'correct' && !p.outcome) return []; // counted in the summary
         return `${p.url}: ${s}${c ? `; ${c.label}; has ${c.currentTypes.join(' + ') || 'none'}; needs ${c.recommended.join(' + ')}; ${c.confidence} confidence${c.note ? `; ${c.note}` : ''}` : ''}${p.fixError ? `; ${p.fixError.message}` : ''}`;
       });
       return {
         pages: clip(lines.join(' | '), 9000), summary: `${view.pages.length} pages: ${[...Object.entries(counts).map(([k, n]) => `${n} ${k}`), ...(view.problem ? [`${view.problem.pages} not checked. ${view.problem.message} The card has a "Try again" button.`] : [])].join(', ')}`,
-        still_checking: view.job.running, site_ready: view.site.ready, site_message: view.site.message,
+        still_checking: view.job.running, site_ready: view.site.ready, site_message: view.site.message || view.update?.message || null,
       };
     },
   };

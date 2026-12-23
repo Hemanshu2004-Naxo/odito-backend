@@ -127,6 +127,7 @@ export function mergeFacts({ wordpress, rendered, gravatar = {} }) {
       signals: rendered?.signals || null,
       // python shared/page_schema_type.py on the live page: what it is and which schema types contradict that
       page_type: rendered?.page_type || null,
+      service: rendered?.service || null, // python shared/service_facts.py, service pages only
       schema_sources: Array.isArray(rendered?.schema_sources) ? rendered.schema_sources : [],
     },
   };

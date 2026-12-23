@@ -38,7 +38,7 @@ export function previewOfChange(change) {
 }
 
 const HEADING_OPS = new Set(['heading.retag', 'builder.heading_level']);
-const SCHEMA_OPS = new Set(['jsonld.set_type', 'jsonld.remove_node', 'schema_evidence.update']);
+const SCHEMA_OPS = new Set(['jsonld.set_type', 'jsonld.remove_node', 'jsonld.service_node', 'schema_evidence.update']);
 
 /** An author & schema plan (describePlan output): every write it would make. */
 export function previewOfPlan(plan) {

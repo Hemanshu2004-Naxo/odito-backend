@@ -18,7 +18,7 @@
  * Read-only. v1 scope: Rank Math, Yoast or no SEO plugin x the block editor, Classic or Divi.
  */
 import mongoose from 'mongoose';
-import { MANUAL_TEXT } from '../rules/pageType.js';
+import { MANUAL_TEXT, SERVICE_UPDATE_TEXT, supportsServiceNode } from '../rules/pageType.js';
 import { MIN_FIX_PLUGIN_VERSION } from '../../external_integration/service/seoBridgeVersion.js';
 import { V1_SEO_PLUGINS } from '../collector/pageFactsCollector.js';
 import { BRIDGE_CAPABILITY_MIN_VERSIONS, isVersionAtLeast } from '../../external_integration/service/seoBridgeVersion.js';
@@ -63,11 +63,16 @@ export function pageVerdict(url, builder) {
   return { url, builder, supported, reason: supported ? null : `Built with ${BUILDER_LABELS[builder] || builder}: Odito fixes pages made with the block editor, the Classic editor or Divi.` };
 }
 
-/** Schema type issue: pages the plugin cannot change yet say so in the list. The live check in the chat decides. Pure. */
-export function schemaTypePage(page, row) {
-  if (!page.supported) return page;
-  const code = row?.manualReason || (row?.pageType === 'service' ? 'needs_service' : row?.pageType === 'product' ? 'needs_product' : null);
-  return code && MANUAL_TEXT[code] ? { ...page, supported: false, reason: MANUAL_TEXT[code] } : page;
+/**
+ * Schema type issue: "Fix with AI" works on every page. `paste` = the plugin cannot write it, so the chat gives ready schema
+ * to paste instead. The live check in the chat decides. Pure.
+ */
+export function schemaTypePage(page, row, site = null) {
+  if (!page.supported) return { ...page, supported: true, paste: true };
+  // service pages need a newer plugin than the other pages
+  if (!row?.manualReason && row?.pageType === 'service' && !supportsServiceNode(site?.bridgeVersion)) return { ...page, supported: false, update: true, reason: SERVICE_UPDATE_TEXT };
+  const code = row?.manualReason || (row?.pageType === 'product' ? 'needs_product' : null);
+  return code && MANUAL_TEXT[code] ? { ...page, paste: true, reason: MANUAL_TEXT[code] } : page;
 }
 
 /**
@@ -109,16 +114,22 @@ export const siteBlock = (site) => (site?.state === 'ready' ? null : { ...(SITE_
 export function issueVerdict(code, site, pages) {
   const totalPages = pages.length;
   const block = siteBlock(site);
+  const schemaType = code === 'invalid_schema_type';
+  const pasteAll = (reason) => ({ who: 'auto', paste: true, autoPages: 0, totalPages, reason, pages: pages.map((p) => ({ ...p, supported: true, paste: true })) });
+  if (block?.who === 'you' && schemaType) return pasteAll('The plugin cannot change schema on this site, so Odito prepares the correct schema for you to paste.');
   if (block) return { who: block.who, autoPages: 0, totalPages, reason: block.message, pages };
+  if (site.seoPlugin === 'none' && schemaType) return pasteAll('With no SEO plugin, the schema comes from your theme or another plugin. Odito prepares the correct schema for you to paste.');
   if (site.seoPlugin === 'none' && NONE_PLUGIN_MANUAL.has(code)) {
     return { who: 'you', autoPages: 0, totalPages, reason: 'With no SEO plugin, the page\'s schema comes from the theme or another plugin, so Odito cannot change it. See the steps.', pages };
   }
-  const autoPages = pages.filter((p) => p.supported).length;
+  const autoPages = pages.filter((p) => p.supported && !p.paste).length;
+  const paste = autoPages === 0 && pages.some((p) => p.paste);
   return {
-    who: autoPages > 0 ? 'auto' : 'you',
+    who: autoPages > 0 ? 'auto' : pages.some((p) => p.update) ? 'update' : paste ? 'auto' : 'you',
+    ...(paste ? { paste } : {}),
     autoPages,
     totalPages,
-    reason: autoPages === totalPages ? null : code === 'invalid_schema_type' ? (pages.find((p) => !p.supported)?.reason || null) : `${totalPages - autoPages} of ${totalPages} page${totalPages === 1 ? '' : 's'} use an editor Odito does not fix in this version.`,
+    reason: autoPages === totalPages ? null : code === 'invalid_schema_type' ? (pages.find((p) => !p.supported || p.paste)?.reason || null) : `${totalPages - autoPages} of ${totalPages} page${totalPages === 1 ? '' : 's'} use an editor Odito does not fix in this version.`,
     pages,
   };
 }
@@ -195,7 +206,7 @@ export async function getAuthorFixEligibility(projectId, deps = {}) {
     const urls = (byCode[code] || []).slice(0, MAX_PAGES_PER_ISSUE);
     if (!urls.length) continue;
     const pages = urls.map((u) => pageVerdict(u, site.state === 'ready' ? builderOf(markers.get(u) || null) : 'unknown'));
-    issues[code] = issueVerdict(code, site, code === 'invalid_schema_type' && site.state === 'ready' ? pages.map((p) => schemaTypePage(p, schemaPages.get(p.url))) : pages);
+    issues[code] = issueVerdict(code, site, code === 'invalid_schema_type' && site.state === 'ready' ? pages.map((p) => schemaTypePage(p, schemaPages.get(p.url), site)) : pages);
   }
   return { site, issues };
 }

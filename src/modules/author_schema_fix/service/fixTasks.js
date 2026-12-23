@@ -47,12 +47,12 @@ export async function resolvePost(connection, task, deps = {}) {
 }
 
 /** -> { plan, run }: the plan in "planning"; run() does the fresh crawl, page facts, engine and validator. */
-export async function startTaskPreview(task, { userId = null, onlyIssue = null, chosenType = null } = {}, deps = {}) {
+export async function startTaskPreview(task, { userId = null, onlyIssue = null, chosenType = null, serviceName = null, confirmed = false } = {}, deps = {}) {
   const service = deps.service || fixPlanService;
   const connection = await resolveTarget(task, deps);
   const post = await resolvePost(connection, task, deps);
   return service.startPreview({
-    projectId: task.projectId, connectionId: connection._id, connection, taskId: task._id, postId: post.postId, pageUrl: task.pageUrl, userId, onlyIssue, chosenType,
+    projectId: task.projectId, connectionId: connection._id, connection, taskId: task._id, postId: post.postId, pageUrl: task.pageUrl, userId, onlyIssue, chosenType, serviceName, confirmed,
   });
 }
 

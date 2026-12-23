@@ -1,4 +1,5 @@
 import { test, describe } from 'node:test';
+import { validatePlan } from '../validator.js';
 import assert from 'node:assert/strict';
 import { runEngine, RULE_ORDER } from './engine.js';
 import { planHeadingHierarchy, planMultipleH1, shiftLevels, headingKey } from './headings.js';
@@ -207,15 +208,75 @@ describe('page type (A)', () => {
     assert.deepEqual(r.ops.filter((o) => o.op === 'jsonld.set_type').map((o) => [o.node_id, o.from, o.to]), [[`${U}#webpage`, ['WebPage'], 'ContactPage']]);
     assert.deepEqual([...new Set(r.ops.map((o) => o.op))].sort(), ['jsonld.remove_node', 'jsonld.set_type']);
   });
-  test('service page: nothing is written until the plugin can add a Service item (never half a fix)', () => {
-    const r = plan(as(serviceFacts(), { type: 'service', recommended: ['WebPage', 'Service'], wrong_types: ['Product'] }));
-    assert.deepEqual([r.status, r.ops.map((o) => [o.op, o.code])], ['manual_required', [['manual.instruction', 'needs_service']]]);
+  const SERVICE = { name: 'Technical SEO Services', service_type: 'Technical SEO', description: 'We fix the technical problems that keep pages out of search results.', area_served: [], question: null };
+  const servicePage = (service = SERVICE, version = '1.14.0') => {
+    const f = as(serviceFacts(), { type: 'service', recommended: ['WebPage', 'Service'], wrong_types: ['Product'] });
+    Object.assign(f, { bridge_version: version });
+    f.rendered.service = service;
+    return f;
+  };
+  test('service page: the wrong node goes and one linked Service comes, in one issue', () => {
+    const f = servicePage();
+    const r = plan(f);
+    assert.deepEqual([r.status, r.ops.map((o) => o.op)], ['auto_fix', ['jsonld.remove_node', 'jsonld.service_node']]);
+    const op = r.ops[1];
+    assert.deepEqual([op.node_id, op.page_node_id, op.create, Object.keys(op.fields)], [`${U}#service`, `${U}#webpage`, true, ['name', 'description', 'url', 'serviceType', 'provider']]);
+    const checkedPlan = validatePlan(f, { issues: [{ key: 'invalid_schema_type', ...r }] }).issues[0];
+    assert.deepEqual([checkedPlan.status, checkedPlan.validation.problems], ['auto_fix', []]);
+  });
+  test('service page: a value that is not on the page, or a field outside the list, fails the safety check', () => {
+    for (const change of [(o) => { o.fields.name = 'Made up'; }, (o) => { o.fields.areaServed = 'Paris'; o.sources.areaServed = 'page.service.area_served'; }, (o) => { o.fields.offers = '10'; }, (o) => { o.fields.provider = { '@id': 'https://other.test/#org' }; }]) {
+      const f = servicePage();
+      const r = plan(f);
+      change(r.ops[1]);
+      assert.equal(validatePlan(f, { issues: [{ key: 'invalid_schema_type', ...r }] }).issues[0].status, 'manual_required');
+    }
+  });
+  test('service page: an older plugin gets nothing at all, only "update the plugin"', () => {
+    for (const v of ['1.13.0', null]) {
+      const r = plan(servicePage(SERVICE, v));
+      assert.deepEqual([r.status, r.ops.map((o) => o.code)], ['manual_required', ['plugin_update_required']]);
+      assert.match(r.ops[0].text, /2\.2\.0/);
+    }
+  });
+  test('service page: an unclear service is asked, the owner\'s own name is used when given', () => {
+    const unclear = { ...SERVICE, question: 'name' };
+    assert.equal(plan(servicePage(unclear)).ops[0].code, 'service_name_unclear');
+    assert.equal(plan(servicePage(null)).ops[0].code, 'service_facts_missing');
+    const f = servicePage(unclear);
+    const r = plan(f, { service_name: 'Local SEO Services' });
+    assert.deepEqual([r.ops[1].fields.name, r.ops[1].fields.serviceType, r.ops[1].sources.name], ['Local SEO Services', 'Local SEO', 'owner.service_name']);
+    assert.equal(validatePlan(f, { issues: [{ key: 'invalid_schema_type', ...r }] }).issues[0].status, 'auto_fix');
+    assert.equal(plan(f, { service_name: '<script>x' }).ops[0].code, 'service_name_unclear');
+  });
+  test('service page: an existing Service is completed; when none can be added, the wrong type still goes and the owner is told', () => {
+    const mine = { '@type': 'Service', '@id': `${U}#schema-1`, name: 'My name' };
+    const one = servicePage();
+    one.rendered.graph.push(mine);
+    const op = plan(one).ops[1];
+    assert.deepEqual([op.node_id, op.create, op.fields.name], [`${U}#schema-1`, false, undefined]);
+    const two = servicePage();
+    two.rendered.graph.push(mine, { ...mine, '@id': `${U}#schema-2` });
+    const onlyRemoval = (f, says) => { const r = plan(f); assert.deepEqual([r.status, r.ops.map((o) => o.op)], ['auto_fix', ['jsonld.remove_node']]); assert.match(r.reasons.join(' '), says); };
+    onlyRemoval(two, /more than one Service/);
+    onlyRemoval(servicePage({ ...SERVICE, description: null }), /no clear description/);
+    onlyRemoval(servicePage({ ...SERVICE, description: null }, '1.13.0'), /no clear description/); // needs no newer plugin
+    const taken = servicePage();
+    taken.rendered.graph.find((n) => n['@id'] === `${U}#webpage`).mainEntity = [{ '@type': 'Question' }];
+    onlyRemoval(taken, /other main content/);
   });
   test('needs review, blog list, shop, and a missing analyzer answer are never written, even with a chosen type', () => {
     for (const [pt, code] of [[{ ...legal, type: 'service', needs_review: true }, 'needs_review'], [{ ...legal, type: 'collection', manual_reason: 'blog_index' }, 'blog_index'], [{ ...legal, type: 'collection', manual_reason: 'shop_page' }, 'shop_page'], [{ type: null }, 'analyzer_outdated']]) {
       const r = plan(as(serviceFacts(), pt), { chosen_type: 'AboutPage' });
       assert.deepEqual([r.status, r.ops[0].code], ['manual_required', code]);
     }
+  });
+  test('needs review: prepared only when the owner confirmed it', () => {
+    const f = as(serviceFacts(), { ...legal, type: 'generic', needs_review: true });
+    const r = plan(f, { owner_confirmed: true });
+    assert.deepEqual([r.status, r.ops[0].op], ['auto_fix', 'jsonld.remove_node']);
+    assert.equal(validatePlan(f, { issues: [{ key: 'invalid_schema_type', ...r }] }).issues[0].status, 'auto_fix');
+    assert.equal(plan(f, { owner_confirmed: 'yes' }).status, 'manual_required');
   });
   test('the owner can pick another page type; anything outside the list is ignored', () => {
     assert.equal(plan(as(serviceFacts(), legal), { chosen_type: 'CollectionPage' }).ops.at(-1).to, 'CollectionPage');
@@ -452,7 +513,7 @@ describe('engine contract', () => {
   test('a malformed op is dropped and the issue falls back to manual', () => {
     assert.ok(opProblems({ op: 'jsonld.set_type', node_id: 'x', from: ['A'], to: 'not a type' }).length);
     assert.ok(opProblems({ op: 'schema_evidence.update', entity: 'person', node_id: 'x', fields: { name: 'A' }, sources: { name: 's' } }).some((p) => /author_user_id/.test(p)));
-    assert.equal(OP_TYPES.length, 8);
+    assert.equal(OP_TYPES.length, 9);
   });
 });
 

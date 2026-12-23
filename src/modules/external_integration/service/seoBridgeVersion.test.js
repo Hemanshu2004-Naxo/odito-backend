@@ -145,6 +145,7 @@ describe('the real odito-seo-bridge source — one authoritative version', () =>
       breadcrumb_output: /breadcrumb_output/i,
       organization_kind: /organization_kind/i,
       heading_html_block: /heading_html_block/i,
+      service_node: /service_node/i,
     };
     assert.deepEqual(Object.keys(keywords).sort(), Object.keys(BRIDGE_CAPABILITY_MIN_VERSIONS).sort());
 

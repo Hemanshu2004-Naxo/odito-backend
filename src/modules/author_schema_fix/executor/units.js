@@ -3,7 +3,7 @@
  * run: Person fields per author, then schema overrides of the post, then heading levels. Persons go first so an
  * Article written in the same issue never points at a Person node that is not there yet (rollback runs in reverse).
  *
- *   schema    PUT /schema-overrides/{post}          jsonld.set_type, jsonld.remove_node, schema_evidence.update (article)
+ *   schema    PUT /schema-overrides/{post}          jsonld.set_type, jsonld.remove_node, jsonld.service_node, schema_evidence.update (article)
  *   person    PUT /person-overrides/{post}/{user}   schema_evidence.update (person), one unit per author
  *   headings  PUT /content-headings/{post}          heading.retag (gutenberg / classic), builder.heading_level (divi)
  *
@@ -14,6 +14,7 @@ const HEADING_OPS = new Set(['heading.retag', 'builder.heading_level']);
 function schemaOpForBridge(op) {
   if (op.op === 'jsonld.set_type') return { op: op.op, node_id: op.node_id, from: op.from, to: op.to };
   if (op.op === 'jsonld.remove_node') return { op: op.op, node_id: op.node_id, types: op.types };
+  if (op.op === 'jsonld.service_node') return { op: op.op, node_id: op.node_id, page_node_id: op.page_node_id, create: Boolean(op.create), fields: op.fields };
   return { op: op.op, entity: 'article', node_id: op.node_id, match: op.match === 'article_type' ? 'article_type' : 'id', create: Boolean(op.create), fields: op.fields };
 }
 
@@ -38,7 +39,7 @@ export function unitsFor(issue) {
   }
   units.push(...byAuthor.values());
 
-  const schema = ops.filter((o) => o.op === 'jsonld.set_type' || o.op === 'jsonld.remove_node' || (o.op === 'schema_evidence.update' && o.entity === 'article'));
+  const schema = ops.filter((o) => o.op === 'jsonld.set_type' || o.op === 'jsonld.remove_node' || o.op === 'jsonld.service_node' || (o.op === 'schema_evidence.update' && o.entity === 'article'));
   if (schema.length) units.push({ kind: 'schema', issueKey: issue.key, ops: schema.map(schemaOpForBridge) });
 
   const headings = ops.filter((o) => HEADING_OPS.has(o.op));

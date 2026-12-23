@@ -74,7 +74,7 @@ export async function startAuthorFixHandoff({ projectId, userId, planId = null, 
     throw new AuthorFixHandoffError(409, code, verdict.reason || 'Odito cannot fix this issue automatically on this site.');
   }
   const wantedSet = wanted?.length ? new Set(wanted.map(norm)) : null;
-  const supported = verdict.pages.filter((p) => p.supported && (!wantedSet || wantedSet.has(norm(p.url))));
+  const supported = verdict.pages.filter((p) => p.supported && !p.paste && (!wantedSet || wantedSet.has(norm(p.url))));
   if (!supported.length) throw new AuthorFixHandoffError(409, 'NOT_AUTO_FIXABLE', 'None of these pages can be fixed automatically. Open the issue to see the steps.');
 
   const chosen = supported.slice(0, MAX_HANDOFF_PAGES);
@@ -107,7 +107,7 @@ async function startSchemaTypeHandoff({ projectId, userId, planId, pageUrls }, d
   const total = check.pages.length;
   const { runId } = await runner.startRun({
     projectId, userId, planId,
-    task: { kind: 'custom', text: `Check the schema type of ${total === 1 ? 'the page' : `all ${total} pages`} where it doesn't match the page, and tell me what each one needs. Don't change anything yet: I choose and approve in the table below.` },
+    task: { kind: 'custom', text: `Check the schema type of ${total === 1 ? 'this page' : `all ${total} pages`} on my website, and tell me which ones need a change. Don't change anything yet: I choose and approve in the table below.` },
     authorFix: { issueCode: 'invalid_schema_type', checkId: String(check._id), pages: [] },
   });
   Promise.resolve().then(run).catch((e) => console.error(`[SCHEMA-TYPE] check crashed: ${e?.message}`));

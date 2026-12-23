@@ -18,10 +18,16 @@ const pageSchema = new mongoose.Schema({
   error: { type: new mongoose.Schema(err, { _id: false }), default: null },
   // what the live page is and needs (planSchemaType + python page_schema_type); fixed wording only, never page text
   check: { type: mongoose.Schema.Types.Mixed, default: null },
-  // the recommended JSON-LD as text, for copying when the plugin cannot apply it
+  // the recommended schema as a ready script block, and the steps to add it by hand (rules/pasteSchema.js)
   jsonLd: { type: String, default: null },
+  pasteSteps: { type: [String], default: [] },
   taskId: { type: mongoose.Schema.Types.ObjectId, default: null },
   chosenType: { type: String, default: null },
+  // service pages whose service is unclear: what the page's heading says (shown next to the question) and the owner's answer
+  serviceHint: { type: String, default: null },
+  serviceName: { type: String, default: null },
+  // the owner chose to prepare a page marked "needs review"
+  confirmed: { type: Boolean, default: false },
   fixState: { type: String, enum: [null, 'queued', 'previewing', 'applying'], default: null },
   fixError: { type: new mongoose.Schema(err, { _id: false }), default: null },
   recheck: { type: String, default: null }, // started | skipped (pluginFixRecheck)

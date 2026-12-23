@@ -1,11 +1,12 @@
 /**
- * The 8 typed operations the Author & Schema Auto-Fix rule engine may emit. Nothing else is ever
+ * The 9 typed operations the Author & Schema Auto-Fix rule engine may emit. Nothing else is ever
  * executed: Step 3's validator rejects any op that is not one of these shapes, and Step 4's executor
  * maps each to an adapter. Every value in an op must trace back to page facts or Odito author meta
  * (`sources` says where each field value came from).
  *
  *   jsonld.set_type        change the @type of one page-level node (Odito override, render time)
  *   jsonld.remove_node     drop one page-level node from the SEO plugin's graph (Odito override)
+ *   jsonld.service_node    add (or complete) the page's one Service node and link the page node to it (rules/serviceNode.js)
  *   schema_evidence.update add or correct fields on the Article or an author's Person node
  *   heading.retag          change one stored heading level (Gutenberg block attr + tag / classic exact match)
  *   builder.heading_level  change one heading level inside a page builder module (Divi)
@@ -14,8 +15,10 @@
  *   manual.instruction     something Odito will not change; tells the owner what to do
  */
 
+import { SERVICE_FIELDS } from './serviceNode.js';
+
 export const OP_TYPES = Object.freeze([
-  'jsonld.set_type', 'jsonld.remove_node', 'schema_evidence.update', 'heading.retag',
+  'jsonld.set_type', 'jsonld.remove_node', 'jsonld.service_node', 'schema_evidence.update', 'heading.retag',
   'builder.heading_level', 'author_meta.request', 'author_box.enable_offer', 'manual.instruction',
 ]);
 
@@ -23,7 +26,7 @@ export const OP_TYPES = Object.freeze([
 export const EXECUTABLE_STATUSES = Object.freeze(new Set(['auto_fix', 'approval_required']));
 
 /** Ops that change the site when applied (the others only ask or inform). */
-export const WRITE_OPS = Object.freeze(new Set(['jsonld.set_type', 'jsonld.remove_node', 'schema_evidence.update', 'heading.retag', 'builder.heading_level']));
+export const WRITE_OPS = Object.freeze(new Set(['jsonld.set_type', 'jsonld.remove_node', 'jsonld.service_node', 'schema_evidence.update', 'heading.retag', 'builder.heading_level']));
 
 export const AUTHOR_META_FIELDS = Object.freeze(['display_name', 'bio', 'job_title', 'knows_about', 'same_as', 'works_for_site', 'avatar']);
 export const PERSON_FIELDS = Object.freeze(['name', 'url', 'description', 'image', 'jobTitle', 'knowsAbout', 'sameAs', 'worksFor']);
@@ -51,6 +54,11 @@ export function opProblems(op) {
     case 'jsonld.remove_node':
       if (!isStr(op.node_id)) p.push('node_id required');
       if (!Array.isArray(op.types) || !op.types.length) p.push('types required');
+      break;
+    case 'jsonld.service_node':
+      if (!isStr(op.node_id) || !isStr(op.page_node_id)) p.push('node_id and page_node_id required');
+      if (!isObj(op.fields) || (op.create && !['name', 'description', 'url', 'provider'].every((k) => op.fields[k]))) p.push('name, description, url and provider required');
+      for (const k of Object.keys(isObj(op.fields) ? op.fields : {})) if (!SERVICE_FIELDS.includes(k)) p.push(`field ${k} not allowed on a Service`);
       break;
     case 'schema_evidence.update': {
       if (!['article', 'person'].includes(op.entity)) p.push('entity must be article or person');

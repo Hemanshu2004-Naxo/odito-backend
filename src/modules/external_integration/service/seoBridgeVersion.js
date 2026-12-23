@@ -47,6 +47,8 @@ export const SEO_BRIDGE_MAIN_FILE = `${SEO_BRIDGE_SLUG}.php`;
  */
 /** First Odito plugin that can hold the permission to apply fixes (signed requests, "Allow Odito to apply fixes"). */
 export const MIN_FIX_PLUGIN_VERSION = '2.0.0';
+/** First Odito plugin with `service_node` (its engine is 1.14.0): what the owner is told to update to for service pages. */
+export const MIN_SERVICE_PLUGIN_VERSION = '2.2.0';
 
 export const BRIDGE_CAPABILITY_MIN_VERSIONS = Object.freeze({
   robots: '1.1.0',
@@ -74,6 +76,8 @@ export const BRIDGE_CAPABILITY_MIN_VERSIONS = Object.freeze({
   // organization.kind (Person / Company) and organization.localSeo (Rank Math's Local SEO module), compare-and-set.
   organization_kind: '1.12.0',
   heading_html_block: '1.13.0',
+  // jsonld.service_node: one Service node linked from WebPage.mainEntity (service pages, Odito plugin 2.2.0).
+  service_node: '1.14.0',
 });
 
 // odito_backend/src/modules/external_integration/service/ -> repo root is 5 levels up.

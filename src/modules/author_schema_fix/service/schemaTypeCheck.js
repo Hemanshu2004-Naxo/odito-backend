@@ -1,7 +1,8 @@
 /**
- * "Schema type doesn't match page" for all affected pages at once (the AI Agent's card):
+ * "Schema type doesn't match page" for all pages at once (the AI Agent's card): the pages the audit flagged AND every other
+ * crawled page, because the audit's stored page type misses some.
  *
- *   startCheck    reads every affected page LIVE and decides what it is (python shared/page_schema_type.py) and what has
+ *   startCheck    reads every page LIVE and decides what it is (python shared/page_schema_type.py) and what has
  *                 to change (rules/pageType.js). Read-only; works without a plugin connection.
  *   retryCheck    reads the pages that could not be checked once more, in the same check ("Try again").
  *   startPreviews makes the normal fix plan (fixPlanService) for the chosen pages, limited to this one issue.
@@ -17,14 +18,18 @@ import fixPlanService, { FixPlanError, jobErrorOf } from './fixPlanService.js';
 import { ensureFixTask, resolveTarget, startTaskPreview } from './fixTasks.js';
 import { getSiteState, siteBlock } from './eligibility.js';
 import { fetchPageStructure, PageStructureError } from '../collector/pageStructureClient.js';
-import { planSchemaType, EDITABLE_PAGE_TYPES } from '../rules/pageType.js';
-import { applySchemaOps } from '../validator.js';
+import { planSchemaType, supportsServiceNode, pageNodeOf, EDITABLE_PAGE_TYPES, SERVICE_UPDATE_TEXT } from '../rules/pageType.js';
+import { cleanServiceName } from '../rules/serviceNode.js';
+import { pasteSchemaOf, pasteStepsOf } from '../rules/pasteSchema.js';
+import { referencedIds } from '../rules/factsHelpers.js';
 import { typesOf } from '../../schema-evidence/schemaGraph.js';
+import { pageUrlKey } from '../../../utils/siteHost.js';
 import { recheckAfterAuthorFix } from '../../external_integration/service/pluginFixRecheck.js';
 
 export const ISSUE_CODE = 'invalid_schema_type';
+/** The card's way back from an edited page type to what Odito recommends (WebPage + Service on a service page). */
+export const RECOMMENDED = 'recommended';
 export const MAX_CHECK_PAGES = 200;
-const JSON_LD_MAX = 30_000;
 const CHECK_CONCURRENCY = 3;
 const SITE_CONCURRENCY = 2; // plan reads go through the customer's WordPress
 
@@ -49,6 +54,7 @@ const withDeps = (deps = {}) => ({
   startPreview: startTaskPreview,
   recheck: recheckAfterAuthorFix,
   affectedUrls,
+  crawledUrls,
   now: () => new Date(),
   log: console,
   ...deps,
@@ -58,6 +64,13 @@ const withDeps = (deps = {}) => ({
 export async function affectedUrls(projectId) {
   const urls = await mongoose.connection.db.collection('seo_page_issues')
     .distinct('page_url', { projectId: { $in: [oid(projectId), String(projectId)] }, issue_code: ISSUE_CODE, status: 'open' });
+  return urls.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u)).sort();
+}
+
+/** Every other page of the latest crawl data that loaded, so a page the audit missed is checked too. */
+export async function crawledUrls(projectId) {
+  const urls = await mongoose.connection.db.collection('seo_page_data')
+    .distinct('url', { projectId: { $in: [oid(projectId), String(projectId)] }, http_status_code: 200 });
   return urls.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u)).sort();
 }
 
@@ -89,20 +102,19 @@ async function claim(d, { checkId, projectId }, kind, total) {
   return claimed;
 }
 
-/** The recommended page JSON-LD from the SEO plugin's own block (never other scripts), ready to paste. */
-function jsonLdOf(graph, ops, sources) {
-  const fromPlugin = new Set(sources.filter((s) => s.id && ['rank_math', 'yoast'].includes(s.source)).map((s) => s.id));
-  const after = applySchemaOps(graph, ops).graph.filter((n) => !fromPlugin.size || fromPlugin.has(n['@id']));
-  const text = JSON.stringify({ '@context': 'https://schema.org', '@graph': after }, null, 2);
-  return text.length <= JSON_LD_MAX ? text : null;
+/** Ready schema + steps for a page that needs a change (whether or not the plugin can make it). */
+function pasteOf({ rendered, graph, pageType, source, needed }) {
+  if (!needed) return { jsonLd: null, pasteSteps: [] };
+  const jsonLd = pasteSchemaOf({ graph, pageNode: pageNodeOf(graph), pageType, url: rendered?.url, title: rendered?.title, h1: rendered?.h1, service: rendered?.service || null });
+  return { jsonLd, pasteSteps: jsonLd ? pasteStepsOf({ wrong: pageType?.wrong_types || [], source, archive: ['blog_index', 'shop_page'].includes(pageType?.manual_reason) }) : [] };
 }
 
-/** One live page -> what the card shows. Page text never leaves this function (only types and fixed wording do). */
+/** One live page -> what the card shows. `check` holds types and fixed wording only, never page text (the agent reads it too). */
 export function checkOf(rendered) {
   const graph = Array.isArray(rendered?.graph) ? rendered.graph : [];
   const sources = Array.isArray(rendered?.schema_sources) ? rendered.schema_sources : [];
   const pageType = rendered?.page_type || null;
-  const plan = planSchemaType({ graph, pageType, sources });
+  const plan = planSchemaType({ graph, pageType, sources, service: rendered?.service || null });
   const wrong = pageType?.wrong_types || [];
   const source = sources.find((s) => (s.types || []).some((t) => wrong.includes(t)))?.source || sources.find((s) => plan.currentTypes.some((t) => (s.types || []).includes(t)))?.source || null;
   return {
@@ -118,16 +130,20 @@ export function checkOf(rendered) {
       keeps: [...new Set(graph.flatMap(typesOf))].filter((t) => !wrong.includes(t) && !plan.currentTypes.includes(t)).slice(0, 20),
       verdict: plan.verdict,
       code: plan.code,
-      note: plan.verdict === 'fix' ? null : plan.reason,
+      note: plan.verdict === 'fix' ? plan.partial : plan.reason,
+      addsService: plan.verdict === 'needs_answer' || plan.ops.some((o) => o.op === 'jsonld.service_node'), // needs a recent plugin
     },
-    jsonLd: plan.verdict === 'fix' ? jsonLdOf(graph, plan.ops, sources) : null,
+    serviceHint: plan.verdict === 'needs_answer' ? cleanServiceName(rendered?.service?.name) : null,
+    ...pasteOf({ rendered, graph, pageType, source, needed: plan.verdict !== 'correct' }),
   };
 }
 
 /** -> { check, run }: the stored check; run() reads the pages and never throws. */
 export async function startCheck({ projectId, userId = null, pageUrls = null }, deps = {}) {
   const d = withDeps(deps);
-  const all = await d.affectedUrls(projectId);
+  const [flagged, crawled] = await Promise.all([d.affectedUrls(projectId), d.crawledUrls(projectId)]);
+  const known = new Set(flagged.map(pageUrlKey));
+  const all = [...flagged, ...crawled.filter((u) => !known.has(pageUrlKey(u)))]; // flagged pages first: the cap never drops them
   const wanted = Array.isArray(pageUrls) && pageUrls.length ? new Set(pageUrls) : null;
   const urls = (wanted ? all.filter((u) => wanted.has(u)) : all).slice(0, MAX_CHECK_PAGES);
   if (!urls.length) throw new FixPlanError('ISSUE_NOT_OPEN', 'This issue is not open on any page in the latest audit.', 404);
@@ -144,8 +160,8 @@ async function runCheck(id, urls, d) {
       await setPage(d, id, url, { state: 'checking' });
       const rendered = await d.fetchPage({ url, bypassCache: true });
       if (!rendered?.page_type) throw new PageStructureError('ANALYZER_OUTDATED', 'The Python worker answered without page_type: it runs a version older than the backend. Deploy and restart it.');
-      const { check, jsonLd } = checkOf(rendered);
-      await setPage(d, id, url, { state: 'checked', check, jsonLd, error: null });
+      const { check, jsonLd, pasteSteps, serviceHint } = checkOf({ url, ...rendered });
+      await setPage(d, id, url, { state: 'checked', check, jsonLd, pasteSteps, serviceHint, error: null });
     } catch (error) {
       const service = SERVICE_CODES.has(error?.code);
       if (service) d.log.error(`[SCHEMA-TYPE] page-type service failed | checkId=${id} | code=${error.code} | ${error.message}`);
@@ -164,7 +180,7 @@ export async function retryCheck({ checkId, projectId }, deps = {}) {
   const urls = (await loadCheck({ checkId, projectId }, deps)).pages.filter(failed).map((p) => p.url);
   if (!urls.length) throw new FixPlanError('NOTHING_TO_RETRY', 'Every page is already checked.');
   await claim(d, { checkId, projectId }, 'check', urls.length); // refuses while a job runs, so "checking" above means interrupted
-  for (const url of urls) await setPage(d, checkId, url, { state: 'pending', error: null, check: null, jsonLd: null }); // eslint-disable-line no-await-in-loop
+  for (const url of urls) await setPage(d, checkId, url, { state: 'pending', error: null, check: null, jsonLd: null, pasteSteps: [], serviceHint: null }); // eslint-disable-line no-await-in-loop
   return { run: () => runCheck(checkId, urls, d) };
 }
 
@@ -175,37 +191,56 @@ export async function loadCheck({ checkId, projectId }, deps = {}) {
   return check;
 }
 
+/** Can Odito prepare this page: it is fixable, or it only needed the owner's service name or OK and has it. */
+const isFixable = (p, name = p.serviceName, confirmed = p.confirmed) => p.state === 'checked'
+  && (p.check?.verdict === 'fix' || (p.check?.verdict === 'needs_answer' && Boolean(name)) || (p.check?.verdict === 'needs_review' && Boolean(confirmed)));
+
 /** Refuses unless the plugin can apply fixes now; the code says which of the separate states it is. */
 async function requireSite(projectId, d) {
   const site = await d.siteState(projectId, { refresh: true });
   const block = siteBlock(site);
   if (block) throw new FixPlanError(block.code, block.message);
+  return site;
 }
 
 /**
  * Builds the before/after for the chosen pages (all fixable ones when `urls` is null). `types` = the owner's edits
- * ({ [url]: page type }). Pages that need review, are manual or already correct are refused, whatever the client sends.
+ * ({ [url]: page type }), `services` = the owner's answer to "which service is this?" ({ [url]: name }). A page that needs review is prepared only when the
+ * owner names it (never with "all"); manual and already correct pages are refused, whatever the client sends.
  */
-export async function startPreviews({ checkId, projectId, userId, urls = null, types = {} }, deps = {}) {
+export async function startPreviews({ checkId, projectId, userId, urls = null, types = {}, services = {} }, deps = {}) {
   const d = withDeps(deps);
   const check = await loadCheck({ checkId, projectId }, deps);
-  const fixable = check.pages.filter((p) => p.state === 'checked' && p.check?.verdict === 'fix');
+  const names = {};
+  for (const [url, value] of Object.entries(services || {})) {
+    const page = check.pages.find((p) => p.url === url);
+    if (page?.check?.verdict !== 'needs_answer') throw new FixPlanError('INVALID_INPUT', 'Odito did not ask for a service name on this page.', 400);
+    names[url] = cleanServiceName(value);
+    if (!names[url]) throw new FixPlanError('INVALID_SERVICE_NAME', 'Enter the name of the service in plain words, up to 90 characters, without prices or links.', 400);
+  }
+  const typeOf = (p) => (types?.[p.url] === RECOMMENDED ? null : types?.[p.url] ?? p.chosenType ?? null);
+  const nameOf = (p) => names[p.url] ?? p.serviceName ?? null;
   const wanted = Array.isArray(urls) ? new Set(urls) : null;
-  const chosen = wanted ? fixable.filter((p) => wanted.has(p.url)) : fixable;
+  const fixable = check.pages.filter((p) => isFixable(p, nameOf(p), Boolean(wanted?.has(p.url))));
+  let chosen = wanted ? fixable.filter((p) => wanted.has(p.url)) : fixable;
   if (!chosen.length || (wanted && chosen.length !== wanted.size)) throw new FixPlanError('PAGE_NOT_FIXABLE', 'Odito can only fix the pages it marked as ready to fix.', 422);
   for (const [url, t] of Object.entries(types || {})) {
-    if (!EDITABLE_PAGE_TYPES.includes(t) || !chosen.some((p) => p.url === url)) throw new FixPlanError('INVALID_TYPE', `Choose one of: ${EDITABLE_PAGE_TYPES.join(', ')}.`, 400);
+    if ((t !== RECOMMENDED && !EDITABLE_PAGE_TYPES.includes(t)) || !chosen.some((p) => p.url === url)) throw new FixPlanError('INVALID_TYPE', `Choose one of: ${EDITABLE_PAGE_TYPES.join(', ')}.`, 400);
   }
-  await requireSite(projectId, d);
+  const site = await requireSite(projectId, d);
+  // Service pages need a newer plugin than the other pages: with an older one they are left out, never half applied.
+  const updateFirst = chosen.filter((p) => needsUpdate(p, site, typeOf(p)));
+  if (updateFirst.length && (wanted || updateFirst.length === chosen.length)) throw new FixPlanError('BRIDGE_UPDATE_REQUIRED', SERVICE_UPDATE_TEXT);
+  chosen = chosen.filter((p) => !updateFirst.includes(p));
   await claim(d, { checkId, projectId }, 'preview', chosen.length);
-  for (const p of chosen) await setPage(d, checkId, p.url, { fixState: 'queued', fixError: null, recheck: null, chosenType: types?.[p.url] ?? p.chosenType ?? null }); // eslint-disable-line no-await-in-loop
+  for (const p of chosen) await setPage(d, checkId, p.url, { fixState: 'queued', fixError: null, recheck: null, chosenType: typeOf(p), serviceName: nameOf(p), confirmed: p.check.verdict === 'needs_review' }); // eslint-disable-line no-await-in-loop
   const run = async () => {
     await pool(chosen, SITE_CONCURRENCY, async (p) => {
       let fixError = null;
       try {
         const task = await d.ensureTask({ projectId, issueCode: ISSUE_CODE, pageUrl: p.url, userId });
         await setPage(d, checkId, p.url, { fixState: 'previewing', taskId: task._id });
-        const { run: runPlan } = await d.startPreview(task, { userId, onlyIssue: ISSUE_CODE, chosenType: types?.[p.url] ?? p.chosenType ?? null });
+        const { run: runPlan } = await d.startPreview(task, { userId, onlyIssue: ISSUE_CODE, chosenType: typeOf(p), serviceName: nameOf(p), confirmed: p.check.verdict === 'needs_review' });
         await runPlan();
       } catch (error) { fixError = pageError(error, 'preview', checkId, d); }
       await setPage(d, checkId, p.url, { fixState: null, fixError }).catch(() => {});
@@ -215,6 +250,9 @@ export async function startPreviews({ checkId, projectId, userId, urls = null, t
   };
   return { run };
 }
+
+/** A page whose fix adds a Service item, on a site whose plugin cannot add one yet. Choosing a plain page type avoids it. */
+const needsUpdate = (p, site, type = p.chosenType) => Boolean(p.check?.addsService) && !type && site?.state === 'ready' && !supportsServiceNode(site.bridgeVersion);
 
 function pageError(error, what, checkId, d) {
   const known = typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]+$/.test(error.code);
@@ -234,7 +272,7 @@ export async function startApply({ checkId, projectId, userId, pages }, deps = {
   const seen = new Set();
   for (const a of pages || []) {
     const p = byUrl.get(a?.url);
-    if (!p?.taskId || p.check?.verdict !== 'fix' || seen.has(a.url)) throw new FixPlanError('PAGE_NOT_FIXABLE', 'Odito can only apply pages that have a preview.', 422);
+    if (!p?.taskId || !isFixable(p) || seen.has(a.url)) throw new FixPlanError('PAGE_NOT_FIXABLE', 'Odito can only apply pages that have a preview.', 422);
     seen.add(a.url);
   }
   if (!seen.size) throw new FixPlanError('NOTHING_TO_APPLY', 'Choose at least one page.', 422);
@@ -285,6 +323,17 @@ export function outcomeOf(page, plan) {
   }
 }
 
+/**
+ * Rank Math prints the author's Person only while something on the page points at it (its own remove_person_entity), so it
+ * disappears together with the Article. Odito does not remove it, but the owner approves what the page will really show.
+ */
+export function sideEffectOf(plan) {
+  if (plan?.seoPlugin !== 'rank_math' || !plan.schema) return null;
+  const [was, now] = [referencedIds(plan.schema.before), referencedIds(plan.schema.after)];
+  return plan.schema.after.some((n) => typesOf(n).includes('Person') && was.has(n['@id']) && !now.has(n['@id']))
+    ? 'Rank Math also stops printing the author item (Person) here, because only the article used it. Undo brings both back.' : null;
+}
+
 export async function describeCheck(check, { refreshSite = false } = {}, deps = {}) {
   const d = withDeps(deps);
   const now = d.now().getTime();
@@ -304,9 +353,11 @@ export async function describeCheck(check, { refreshSite = false } = {}, deps = 
     return {
       url: p.url, state: live.state, blocked: !running && isBlocked(p), error: p.error || (live.state === 'failed' ? { code: 'INTERRUPTED', message: 'This check was interrupted. Start it again.' } : null),
       check: p.check || null,
-      jsonLd: block ? p.jsonLd || null : null,
+      paste: p.jsonLd && outcomeOf(live, plan) !== 'fixed' ? { code: p.jsonLd, steps: p.pasteSteps || [] } : null,
       taskId: p.taskId ? String(p.taskId) : null,
       chosenType: p.chosenType || null,
+      needsUpdate: needsUpdate(p, site),
+      question: p.check?.verdict === 'needs_answer' ? { heading: p.serviceHint || null, answer: p.serviceName || null } : null,
       fixState: live.fixState || null,
       fixError: p.fixError || null,
       recheck: p.recheck || null,
@@ -315,6 +366,7 @@ export async function describeCheck(check, { refreshSite = false } = {}, deps = 
       plan: plan ? {
         id: plan.id, fingerprint: plan.fingerprint, pageStatus: plan.pageStatus, changed: (plan.approval?.reasons || []).includes('plan_changed'),
         nodes: plan.schema?.byIssue?.[ISSUE_CODE] || [],
+        sideEffect: sideEffectOf(plan),
         canUndo: ['applied_verified', 'needs_review'].includes(plan.pageStatus),
       } : null,
     };
@@ -325,8 +377,9 @@ export async function describeCheck(check, { refreshSite = false } = {}, deps = 
     job: { kind: check.job?.kind || null, running, done: check.job?.done || 0, total: check.job?.total || 0 },
     editableTypes: EDITABLE_PAGE_TYPES,
     problem: pages.some((p) => p.blocked) ? { message: SERVICE_MESSAGE, pages: pages.filter((p) => p.blocked).length } : null,
+    update: pages.some((p) => p.needsUpdate) ? { message: SERVICE_UPDATE_TEXT, pages: pages.filter((p) => p.needsUpdate).length } : null,
     pages,
   };
 }
 
-export default { startCheck, retryCheck, startPreviews, startApply, loadCheck, describeCheck, checkOf, affectedUrls, outcomeOf };
+export default { crawledUrls, startCheck, retryCheck, startPreviews, startApply, loadCheck, describeCheck, checkOf, affectedUrls, outcomeOf };

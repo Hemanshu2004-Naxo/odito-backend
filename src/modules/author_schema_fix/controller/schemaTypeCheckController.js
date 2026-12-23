@@ -5,7 +5,7 @@
  *
  *   GET  /:checkId            the card (?refresh=1 reads the plugin state again)
  *   POST /:checkId/restart    "Try again": reads the pages that could not be checked once more -> the card
- *   POST /:checkId/preview    { urls?, types? }  -> before/after for these pages
+ *   POST /:checkId/preview    { urls?, types?, services? }  -> before/after for these pages
  *   POST /:checkId/apply      { pages: [{ url, planId, fingerprint }] } the versions the owner approved
  */
 import service, { MAX_CHECK_PAGES } from '../service/schemaTypeCheck.js';
@@ -39,10 +39,11 @@ export const restartSchemaTypeCheckHandler = handler('restart', async (req, res)
 });
 
 export const previewSchemaTypesHandler = handler('preview', async (req, res) => {
-  const { urls = null, types = {} } = req.body || {};
+  const { urls = null, types = {}, services = {} } = req.body || {};
   if (urls !== null && !(Array.isArray(urls) && urls.length && urls.length <= MAX_CHECK_PAGES && urls.every(isUrl))) return fail(res, 400, 'INVALID_INPUT', 'urls must list the pages to prepare.');
   if (!types || typeof types !== 'object' || Array.isArray(types)) return fail(res, 400, 'INVALID_INPUT', 'types must map a page to its page type.');
-  const { run } = await service.startPreviews({ ...idsOf(req), userId: userOf(req), urls, types });
+  if (!services || typeof services !== 'object' || Array.isArray(services)) return fail(res, 400, 'INVALID_INPUT', 'services must map a page to the name of its service.');
+  const { run } = await service.startPreviews({ ...idsOf(req), userId: userOf(req), urls, types, services });
   background(run, 'preview');
   return res.status(202).json({ success: true, data: await view(req) });
 });

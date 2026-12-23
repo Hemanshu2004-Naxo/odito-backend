@@ -73,6 +73,8 @@ function manualStepFor(op, limit) {
       return `In ${limit.seo}, change the page's schema type from ${[].concat(op.from || []).join(' / ') || 'its current type'} to ${op.to}.`;
     case 'jsonld.remove_node':
       return `In ${limit.seo}, remove the extra ${[].concat(op.type || op.types || 'schema').join(' / ')} block from this page.`;
+    case 'jsonld.service_node':
+      return `In ${limit.seo}, add a Service schema with the name and description of the service on this page.`;
     case 'author_meta.request':
       return `In WordPress, open Users → Profile for the author and fill in: ${listOf((op.fields || []).map((f) => ({ display_name: 'a real name', bio: 'a short bio', avatar: 'a photo', job_title: 'a job title', knows_about: 'topics', same_as: 'profile links', works_for_site: 'whether they work for your business' }[f] || f)))}.`;
     case 'author_box.enable_offer':

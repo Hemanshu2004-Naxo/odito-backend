@@ -53,7 +53,7 @@ export class FixPlanError extends Error {
 
 const EXECUTABLE = EXECUTABLE_STATUSES;
 const PRE_APPLY_STATUSES = new Set(['previewed', 'awaiting_approval', 'approved']);
-const SCHEMA_WRITE_OPS = new Set(['jsonld.set_type', 'jsonld.remove_node', 'schema_evidence.update']);
+const SCHEMA_WRITE_OPS = new Set(['jsonld.set_type', 'jsonld.remove_node', 'jsonld.service_node', 'schema_evidence.update']);
 const writesOf = (issue) => (issue.ops || []).filter((o) => WRITE_OPS.has(o.op));
 const isDuplicateKey = (e) => e?.code === 11000;
 const busy = () => new FixPlanError('FIX_BUSY', 'Odito is already working on this page (a preview, fix, check or rollback is running). Wait for it to finish.');
@@ -209,7 +209,10 @@ export function schemaPreviewOf(plan) {
     const ops = (issue.ops || []).filter((o) => SCHEMA_WRITE_OPS.has(o.op));
     if (!ops.length) continue;
     after = applySchemaOps(after, ops).graph;
-    for (const op of ops) touched.push({ issueKey: issue.key, nodeId: nodeKey(before, op) || op.node_id });
+    for (const op of ops) {
+      touched.push({ issueKey: issue.key, nodeId: nodeKey(before, op) || op.node_id });
+      if (op.op === 'jsonld.service_node') touched.push({ issueKey: issue.key, nodeId: op.page_node_id }); // its mainEntity link
+    }
   }
   if (!touched.length) return null;
   const byIssue = {};
@@ -532,10 +535,12 @@ async function completePreview(planId, input, d) {
   });
   if (!crawl) throw new FixPlanError('CRAWL_MISSING', 'The page was not crawled before planning.', 500);
   // Limited to one issue (the many-pages schema check): the page's other issues are not part of what the owner approves.
-  // The owner's edited page type travels with the issue, so apply re-plans with the same choice.
+  // The owner's edited page type or service name travels with the issue, so apply re-plans with the same choice.
   if (input.onlyIssue) {
-    crawl = { ...crawl, auditIssues: crawl.auditIssues.filter((i) => i.rule_id === input.onlyIssue).slice(0, 1)
-      .map((i) => (input.chosenType ? { ...i, context: { ...(i.context || {}), chosen_type: input.chosenType } } : i)) };
+    const chosen = { ...(input.chosenType ? { chosen_type: input.chosenType } : {}), ...(input.serviceName ? { service_name: input.serviceName } : {}), ...(input.confirmed ? { owner_confirmed: true } : {}) };
+    // The live check also covers pages the audit did not flag; the rule itself decides on the live page either way.
+    const issue = crawl.auditIssues.find((i) => i.rule_id === input.onlyIssue) || { rule_id: input.onlyIssue, context: {} };
+    crawl = { ...crawl, auditIssues: [{ ...issue, context: { ...(issue.context || {}), ...chosen } }] };
   }
   const issues = await buildPlan(facts, crawl.auditIssues, { projectId }, d);
   const approval = approvalOf(issues);

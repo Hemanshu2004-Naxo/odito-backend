@@ -3,7 +3,7 @@
  * applied. An issue passes only when ALL of these hold; otherwise it becomes manual_required and
  * loses every write op (the owner gets one manual instruction saying why):
  *
- *   1. shape     every op is one of the 8 typed operations, well formed (operations.js)
+ *   1. shape     every op is one of the 9 typed operations, well formed (operations.js)
  *   2. trace     every value written comes from the facts: WordPress post/author data, Odito author
  *                meta, or a node already in the rendered graph (`sources` names where; the validator
  *                re-derives the value from there and compares)
@@ -23,6 +23,7 @@
  */
 import { typesOf, asArray, isArticleNode, nodeById } from '../schema-evidence/schemaGraph.js';
 import { opProblems, manual, WRITE_OPS, EXECUTABLE_STATUSES } from './rules/operations.js';
+import { applyServiceOp, serviceTraceProblem } from './rules/serviceNode.js';
 import { classifyAuthorName, siteNamesOf, localToIso, referencedIds, signalsOf, bioOk } from './rules/factsHelpers.js';
 import { contentOutline, skipsOf } from './rules/headings.js';
 
@@ -107,6 +108,9 @@ export function applySchemaOps(graph, ops) {
       if (i < 0) { problems.push(`remove_node: ${op.node_id} is not on the page`); continue; }
       if (referencedIds(g).get(op.node_id)) { problems.push(`remove_node: ${op.node_id} is referenced by another node`); continue; }
       g.splice(i, 1);
+    } else if (op.op === 'jsonld.service_node') {
+      const problem = applyServiceOp(g, op);
+      if (problem) problems.push(problem);
     } else if (op.op === 'schema_evidence.update') {
       let node = op.match === 'article_type' ? g.find(isArticleNode) : nodeById(g, op.node_id);
       if (!node && op.create) {
@@ -235,6 +239,10 @@ export function validatePlan(facts, plan) {
           if (!author) problems.push(`person: author ${op.author_user_id} is not an author of this post`);
           else if (!personIdsOf(author).includes(op.node_id)) problems.push(`person: ${op.node_id} is not this author's Person @id`);
         }
+      }
+      if (op.op === 'jsonld.service_node') {
+        const t = serviceTraceProblem(facts, op, graph);
+        if (t) problems.push(t);
       }
       if (op.op === 'jsonld.set_type' || op.op === 'jsonld.remove_node') {
         const pageLevel = new Set(signalsOf(facts).schema?.page_level_types || []);

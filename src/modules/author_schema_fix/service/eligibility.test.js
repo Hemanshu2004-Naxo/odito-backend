@@ -49,9 +49,19 @@ describe('each reason Odito cannot apply is its own state', () => {
   test('schema type list: service, blog list and shop pages say why they are not automatic yet', () => {
     const p = { url: 'https://x.test/a', supported: true, reason: null };
     assert.equal(schemaTypePage(p, { pageType: 'legal' }).supported, true);
-    assert.match(schemaTypePage(p, { pageType: 'service' }).reason, /Service item/);
-    assert.match(schemaTypePage(p, { manualReason: 'blog_index' }).reason, /blog list pages are manual for now/);
-    assert.match(schemaTypePage(p, { manualReason: 'shop_page' }).reason, /shop pages are manual for now/);
+    for (const v of ['1.13.0', undefined]) assert.deepEqual([schemaTypePage(p, { pageType: 'service' }, { bridgeVersion: v }).update, /2\.2\.0/.test(schemaTypePage(p, { pageType: 'service' }, { bridgeVersion: v }).reason)], [true, true]);
+    assert.equal(schemaTypePage(p, { pageType: 'service' }, { bridgeVersion: '1.14.0' }).supported, true);
+    const old = schemaTypePage({ ...p }, { pageType: 'service' }, { bridgeVersion: '1.13.0' });
+    assert.equal(issueVerdict('invalid_schema_type', { state: 'ready', seoPlugin: 'yoast' }, [old]).who, 'update');
+    assert.equal(issueVerdict('invalid_schema_type', { state: 'ready', seoPlugin: 'yoast' }, [old, p]).who, 'auto', 'the other pages can still be fixed');
+    for (const [manualReason, says] of [['blog_index', /blog posts/], ['shop_page', /shop page/]]) {
+      const page = schemaTypePage(p, { manualReason });
+      assert.deepEqual([page.supported, page.paste, says.test(page.reason)], [true, true, true]);
+      const v = issueVerdict('invalid_schema_type', { state: 'ready', seoPlugin: 'yoast' }, [page]);
+      assert.deepEqual([v.who, v.paste, v.autoPages], ['auto', true, 0], 'the chat gives ready schema instead');
+    }
+    const both = issueVerdict('invalid_schema_type', { state: 'ready', seoPlugin: 'yoast' }, [p, schemaTypePage(p, { manualReason: 'blog_index' })]);
+    assert.deepEqual([both.who, both.paste, both.autoPages], ['auto', undefined, 1]);
   });
 });
 
@@ -79,8 +89,8 @@ describe('pages and issues', () => {
     const v = issueVerdict('author_photo', siteStateOf({ connected: true, bridge: { installed: true, bridgeVersion: '1.7.0', provider: 'rank_math' } }), pages);
     assert.deepEqual([v.who, v.autoPages], ['update', 0]);
   });
-  test('no SEO plugin: schema-type and Person-graph issues stay manual, headings and the author box are auto', () => {
-    assert.equal(issueVerdict('invalid_schema_type', ready('none'), pages).who, 'you');
+  test('no SEO plugin: schema type gives ready schema to paste, the Person graph stays manual, headings and the author box are auto', () => {
+    for (const site of [ready('none'), ready('aioseo')]) { const v = issueVerdict('invalid_schema_type', site, pages); assert.deepEqual([v.who, v.paste, v.autoPages], ['auto', true, 0]); }
     assert.equal(issueVerdict('person_schema_linked', ready('none'), pages).who, 'you');
     assert.equal(issueVerdict('heading_hierarchy_skipped', ready('none'), pages).who, 'auto');
   });
