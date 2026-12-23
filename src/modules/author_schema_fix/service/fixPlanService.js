@@ -5,7 +5,8 @@
  *          the page was never crawled: no worker load for a preview) + fresh page facts (Bridge page-facts + the live page read bypassing caches) -> rule engine -> validator. The plan
  *          and its fingerprint are stored; older unapplied plans of the task are superseded. Issues over the
  *          auto-apply limit (more than 5 headings) need approval.
- * APPROVE  a user approves exactly the fingerprint they were shown.
+ * APPROVE  a user approves exactly the fingerprint they were shown. Every apply needs it, however small the change:
+ *          the approval (who, when, which fingerprint) is stored on the plan and checked by apply, not by the client.
  * APPLY    the facts are read again and the plan rebuilt. A different fingerprint means the page changed since the
  *          preview: the new plan is stored, the old one superseded, and approval is required again; nothing is
  *          written. Otherwise each issue is applied on its own (executor), then the page is read again bypassing
@@ -51,6 +52,8 @@ export class FixPlanError extends Error {
 }
 
 const EXECUTABLE = EXECUTABLE_STATUSES;
+const PRE_APPLY_STATUSES = new Set(['previewed', 'awaiting_approval', 'approved']);
+const SCHEMA_WRITE_OPS = new Set(['jsonld.set_type', 'jsonld.remove_node', 'schema_evidence.update']);
 const writesOf = (issue) => (issue.ops || []).filter((o) => WRITE_OPS.has(o.op));
 const isDuplicateKey = (e) => e?.code === 11000;
 const busy = () => new FixPlanError('FIX_BUSY', 'Odito is already working on this page (a preview, fix, check or rollback is running). Wait for it to finish.');
@@ -128,7 +131,8 @@ function canonical(v) {
 
 /**
  * What an approval is bound to: every issue's status and write ops, plus the current state of every schema node
- * they touch. Heading ops carry their own location, text and level. Volatile facts (read time) are left out.
+ * they touch (plus, for a schema change, the page's whole JSON-LD). Heading ops carry their own location, text and level.
+ * Volatile facts (read time) are left out.
  */
 export function planFingerprint(issues, facts) {
   const graph = facts?.rendered?.graph || [];
@@ -141,10 +145,13 @@ export function planFingerprint(issues, facts) {
     }
   }
   const body = {
-    v: 1,
+    v: 2,
     post: facts?.page?.post_id ?? null,
     issues: issues.map((i) => ({ key: i.key, status: i.status, ops: writesOf(i) })),
     nodes,
+    // A schema change is approved against the page's whole JSON-LD, not only the nodes it touches: any difference on the
+    // live page (a new node, an edited one) means the owner is shown the new version and asked again. Order is ignored.
+    ...(issues.some((i) => writesOf(i).some((o) => SCHEMA_WRITE_OPS.has(o.op))) ? { graph: graph.map(canonical).sort() } : {}),
   };
   return crypto.createHash('sha256').update(canonical(body)).digest('hex');
 }
@@ -186,7 +193,6 @@ function graphForDisplay(facts) {
   try { return JSON.stringify(graph).length <= GRAPH_DISPLAY_MAX ? graph : undefined; } catch { return undefined; }
 }
 
-const SCHEMA_WRITE_OPS = new Set(['jsonld.set_type', 'jsonld.remove_node', 'schema_evidence.update']);
 const nodeKey = (graph, op) => (op.match === 'article_type' ? (graph.find(isArticleNode)?.['@id'] || op.node_id) : op.node_id);
 
 /**
@@ -525,6 +531,12 @@ async function completePreview(planId, input, d) {
     },
   });
   if (!crawl) throw new FixPlanError('CRAWL_MISSING', 'The page was not crawled before planning.', 500);
+  // Limited to one issue (the many-pages schema check): the page's other issues are not part of what the owner approves.
+  // The owner's edited page type travels with the issue, so apply re-plans with the same choice.
+  if (input.onlyIssue) {
+    crawl = { ...crawl, auditIssues: crawl.auditIssues.filter((i) => i.rule_id === input.onlyIssue).slice(0, 1)
+      .map((i) => (input.chosenType ? { ...i, context: { ...(i.context || {}), chosen_type: input.chosenType } } : i)) };
+  }
   const issues = await buildPlan(facts, crawl.auditIssues, { projectId }, d);
   const approval = approvalOf(issues);
   const saved = await d.Plan.findOneAndUpdate({ _id: planId, status: 'planning', 'job.state': 'running' }, {
@@ -559,16 +571,21 @@ export async function previewFix(input, deps = {}) {
   }
 }
 
-/** Approves exactly the fingerprint the user saw. */
+/** The plan carries a user's recorded approval of exactly its current version. */
+const isApproved = (plan) => plan.status === 'approved' && Boolean(plan.approval?.approvedBy && plan.approval?.approvedAt)
+  && Boolean(plan.fingerprint) && plan.approval.fingerprint === plan.fingerprint;
+
+/** Approves exactly the fingerprint the user saw. Approving the same version again is harmless (it is recorded again). */
 export async function approvePlan({ planId, projectId, taskId = null, userId, fingerprint }, deps = {}) {
   const d = withDeps(deps);
   const plan = await d.Plan.findOne({ _id: planId, projectId, ...(taskId ? { taskId } : {}) });
   if (!plan) throw new FixPlanError('PLAN_NOT_FOUND', 'This fix plan was not found.', 404);
-  if (!['previewed', 'awaiting_approval'].includes(plan.status)) throw new FixPlanError('PLAN_NOT_APPROVABLE', `This plan is ${plan.status}.`);
+  if (!PRE_APPLY_STATUSES.has(plan.status)) throw new FixPlanError('PLAN_NOT_APPROVABLE', `This plan is ${plan.status}.`);
+  if (!userId) throw new FixPlanError('APPROVER_REQUIRED', 'Sign in to approve this change.', 401);
   if (fingerprint !== plan.fingerprint) throw new FixPlanError('FINGERPRINT_MISMATCH', 'The plan changed since you reviewed it. Review the new plan and approve again.');
   const updated = await d.Plan.findOneAndUpdate(
     { _id: plan._id, status: plan.status, fingerprint },
-    { $set: { status: 'approved', 'approval.approvedBy': userId, 'approval.approvedAt': d.now() } },
+    { $set: { status: 'approved', 'approval.approvedBy': userId, 'approval.approvedAt': d.now(), 'approval.fingerprint': fingerprint } },
     { returnDocument: 'after' },
   );
   if (!updated) throw new FixPlanError('PLAN_CHANGED_CONCURRENTLY', 'The plan changed while it was being approved. Refresh and try again.');
@@ -584,13 +601,12 @@ export async function applyPlan({ planId, projectId, taskId = null, connection, 
   const d = withDeps(deps);
   const plan = await d.Plan.findOne({ _id: planId, projectId, ...(taskId ? { taskId } : {}) });
   if (!plan) throw new FixPlanError('PLAN_NOT_FOUND', 'This fix plan was not found.', 404);
-  if (plan.status === 'awaiting_approval' || (plan.status === 'previewed' && plan.approval?.required)) {
-    throw new FixPlanError('APPROVAL_REQUIRED', 'Review the before/after and approve this plan first.');
-  }
-  if (!['previewed', 'approved'].includes(plan.status)) throw new FixPlanError('PLAN_NOT_APPLICABLE', `This plan is ${plan.status}.`);
+  if (!PRE_APPLY_STATUSES.has(plan.status)) throw new FixPlanError('PLAN_NOT_APPLICABLE', `This plan is ${plan.status}.`);
   if (!(plan.issues || []).some((i) => EXECUTABLE.has(i.status) && writesOf(i).length && i.validation?.passed === true)) {
     throw new FixPlanError('NOTHING_TO_APPLY', 'This plan has no change Odito can make on its own.', 422);
   }
+  // EVERY apply, however small, needs a recorded approval of this exact version.
+  if (!isApproved(plan)) throw new FixPlanError('APPROVAL_REQUIRED', 'Review the before/after and approve this version first.');
   await clearStaleJobs(plan.taskId, d);
 
   // Re-read the page now and rebuild the plan from the same audit issues.
@@ -607,20 +623,18 @@ export async function applyPlan({ planId, projectId, taskId = null, connection, 
     return { code: 'PLAN_CHANGED', plan: describePlan(replanned) };
   }
 
-  const claimed = await claimJob({ _id: plan._id, status: plan.status, fingerprint }, 'apply', { status: 'applying' }, d);
+  const claimed = await claimJob({ _id: plan._id, status: 'approved', fingerprint, 'approval.fingerprint': fingerprint }, 'apply', { status: 'applying' }, d);
   if (!claimed) throw new FixPlanError('PLAN_CHANGED_CONCURRENTLY', 'This plan is already being applied.');
 
   const results = [];
   const records = [];
   try {
-    const approved = plan.status === 'approved';
     for (const issue of issues) {
       if (!EXECUTABLE.has(issue.status) || !writesOf(issue).length || issue.validation?.passed !== true) continue;
-      if (issue.status === 'approval_required' && !approved) { results.push({ issueKey: issue.key, status: 'skipped', message: 'needs approval' }); continue; }
       // eslint-disable-next-line no-await-in-loop
       const res = await d.execute({
         connection, connectionId: plan.connectionId, projectId: plan.projectId, taskId: plan.taskId, planFingerprint: fingerprint,
-        approvedBy: approved ? plan.approval.approvedBy : userId, approvedAt: approved ? plan.approval.approvedAt : d.now(), facts, issue,
+        approvedBy: plan.approval.approvedBy, approvedAt: plan.approval.approvedAt, facts, issue,
       });
       records.push(res.record);
       results.push({ issueKey: issue.key, recordId: res.record?._id, status: res.status, message: writeOutcomeMessage(res.status), autoRolledBack: false });
@@ -638,6 +652,9 @@ export async function applyPlan({ planId, projectId, taskId = null, connection, 
       const after = await buildPlan(fresh, plan.auditIssues, { projectId }, d);
       for (const record of applied) {
         const v = verifyUnits(record.target?.units || [], fresh);
+        // the old type must be gone from the whole page, not only from the node Odito changed
+        const left = record.target?.issueKey === 'invalid_schema_type' ? fresh?.rendered?.page_type?.wrong_types || [] : [];
+        if (left.length) Object.assign(v, { status: 'failed', reasons: [...v.reasons, `${left.join(', ')} is still on the page`] });
         const again = after.find((i) => i.key === record.target?.issueKey);
         // informational: the engine would change more (the audit rule on the fresh crawl decides, not the engine)
         const notes = again && EXECUTABLE.has(again.status) && writesOf(again).length ? ['the rule engine would still change this issue on the fresh reading'] : [];

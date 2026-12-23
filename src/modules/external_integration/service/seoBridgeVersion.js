@@ -45,6 +45,9 @@ export const SEO_BRIDGE_MAIN_FILE = `${SEO_BRIDGE_SLUG}.php`;
  * current source version and (b) introduced under that exact version in the
  * plugin's own changelog, so this map cannot drift from the plugin.
  */
+/** First Odito plugin that can hold the permission to apply fixes (signed requests, "Allow Odito to apply fixes"). */
+export const MIN_FIX_PLUGIN_VERSION = '2.0.0';
+
 export const BRIDGE_CAPABILITY_MIN_VERSIONS = Object.freeze({
   robots: '1.1.0',
   site_schema: '1.1.0',

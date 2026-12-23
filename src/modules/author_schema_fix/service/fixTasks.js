@@ -12,7 +12,7 @@ import fixPlanService, { FixPlanError } from './fixPlanService.js';
 import { AUTHOR_FIX_ISSUE_CODES } from './eligibility.js';
 
 const ISSUE_NAMES = Object.freeze({
-  invalid_schema_type: 'Invalid schema type', article_schema: 'Article schema', author_name_bio: 'Author name and bio',
+  invalid_schema_type: 'Schema type doesn\'t match page', article_schema: 'Article schema', author_name_bio: 'Author name and bio',
   person_schema_linked: 'Author expertise in schema', author_photo: 'Author photo', multiple_h1_tags: 'Multiple H1 headings',
   heading_hierarchy_skipped: 'Skipped heading levels',
 });
@@ -47,12 +47,12 @@ export async function resolvePost(connection, task, deps = {}) {
 }
 
 /** -> { plan, run }: the plan in "planning"; run() does the fresh crawl, page facts, engine and validator. */
-export async function startTaskPreview(task, { userId = null } = {}, deps = {}) {
+export async function startTaskPreview(task, { userId = null, onlyIssue = null, chosenType = null } = {}, deps = {}) {
   const service = deps.service || fixPlanService;
   const connection = await resolveTarget(task, deps);
   const post = await resolvePost(connection, task, deps);
   return service.startPreview({
-    projectId: task.projectId, connectionId: connection._id, connection, taskId: task._id, postId: post.postId, pageUrl: task.pageUrl, userId,
+    projectId: task.projectId, connectionId: connection._id, connection, taskId: task._id, postId: post.postId, pageUrl: task.pageUrl, userId, onlyIssue, chosenType,
   });
 }
 

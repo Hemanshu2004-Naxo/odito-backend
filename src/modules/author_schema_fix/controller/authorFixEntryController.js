@@ -13,7 +13,7 @@ import { getAuthorFixEligibility, AUTHOR_FIX_ISSUE_CODES } from '../service/elig
 import { ensureFixTask } from '../service/fixTasks.js';
 
 const ISSUE_LABELS = Object.freeze({
-  invalid_schema_type: 'invalid schema type', article_schema: 'Article schema', author_name_bio: 'author name and bio',
+  invalid_schema_type: 'schema type', article_schema: 'Article schema', author_name_bio: 'author name and bio',
   person_schema_linked: 'author expertise in the schema', author_photo: 'author photo', multiple_h1_tags: 'multiple H1 headings',
   heading_hierarchy_skipped: 'skipped heading levels',
 });
@@ -66,6 +66,8 @@ export async function startAuthorFixHandoff({ projectId, userId, planId = null, 
 
   const eligibility = await (deps.eligibility || getAuthorFixEligibility)(projectId);
   const verdict = eligibility.issues?.[issueCode];
+  // a chat started inside WordPress keeps the page-by-page flow: its Apply button lives in the WordPress admin
+  if (verdict && issueCode === 'invalid_schema_type' && !origin) return startSchemaTypeHandoff({ projectId, userId, planId, pageUrls: wanted }, deps);
   if (!verdict) throw new AuthorFixHandoffError(404, 'ISSUE_NOT_OPEN', 'This issue is not open on any page in the latest audit.');
   if (verdict.who !== 'auto') {
     const code = verdict.who === 'update' ? 'BRIDGE_UPDATE_REQUIRED' : 'NOT_AUTO_FIXABLE';
@@ -92,6 +94,24 @@ export async function startAuthorFixHandoff({ projectId, userId, planId = null, 
     ...(origin ? { origin: { ...origin, pageUrl: pages[0].url, totalPages: supported.length } } : {}),
   });
   return { runId, pages, totalPages: supported.length };
+}
+
+/**
+ * Schema type issue: every affected page is checked live by the server (service/schemaTypeCheck.js) and the chat shows
+ * the table with the owner's choices. The check is read-only, so it runs whatever state the plugin is in.
+ */
+async function startSchemaTypeHandoff({ projectId, userId, planId, pageUrls }, deps) {
+  const { startCheck } = deps.schemaTypes || await import('../service/schemaTypeCheck.js');
+  const { check, run } = await startCheck({ projectId, userId, pageUrls });
+  const runner = await (deps.getRunner || (async () => (await import('../../agent/service/agentRunner.js')).getAgentRunner()))();
+  const total = check.pages.length;
+  const { runId } = await runner.startRun({
+    projectId, userId, planId,
+    task: { kind: 'custom', text: `Check the schema type of ${total === 1 ? 'the page' : `all ${total} pages`} where it doesn't match the page, and tell me what each one needs. Don't change anything yet: I choose and approve in the table below.` },
+    authorFix: { issueCode: 'invalid_schema_type', checkId: String(check._id), pages: [] },
+  });
+  Promise.resolve().then(run).catch((e) => console.error(`[SCHEMA-TYPE] check crashed: ${e?.message}`));
+  return { runId, pages: check.pages.map((p) => ({ url: p.url })), totalPages: total };
 }
 
 /** deps (tests): { eligibility, ensureTask, getRunner } */

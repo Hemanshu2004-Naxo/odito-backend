@@ -43,6 +43,8 @@ const agentRunSchema = new mongoose.Schema({
   authorFix: {
     type: new mongoose.Schema({
       issueCode: { type: String, maxlength: 64, required: true },
+      // schema type issue: the check of all affected pages (author_schema_fix SchemaTypeCheck); then `pages` is empty
+      checkId: { type: mongoose.Schema.Types.ObjectId, default: null },
       pages: { type: [new mongoose.Schema({ url: { type: String, maxlength: 2048, required: true }, taskId: { type: mongoose.Schema.Types.ObjectId, required: true } }, { _id: false })], default: [] },
     }, { _id: false }),
     default: null,

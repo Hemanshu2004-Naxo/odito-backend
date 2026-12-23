@@ -5,13 +5,21 @@
  *   Pages: the stored crawl (seo_page_data.raw_html), matched in MongoDB so only booleans leave the database. No call to
  *          the customer's site per page: the preview re-checks everything on a fresh crawl before anything is planned.
  *
+ *   Each reason Odito cannot apply is its own state with its own message and action (siteBlock): connect the plugin,
+ *   update the plugin, allow fixes in WordPress, or the plugin is not answering.
+ *
  *   who = 'auto'    Bridge new enough, SEO plugin and the page builder in v1 scope -> "Fix with AI"
  *         'update'  Bridge missing or older than the version the fix needs          -> "Update Odito plugin to fix automatically"
- *         'you'     not connected, SEO plugin / builder outside v1, or the site could not be read -> "See how"
+ *         'connect' no Odito plugin connected                                       -> "Connect plugin"
+ *         'allow'   plugin connected, "Allow Odito to apply fixes" not clicked        -> "Allow fixes"
+ *         'offline' the plugin did not answer just now                              -> "Plugin not answering"
+ *         'you'     SEO plugin / builder outside v1, or a page Odito cannot change  -> "See how"
  *
  * Read-only. v1 scope: Rank Math, Yoast or no SEO plugin x the block editor, Classic or Divi.
  */
 import mongoose from 'mongoose';
+import { MANUAL_TEXT } from '../rules/pageType.js';
+import { MIN_FIX_PLUGIN_VERSION } from '../../external_integration/service/seoBridgeVersion.js';
 import { V1_SEO_PLUGINS } from '../collector/pageFactsCollector.js';
 import { BRIDGE_CAPABILITY_MIN_VERSIONS, isVersionAtLeast } from '../../external_integration/service/seoBridgeVersion.js';
 import { getDownloadableBridgeVersion } from '../../external_integration/service/seoBridgePackage.js';
@@ -55,14 +63,27 @@ export function pageVerdict(url, builder) {
   return { url, builder, supported, reason: supported ? null : `Built with ${BUILDER_LABELS[builder] || builder}: Odito fixes pages made with the block editor, the Classic editor or Divi.` };
 }
 
+/** Schema type issue: pages the plugin cannot change yet say so in the list. The live check in the chat decides. Pure. */
+export function schemaTypePage(page, row) {
+  if (!page.supported) return page;
+  const code = row?.manualReason || (row?.pageType === 'service' ? 'needs_service' : row?.pageType === 'product' ? 'needs_product' : null);
+  return code && MANUAL_TEXT[code] ? { ...page, supported: false, reason: MANUAL_TEXT[code] } : page;
+}
+
 /**
  * Site state from the connection + Bridge status. Pure.
- * @returns {{ state: 'ready'|'bridge_missing'|'bridge_update'|'not_connected'|'out_of_scope'|'unreachable', message, ... }}
+ * @returns {{ state: 'ready'|'bridge_missing'|'bridge_update'|'not_connected'|'not_allowed'|'out_of_scope'|'unreachable', message, ... }}
  */
-export function siteStateOf({ connected, bridge, error = null }) {
+export function siteStateOf({ connected, bridge, error = null, plugin = null }) {
   const base = { requiredBridgeVersion: AUTHOR_FIX_MIN_BRIDGE, latestBridgeVersion: getDownloadableBridgeVersion(), bridgeVersion: bridge?.bridgeVersion || null, seoPlugin: bridge?.provider || null };
-  if (!connected) return { ...base, state: 'not_connected', message: 'Connect your WordPress site to Odito to fix this automatically.' };
-  if (error) return { ...base, state: 'unreachable', message: 'Odito could not reach the Odito plugin on your site just now, so it shows the manual steps. Try again in a few minutes.' };
+  // The plugin is connected but holds no permission to apply fixes: too old for it, or an administrator has not allowed it.
+  if (!connected && plugin?.connected && plugin.fixes?.available !== false) {
+    return plugin.fixes?.needsUpdate
+      ? { ...base, state: 'bridge_update', pluginVersion: plugin.pluginVersion || null, message: `Your site has Odito plugin ${plugin.pluginVersion || '(unknown version)'}. Fixes need version ${MIN_FIX_PLUGIN_VERSION} or newer. Update the plugin, then allow fixes in WordPress.` }
+      : { ...base, state: 'not_allowed', pluginVersion: plugin.pluginVersion || null, message: 'The Odito plugin is connected, but it may not apply fixes yet. In WordPress, open Settings → Odito and click "Allow Odito to apply fixes".' };
+  }
+  if (!connected) return { ...base, state: 'not_connected', message: 'Connect the Odito plugin on your WordPress site to fix this automatically.' };
+  if (error) return { ...base, state: 'unreachable', message: 'The Odito plugin on your site did not answer just now. Try again in a few minutes.' };
   if (!bridge?.installed) return { ...base, state: 'bridge_missing', message: 'Install the Odito plugin on your site to fix this automatically.' };
   if (!isVersionAtLeast(bridge.bridgeVersion, AUTHOR_FIX_MIN_BRIDGE, { unknownIs: false })) {
     return { ...base, state: 'bridge_update', message: 'Update the Odito plugin on your site to fix this automatically.' };
@@ -73,11 +94,22 @@ export function siteStateOf({ connected, bridge, error = null }) {
   return { ...base, state: 'ready', message: null };
 }
 
+const SITE_BLOCKS = Object.freeze({
+  not_connected: { who: 'connect', code: 'PLUGIN_NOT_CONNECTED', title: 'Connect plugin', action: 'connect' },
+  bridge_missing: { who: 'connect', code: 'PLUGIN_NOT_CONNECTED', title: 'Connect plugin', action: 'connect' },
+  bridge_update: { who: 'update', code: 'BRIDGE_UPDATE_REQUIRED', title: 'Update plugin', action: 'update' },
+  not_allowed: { who: 'allow', code: 'FIXES_NOT_ALLOWED', title: 'Allow fixes', action: 'allow' },
+  unreachable: { who: 'offline', code: 'PLUGIN_NOT_ANSWERING', title: 'Plugin not answering', action: 'retry' },
+  out_of_scope: { who: 'you', code: 'NOT_AUTO_FIXABLE', title: 'Not supported yet', action: null },
+});
+/** Why Odito cannot apply anything on this site now, or null when it can. */
+export const siteBlock = (site) => (site?.state === 'ready' ? null : { ...(SITE_BLOCKS[site?.state] || SITE_BLOCKS.unreachable), message: site?.message || null });
+
 /** Per issue: who fixes it and on how many of its pages. Pure. */
 export function issueVerdict(code, site, pages) {
   const totalPages = pages.length;
-  if (site.state === 'bridge_missing' || site.state === 'bridge_update') return { who: 'update', autoPages: 0, totalPages, reason: site.message, pages };
-  if (site.state !== 'ready') return { who: 'you', autoPages: 0, totalPages, reason: site.message, pages };
+  const block = siteBlock(site);
+  if (block) return { who: block.who, autoPages: 0, totalPages, reason: block.message, pages };
   if (site.seoPlugin === 'none' && NONE_PLUGIN_MANUAL.has(code)) {
     return { who: 'you', autoPages: 0, totalPages, reason: 'With no SEO plugin, the page\'s schema comes from the theme or another plugin, so Odito cannot change it. See the steps.', pages };
   }
@@ -86,7 +118,7 @@ export function issueVerdict(code, site, pages) {
     who: autoPages > 0 ? 'auto' : 'you',
     autoPages,
     totalPages,
-    reason: autoPages === totalPages ? null : `${totalPages - autoPages} of ${totalPages} page${totalPages === 1 ? '' : 's'} use an editor Odito does not fix in this version.`,
+    reason: autoPages === totalPages ? null : code === 'invalid_schema_type' ? (pages.find((p) => !p.supported)?.reason || null) : `${totalPages - autoPages} of ${totalPages} page${totalPages === 1 ? '' : 's'} use an editor Odito does not fix in this version.`,
     pages,
   };
 }
@@ -95,12 +127,12 @@ const MAX_PAGES_PER_ISSUE = 500;
 const CACHE_MS = 2 * 60 * 1000;
 const siteCache = new Map(); // projectId -> { at, value }
 
-async function readSite(projectId, d) {
+async function readSite(projectId, d, { refresh = false } = {}) {
   const hit = siteCache.get(String(projectId));
-  if (hit && d.now() - hit.at < CACHE_MS) return hit.value;
+  if (!refresh && hit && d.now() - hit.at < CACHE_MS) return hit.value;
   let value;
   const status = await d.wordPressService.getConnectionStatus(projectId);
-  if (!status?.connected) value = siteStateOf({ connected: false });
+  if (!status?.connected) value = siteStateOf({ connected: false, plugin: await d.pluginStatus(projectId).catch(() => null) });
   else {
     try {
       const connection = await d.wordPressService.getHydratedConnectionOrThrow(projectId);
@@ -113,15 +145,32 @@ async function readSite(projectId, d) {
   return value;
 }
 
+const siteDeps = async (deps) => ({
+  wordPressService: deps.wordPressService || (await import('../../external_integration/service/wordPressService.js')).default,
+  bridgeService: deps.bridgeService || (await import('../../external_integration/service/oditoSeoBridgeService.js')).default,
+  // tests that inject their own connection service have no plugin row to read
+  pluginStatus: deps.pluginStatus || (deps.wordPressService ? async () => null : async (id) => (await import('../../external_integration/service/wordPressPluginService.js')).default.getPluginStatus(id)),
+  now: deps.now || (() => Date.now()),
+});
+
+/** The site's state on its own (the schema check card); refresh skips the 2-minute cache. */
+export async function getSiteState(projectId, { refresh = false } = {}, deps = {}) {
+  return readSite(projectId, await siteDeps(deps), { refresh });
+}
+
 /** Open issues of the seven codes -> { code: [url, ...] } (same filter as the On-Page list). */
 async function openIssuePages(db, projectId) {
   const rows = await db.collection('seo_page_issues').aggregate([
     { $match: { projectId, issue_code: { $in: [...AUTHOR_FIX_ISSUE_CODES] }, status: 'open', category: { $ne: 'Accessibility' } } },
-    { $group: { _id: { code: '$issue_code', url: '$page_url' } } },
+    { $group: { _id: { code: '$issue_code', url: '$page_url' }, pageType: { $first: '$context.page_type' }, manualReason: { $first: '$context.manual_reason' } } },
   ]).toArray();
   const out = {};
-  for (const r of rows) (out[r._id.code] ||= []).push(r._id.url);
-  return out;
+  const schemaPages = new Map(); // what the audit says each page is (only for the schema type issue)
+  for (const r of rows) {
+    (out[r._id.code] ||= []).push(r._id.url);
+    if (r._id.code === 'invalid_schema_type') schemaPages.set(r._id.url, r);
+  }
+  return { byCode: out, schemaPages };
 }
 
 async function pageMarkers(db, projectId, urls) {
@@ -135,12 +184,10 @@ async function pageMarkers(db, projectId, urls) {
 export async function getAuthorFixEligibility(projectId, deps = {}) {
   const d = {
     db: deps.db || mongoose.connection.db,
-    wordPressService: deps.wordPressService || (await import('../../external_integration/service/wordPressService.js')).default,
-    bridgeService: deps.bridgeService || (await import('../../external_integration/service/oditoSeoBridgeService.js')).default,
-    now: deps.now || (() => Date.now()),
+    ...(await siteDeps(deps)),
   };
   const pid = new mongoose.Types.ObjectId(String(projectId));
-  const [site, byCode] = await Promise.all([readSite(projectId, d), openIssuePages(d.db, pid)]);
+  const [site, { byCode, schemaPages }] = await Promise.all([readSite(projectId, d), openIssuePages(d.db, pid)]);
   const allUrls = [...new Set(Object.values(byCode).flat())];
   const markers = site.state === 'ready' ? await pageMarkers(d.db, pid, allUrls) : new Map();
   const issues = {};
@@ -148,7 +195,7 @@ export async function getAuthorFixEligibility(projectId, deps = {}) {
     const urls = (byCode[code] || []).slice(0, MAX_PAGES_PER_ISSUE);
     if (!urls.length) continue;
     const pages = urls.map((u) => pageVerdict(u, site.state === 'ready' ? builderOf(markers.get(u) || null) : 'unknown'));
-    issues[code] = issueVerdict(code, site, pages);
+    issues[code] = issueVerdict(code, site, code === 'invalid_schema_type' && site.state === 'ready' ? pages.map((p) => schemaTypePage(p, schemaPages.get(p.url))) : pages);
   }
   return { site, issues };
 }
@@ -156,4 +203,4 @@ export async function getAuthorFixEligibility(projectId, deps = {}) {
 /** Tests only. */
 export function clearEligibilityCache() { siteCache.clear(); }
 
-export default { getAuthorFixEligibility, AUTHOR_FIX_ISSUE_CODES, AUTHOR_FIX_MIN_BRIDGE };
+export default { getAuthorFixEligibility, getSiteState, siteBlock, AUTHOR_FIX_ISSUE_CODES, AUTHOR_FIX_MIN_BRIDGE };

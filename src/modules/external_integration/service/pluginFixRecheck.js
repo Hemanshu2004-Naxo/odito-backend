@@ -1,8 +1,9 @@
 /**
- * After a fix that was started from WordPress is applied, checks that one page again so its issue clears without a full
+ * After a fix is applied (author & schema fixes: or undone), checks that one page again so its issue clears without a full
  * audit: the existing single-URL verification (POST /api/seo/start-url-verification), which costs no credits.
  *
- * Only fixes started from WordPress: every other approval behaves as before. Skipped quietly (recheck "skipped") when an
+ * AgentChange approvals: only fixes started from WordPress. Author & schema fixes: every one, wherever it was started, so
+ * the issue count follows the fix and an Undo. Skipped quietly (recheck "skipped") when an
  * audit or a check of this page is already running, or the page was never crawled; the issue then clears with the next audit.
  * Called in the background after the owner's approval was answered. Never throws.
  */
@@ -39,6 +40,13 @@ export const recheckDeps = {
 
 async function recheckPage(root, url) {
   const projectId = String(root.projectId);
+  const { state, pageUrl, code } = await verifyPage(projectId, url);
+  await recheckDeps.save(root._id, { state, pageUrl, at: new Date() });
+  LoggerUtil.info('plugin_fix_recheck', { runId: String(root._id), projectId, state, code });
+  return state;
+}
+
+async function verifyPage(projectId, url) {
   const pageUrl = url ? await recheckDeps.crawledUrl(projectId, url) : null;
   let code = 'NOT_CRAWLED';
   if (pageUrl) {
@@ -46,10 +54,7 @@ async function recheckPage(root, url) {
       code = (await recheckDeps.verify(projectId, pageUrl, await recheckDeps.ownerOf(projectId))).code;
     } catch (error) { code = `ERROR:${error?.message}`; }
   }
-  const state = code === 'STARTED' ? 'started' : 'skipped';
-  await recheckDeps.save(root._id, { state, pageUrl, at: new Date() });
-  LoggerUtil.info('plugin_fix_recheck', { runId: String(root._id), projectId, state, code });
-  return state;
+  return { state: code === 'STARTED' ? 'started' : 'skipped', pageUrl, code };
 }
 
 /** @param change the AgentChange as the approval left it. @returns {Promise<'started'|'skipped'|null>} null: not our fix */
@@ -70,9 +75,12 @@ export async function recheckAfterChange(change) {
 /** Author & schema fixes: applied through their own plan, not an AgentChange. */
 export async function recheckAfterAuthorFix({ projectId, taskId, pageUrl, pageStatus }) {
   try {
-    if (pageStatus !== 'applied_verified' || !recheckDeps.ready()) return null;
+    if (!['applied_verified', 'rolled_back'].includes(pageStatus) || !recheckDeps.ready()) return null;
     const root = await recheckDeps.rootOfTask(projectId, taskId);
-    return root ? await recheckPage(root, pageUrl) : null;
+    if (root) return await recheckPage(root, pageUrl);
+    const { state, code } = await verifyPage(String(projectId), pageUrl);
+    LoggerUtil.info('author_fix_recheck', { projectId: String(projectId), taskId: String(taskId), state, code });
+    return state;
   } catch (error) {
     LoggerUtil.warn('plugin_fix_recheck_failed', { message: error?.message });
     return null;

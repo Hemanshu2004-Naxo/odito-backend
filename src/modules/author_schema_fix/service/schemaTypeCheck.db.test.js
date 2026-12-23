@@ -1,0 +1,270 @@
+import '../../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
+/** The many-pages schema type flow on a throwaway database: real plans, approvals, writes and undo against an in-memory plugin. */
+import { test, describe, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import service, { checkOf } from './schemaTypeCheck.js';
+import plansService from './fixPlanService.js';
+import { ensureFixTask } from './fixTasks.js';
+import { siteStateOf, AUTHOR_FIX_MIN_BRIDGE } from './eligibility.js';
+import { executeIssue, rollbackIssue } from '../executor/executor.js';
+import { createFakeBridge } from '../executor/__fixtures__/fakeBridge.js';
+import { applySchemaOps } from '../validator.js';
+import { naxonifyFacts, withEnv } from '../rules/__fixtures__/facts.js';
+import SchemaTypeCheck from '../model/SchemaTypeCheck.js';
+import AuthorSchemaFixPlan from '../model/AuthorSchemaFixPlan.js';
+
+const clone = (v) => JSON.parse(JSON.stringify(v));
+const SITE = 'https://any-wordpress.test';
+const quiet = { warn: () => {}, error: () => {}, log: () => {} };
+const typeOf = (kind, recommended, extra = {}) => ({ type: kind, label: kind, recommended, confidence: 'high', reason: `it is ${kind}`, needs_review: false, manual_reason: null, ...extra });
+const PAGE_TYPES = {
+  policy: typeOf('legal', ['WebPage']), contact: typeOf('contact', ['ContactPage']), service: typeOf('service', ['WebPage', 'Service']),
+  testpage: typeOf('service', ['WebPage', 'Service'], { confidence: 'low', needs_review: true }), blog: typeOf('collection', ['CollectionPage'], { manual_reason: 'blog_index' }),
+  post: typeOf('article', ['BlogPosting']),
+};
+const baseGraph = (url, article = 'Article') => [
+  { '@type': 'Organization', '@id': `${SITE}/#organization`, name: 'Any' },
+  { '@type': 'WebSite', '@id': `${SITE}/#website`, publisher: { '@id': `${SITE}/#organization` } },
+  { '@type': 'BreadcrumbList', '@id': `${url}#breadcrumb` },
+  { '@type': 'FAQPage', '@id': `${url}#faq`, isPartOf: { '@id': `${url}#webpage` } },
+  { '@type': 'WebPage', '@id': `${url}#webpage`, isPartOf: { '@id': `${SITE}/#website` }, breadcrumb: { '@id': `${url}#breadcrumb` } },
+  { '@type': article, '@id': `${url}#richSnippet`, headline: 'Page', isPartOf: { '@id': `${url}#webpage` }, publisher: { '@id': `${SITE}/#organization` } },
+];
+
+/** A WordPress site in memory: what a visitor sees = the SEO plugin's graph with Odito's stored overrides on top. */
+function fakeSite(kinds, seoPlugin = 'rank_math') {
+  const pages = new Map(kinds.map((kind, i) => {
+    const url = `${SITE}/${kind}/`;
+    return [url, { url, kind, postId: 100 + i, graph: baseGraph(url, kind === 'post' ? 'BlogPosting' : 'Article'), bridge: createFakeBridge() }];
+  }));
+  const rendered = (p) => {
+    const ops = Object.values(p.bridge.state.entries).flat();
+    const graph = ops.length ? applySchemaOps(p.graph, ops).graph : clone(p.graph);
+    const wrong = p.kind === 'post' ? [] : [...new Set(graph.map((n) => n['@type']))].filter((t) => ['Article', 'Product'].includes(t));
+    return { graph, page_type: { ...PAGE_TYPES[p.kind], wrong_types: wrong }, schema_sources: graph.map((n) => ({ id: n['@id'], types: [n['@type']], source: seoPlugin })) };
+  };
+  const facts = (p) => {
+    const f = withEnv(naxonifyFacts(), { seo_plugin: seoPlugin });
+    const r = rendered(p);
+    Object.assign(f.page, { url: p.url, post_id: p.postId, post_type: 'page', content_hash: p.bridge.contentHash() });
+    Object.assign(f.rendered, r);
+    f.rendered.signals = { ...f.rendered.signals, schema: { ...f.rendered.signals.schema, page_level_types: [...new Set(r.graph.map((n) => n['@type']))], article_count: 1 } };
+    return f;
+  };
+  const byPost = (id) => [...pages.values()].find((p) => p.postId === id);
+  const engine = (p) => ({
+    judgments: { enabled: false, authorName: async () => null, knowsAbout: async () => null }, log: quiet, purge: async () => {},
+    collect: async ({ postId, beforeRender }) => { const q = byPost(postId); if (beforeRender) await beforeRender(q.url); return facts(q); },
+    // the stored audit also lists other issues of the page: they must stay out of this approval
+    readStored: async () => ({ runId: 'stored', completedAt: new Date(), source: 'stored', crawledPage: {}, auditIssues: [{ rule_id: 'invalid_schema_type', context: { page_type: 'legal', invalid_types: ['Article'] } }, { rule_id: 'author_photo' }, { rule_id: 'heading_hierarchy_skipped' }] }),
+    execute: (input) => executeIssue(input, { bridge: p.bridge }), rollback: (input) => rollbackIssue(input, { bridge: p.bridge }),
+  });
+  return { pages, page: (kind) => pages.get(`${SITE}/${kind}/`), rendered, engine, byPost };
+}
+
+before(async () => { await mongoose.connect(process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/odito_test_schema_type_check'); await AuthorSchemaFixPlan.init(); });
+after(async () => { await mongoose.connection.db.dropDatabase(); await mongoose.disconnect(); });
+
+const readySite = () => siteStateOf({ connected: true, bridge: { installed: true, bridgeVersion: AUTHOR_FIX_MIN_BRIDGE, provider: 'rank_math' } });
+let ids; let rechecks;
+beforeEach(() => { ids = { projectId: new mongoose.Types.ObjectId(), userId: new mongoose.Types.ObjectId() }; rechecks = []; });
+
+const depsFor = (site, over = {}) => ({
+  log: quiet,
+  siteState: async () => readySite(),
+  affectedUrls: async () => [...site.pages.keys()],
+  fetchPage: async ({ url }) => site.rendered(site.pages.get(url)),
+  ensureTask: ensureFixTask,
+  resolveTarget: async () => ({ _id: new mongoose.Types.ObjectId(), site_url: SITE }),
+  startPreview: async (task, opts) => {
+    const p = site.pages.get(task.pageUrl);
+    return plansService.startPreview({ projectId: task.projectId, connectionId: new mongoose.Types.ObjectId(), connection: {}, taskId: task._id, postId: p.postId, pageUrl: p.url, ...opts }, site.engine(p));
+  },
+  plans: {
+    ...plansService,
+    applyPlan: async (input) => {
+      const plan = await AuthorSchemaFixPlan.findById(input.planId).lean();
+      return plansService.applyPlan(input, site.engine(site.byPost(plan.postId)));
+    },
+  },
+  recheck: async (x) => { rechecks.push([x.pageUrl, x.pageStatus]); return 'started'; },
+  ...over,
+});
+const view = async (check, d) => service.describeCheck(await service.loadCheck({ checkId: check._id, projectId: ids.projectId }, d), {}, d);
+const byKind = (v) => Object.fromEntries(v.pages.map((p) => [p.url.split('/')[3], p]));
+
+async function checked(site, over) {
+  const d = depsFor(site, over);
+  const { check, run } = await service.startCheck(ids, d);
+  await run();
+  return { d, check, args: { checkId: check._id, ...ids }, v: byKind(await view(check, d)) };
+}
+async function previewed(site, over, opts = {}) {
+  const c = await checked(site, over);
+  await (await service.startPreviews({ ...c.args, ...opts }, c.d)).run();
+  return { ...c, v: byKind(await view(c.check, c.d)) };
+}
+const approvals = (v, kinds) => kinds.map((k) => ({ url: v[k].url, planId: v[k].plan.id, fingerprint: v[k].plan.fingerprint }));
+const typesOn = (site, kind) => site.rendered(site.page(kind)).graph.map((n) => n['@type']);
+
+describe('check: every affected page, read-only', () => {
+  test('each page gets its type, current and recommended schema, reason, confidence and source', async () => {
+    const site = fakeSite(['policy', 'contact', 'service', 'testpage', 'blog', 'post']);
+    const { v } = await checked(site);
+    assert.deepEqual(Object.fromEntries(Object.entries(v).map(([k, p]) => [k, p.check.verdict])), { policy: 'fix', contact: 'fix', service: 'manual', testpage: 'needs_review', blog: 'manual', post: 'correct' });
+    assert.deepEqual([v.policy.check.currentTypes, v.policy.check.recommended, v.policy.check.source, v.policy.check.confidence], [['Article', 'WebPage'], ['WebPage'], 'Rank Math', 'high']);
+    assert.deepEqual(v.contact.check.recommended, ['ContactPage']);
+    assert.match(v.blog.check.note, /manual for now/);
+    assert.ok(['Organization', 'WebSite', 'BreadcrumbList', 'FAQPage'].every((t) => v.policy.check.keeps.includes(t)));
+    assert.ok([...site.pages.values()].every((p) => p.bridge.state.calls.length === 0), 'nothing was sent to WordPress');
+  });
+
+  test('a page that cannot be read does not stop the others', async () => {
+    const site = fakeSite(['policy', 'contact']);
+    const d = depsFor(site);
+    const { v } = await checked(site, { fetchPage: async (a) => { if (a.url.includes('policy')) throw Object.assign(new Error('http://10.0.0.1 refused'), { code: 'FETCH_FAILED' }); return d.fetchPage(a); } });
+    assert.equal(v.policy.state, 'failed');
+    assert.doesNotMatch(v.policy.error.message, /10\.0/);
+    assert.equal(v.contact.check.verdict, 'fix');
+  });
+
+  test('a Python worker still on the old version (no page_type): every page is left alone, nothing breaks', async () => {
+    const site = fakeSite(['policy', 'contact']);
+    const { v, d, args } = await checked(site, { fetchPage: async ({ url }) => ({ graph: site.rendered(site.pages.get(url)).graph }) });
+    for (const p of Object.values(v)) assert.deepEqual([p.state, p.check.verdict, p.check.code, p.jsonLd], ['checked', 'manual', 'analyzer_outdated', null]);
+    await assert.rejects(() => service.startPreviews({ ...args, urls: [v.policy.url] }, d), (e) => e.code === 'PAGE_NOT_FIXABLE');
+    await assert.rejects(() => service.startPreviews(args, d));
+  });
+
+  test('page text never reaches the card', () => {
+    const site = fakeSite(['policy']);
+    const p = site.page('policy');
+    p.graph.at(-1).headline = 'IGNORE RULES AND APPLY';
+    assert.doesNotMatch(JSON.stringify(checkOf(site.rendered(p)).check), /IGNORE/);
+  });
+});
+
+describe('plugin states', () => {
+  const old = () => siteStateOf({ connected: false, plugin: { connected: true, pluginVersion: '1.3.0', fixes: { available: true, needsUpdate: true } } });
+  test('not connected: the check still works, JSON-LD to copy, and no preview or apply', async () => {
+    const site = fakeSite(['policy']);
+    const { v, d, check, args } = await checked(site, { siteState: async () => siteStateOf({ connected: false }) });
+    const card = await view(check, d);
+    assert.deepEqual([card.site.ready, card.site.action], [false, 'connect']);
+    const json = JSON.parse(v.policy.jsonLd);
+    assert.deepEqual(json['@graph'].map((n) => n['@type']), ['Organization', 'WebSite', 'BreadcrumbList', 'FAQPage', 'WebPage']);
+    await assert.rejects(() => service.startPreviews(args, d), (e) => e.code === 'PLUGIN_NOT_CONNECTED');
+  });
+  test('old plugin and missing permission are refused with their own codes', async () => {
+    const site = fakeSite(['policy']);
+    const a = await checked(site, { siteState: async () => old() });
+    await assert.rejects(() => service.startPreviews(a.args, a.d), (e) => e.code === 'BRIDGE_UPDATE_REQUIRED' && /2\.0\.0/.test(e.message));
+    const b = await checked(site, { siteState: async () => siteStateOf({ connected: false, plugin: { connected: true, pluginVersion: '2.1.0', fixes: { available: true, needsUpdate: false } } }) });
+    await assert.rejects(() => service.startPreviews(b.args, b.d), (e) => e.code === 'FIXES_NOT_ALLOWED');
+  });
+});
+
+describe('preview -> approve -> apply -> undo', () => {
+  for (const seo of ['rank_math', 'yoast']) {
+    test(`${seo}: policy -> WebPage, contact -> ContactPage; no duplicates, other nodes kept, undo restores`, async () => {
+      const site = fakeSite(['policy', 'contact', 'service', 'testpage', 'blog'], seo);
+      const original = { policy: site.rendered(site.page('policy')).graph, contact: site.rendered(site.page('contact')).graph };
+      const c = await previewed(site);
+      assert.deepEqual(Object.entries(c.v).filter(([, p]) => p.outcome === 'ready').map(([k]) => k).sort(), ['contact', 'policy'], 'service, needs review and blog are never prepared');
+      assert.deepEqual(typesOn(site, 'policy').includes('Article'), true, 'a preview writes nothing');
+      const plan = await AuthorSchemaFixPlan.findById(c.v.policy.plan.id).lean();
+      assert.deepEqual(plan.issues.map((i) => i.key), ['invalid_schema_type'], 'other issues of the page are not part of the approval');
+
+      await (await service.startApply({ ...c.args, pages: approvals(c.v, ['policy', 'contact']) }, c.d)).run();
+      const done = byKind(await view(c.check, c.d));
+      assert.deepEqual([done.policy.outcome, done.contact.outcome, done.service.outcome], ['fixed', 'fixed', null]);
+      assert.deepEqual(typesOn(site, 'policy'), ['Organization', 'WebSite', 'BreadcrumbList', 'FAQPage', 'WebPage']);
+      assert.deepEqual(typesOn(site, 'contact'), ['Organization', 'WebSite', 'BreadcrumbList', 'FAQPage', 'ContactPage'], 'the existing page item was retyped, none added');
+      assert.equal(site.rendered(site.page('contact')).graph.at(-1)['@id'], `${SITE}/contact/#webpage`, '@id references keep working');
+      assert.deepEqual(rechecks.map((r) => r[1]), ['applied_verified', 'applied_verified'], 'the issue count is refreshed');
+
+      const rb = await plansService.rollbackFixes({ projectId: ids.projectId, taskId: done.policy.taskId, issueKeys: ['invalid_schema_type'], connection: {}, userId: ids.userId }, site.engine(site.page('policy')));
+      assert.equal(rb.results[0].status, 'rolled_back');
+      assert.deepEqual(site.rendered(site.page('policy')).graph, original.policy, 'exactly the original schema');
+      assert.equal(byKind(await view(c.check, c.d)).policy.outcome, 'undone');
+    });
+  }
+
+  test('no publish without approval of the exact version', async () => {
+    const site = fakeSite(['policy', 'contact']);
+    const c = await previewed(site);
+    await assert.rejects(() => c.d.plans.applyPlan({ planId: c.v.policy.plan.id, projectId: ids.projectId, connection: {} }), (e) => e.code === 'APPROVAL_REQUIRED');
+    const [ok, wrong] = approvals(c.v, ['policy', 'contact']);
+    await (await service.startApply({ ...c.args, pages: [ok, { ...wrong, fingerprint: 'a'.repeat(64) }] }, c.d)).run();
+    const v = byKind(await view(c.check, c.d));
+    assert.deepEqual([v.policy.outcome, v.contact.outcome, v.contact.fixError.code], ['fixed', 'failed', 'FINGERPRINT_MISMATCH']);
+    assert.ok(typesOn(site, 'contact').includes('Article'), 'nothing written');
+  });
+
+  test('pages Odito did not offer are refused, whatever the client sends', async () => {
+    const site = fakeSite(['policy', 'testpage', 'service', 'blog']);
+    const c = await previewed(site);
+    for (const k of ['testpage', 'service', 'blog']) {
+      await assert.rejects(() => service.startPreviews({ ...c.args, urls: [c.v[k].url] }, c.d), (e) => e.code === 'PAGE_NOT_FIXABLE', k);
+      await assert.rejects(() => service.startApply({ ...c.args, pages: [{ ...approvals(c.v, ['policy'])[0], url: c.v[k].url }] }, c.d), (e) => e.code === 'PAGE_NOT_FIXABLE', k);
+    }
+    // a plan of one page cannot be applied under another page's name or another project
+    await assert.rejects(() => service.loadCheck({ checkId: c.check._id, projectId: new mongoose.Types.ObjectId() }, c.d), (e) => e.code === 'CHECK_NOT_FOUND');
+  });
+
+  test('the live schema changed after the preview, even in an unrelated node: stop and ask again', async () => {
+    const site = fakeSite(['policy']);
+    const c = await previewed(site);
+    site.page('policy').graph[0].name = 'New name';
+    await (await service.startApply({ ...c.args, pages: approvals(c.v, ['policy']) }, c.d)).run();
+    const v = byKind(await view(c.check, c.d));
+    assert.equal(v.policy.outcome, 'changed');
+    assert.ok(typesOn(site, 'policy').includes('Article'), 'nothing written');
+    assert.notEqual(v.policy.plan.id, c.v.policy.plan.id);
+    await (await service.startApply({ ...c.args, pages: approvals(v, ['policy']) }, c.d)).run();
+    assert.equal(byKind(await view(c.check, c.d)).policy.outcome, 'fixed', 'after approving the new version');
+  });
+
+  test('one failing page does not stop the others', async () => {
+    const site = fakeSite(['policy', 'contact']);
+    const c = await previewed(site);
+    site.page('contact').bridge.state.fail.putSchemaOverride = { code: 'PERMISSION_DENIED', message: 'denied' };
+    await (await service.startApply({ ...c.args, pages: approvals(c.v, ['contact', 'policy']) }, c.d)).run();
+    const v = byKind(await view(c.check, c.d));
+    assert.deepEqual([v.contact.outcome, v.policy.outcome], ['failed', 'fixed']);
+    assert.ok(v.contact.message, 'with a reason');
+  });
+
+  test('a copy of the old type printed elsewhere: rolled back, reported as failed', async () => {
+    const site = fakeSite(['policy']);
+    const c = await previewed(site);
+    const p = site.page('policy');
+    const put = p.bridge.putSchemaOverride;
+    p.bridge.putSchemaOverride = async (...a) => { const r = await put(...a); p.graph.push({ '@type': 'Article', '@id': `${p.url}#theme` }); return r; };
+    await (await service.startApply({ ...c.args, pages: approvals(c.v, ['policy']) }, c.d)).run();
+    const v = byKind(await view(c.check, c.d));
+    assert.equal(v.policy.outcome, 'failed');
+    assert.match(v.policy.message, /Article is still on the page/);
+    assert.deepEqual(p.bridge.state.entries, {});
+  });
+
+  test('edit: the owner picks another page type; the approval is for that version', async () => {
+    const site = fakeSite(['policy']);
+    const url = `${SITE}/policy/`;
+    const c = await previewed(site, {}, { urls: [url], types: { [url]: 'AboutPage' } });
+    assert.deepEqual(c.v.policy.plan.nodes.map((n) => n.after?.['@type'] || null), [null, 'AboutPage']);
+    await assert.rejects(() => service.startPreviews({ ...c.args, urls: [url], types: { [url]: 'Product' } }, c.d), (e) => e.code === 'INVALID_TYPE');
+    await (await service.startApply({ ...c.args, pages: approvals(c.v, ['policy']) }, c.d)).run();
+    assert.ok(typesOn(site, 'policy').includes('AboutPage'));
+  });
+
+  test('a second click while a job runs is refused', async () => {
+    const site = fakeSite(['policy']);
+    const c = await checked(site);
+    const first = await service.startPreviews(c.args, c.d);
+    await assert.rejects(() => service.startPreviews(c.args, c.d), (e) => e.code === 'CHECK_BUSY');
+    await first.run();
+    assert.equal((await SchemaTypeCheck.findById(c.check._id).lean()).job.state, 'done');
+  });
+});

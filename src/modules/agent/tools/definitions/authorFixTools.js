@@ -14,7 +14,7 @@ const S = (maxLength, extra = {}) => ({ type: 'string', maxLength, ...extra });
 const obj = (properties, required = []) => ({ type: 'object', additionalProperties: false, properties, required });
 
 const ISSUE_LABELS = Object.freeze({
-  invalid_schema_type: 'Invalid schema type', article_schema: 'Article schema', author_name_bio: 'Author name and bio',
+  invalid_schema_type: 'Schema type doesn\'t match page', article_schema: 'Article schema', author_name_bio: 'Author name and bio',
   person_schema_linked: 'Author expertise in schema', author_photo: 'Author photo', multiple_h1_tags: 'Multiple H1 headings',
   heading_hierarchy_skipped: 'Skipped heading levels',
 });
@@ -88,6 +88,15 @@ export function createAuthorFixTools(deps = {}) {
     startPreview: deps.startPreview || (async (task, ctx) => (await import('../../../author_schema_fix/service/fixTasks.js')).startTaskPreview(task, { userId: ctx.userId })),
     latestPlan: deps.latestPlan || (async (task) => (await import('../../../author_schema_fix/service/fixPlanService.js')).latestPlan({ projectId: task.projectId, taskId: task._id })),
     previewWaitMs: deps.previewWaitMs ?? 150_000,
+    loadCheckId: deps.loadCheckId || (async (ctx) => {
+      const { default: AgentRun } = await import('../../model/AgentRun.js');
+      return (await AgentRun.findById(ctx.runId, { authorFix: 1 }).lean())?.authorFix?.checkId || null;
+    }),
+    readCheck: deps.readCheck || (async (ctx, checkId) => {
+      const { default: checks } = await import('../../../author_schema_fix/service/schemaTypeCheck.js');
+      return checks.describeCheck(await checks.loadCheck({ checkId, projectId: ctx.projectId }));
+    }),
+    pollMs: deps.pollMs ?? 2_000,
   };
   // Batched reads for the page overview (one query each instead of two per page). A caller that injects its own
   // per-page loadTask / latestPlan (tests) keeps the per-page path, so the injected behaviour is what runs.
@@ -177,7 +186,45 @@ export function createAuthorFixTools(deps = {}) {
     },
   };
 
-  return [preview, status];
+  const schemaCheck = {
+    name: 'author_fix_schema_check',
+    description: 'Reads the schema type check of this chat: every affected page, what kind of page it is, the schema type it has, the type it needs, and whether it is ready to fix, already correct, manual or needs review, plus what was fixed, undone or failed. The server does the check and it waits for it. The owner already sees the full table with buttons (generate, before/after, apply, undo) under your answer: never repeat the table or list every page. Answer in at most 3 short sentences: how many pages need a change and which kinds, what needs the owner (needs review, manual, or site_message when the plugin cannot apply fixes), and that they choose in the table. Never say search engines penalise this. Give manual steps only when the owner asks or the page is manual. It never changes anything.',
+    kind: 'read',
+    risk: 'low',
+    requires: [],
+    inputSchema: obj({}),
+    outputFields: ['pages', 'summary', 'still_checking', 'site_ready', 'site_message'],
+    siteTextFields: [],
+    maxResultChars: 12000,
+    async handler(ctx) {
+      const checkId = await d.loadCheckId(ctx);
+      if (!checkId) throw refuse('NOT_A_SCHEMA_TYPE_CHAT', 'This chat has no schema type check. Open it with "Fix with AI" on the issue "Schema type doesn\'t match page".');
+      let view;
+      try {
+        const until = Date.now() + d.previewWaitMs;
+        for (;;) {
+          view = await d.readCheck(ctx, checkId); // eslint-disable-line no-await-in-loop
+          if (!(view.job.kind === 'check' && view.job.running) || Date.now() >= until) break;
+          await new Promise((r) => { setTimeout(r, d.pollMs).unref?.(); }); // eslint-disable-line no-await-in-loop
+        }
+      } catch (error) { throw asRefusal(error); }
+      const VERDICTS = { fix: 'ready to fix', correct: 'already correct', manual: 'manual', needs_review: 'needs review' };
+      const stateOf = (p) => (p.outcome && !['ready', 'skipped'].includes(p.outcome) ? p.outcome : p.state === 'failed' ? 'could not be read' : VERDICTS[p.check?.verdict] || 'being checked');
+      const counts = {};
+      const lines = view.pages.map((p) => {
+        const s = stateOf(p);
+        counts[s] = (counts[s] || 0) + 1;
+        const c = p.check;
+        return `${p.url}: ${s}${c ? `; ${c.label}; has ${c.currentTypes.join(' + ') || 'none'}; needs ${c.recommended.join(' + ')}; ${c.confidence} confidence${c.note ? `; ${c.note}` : ''}` : ''}${p.fixError ? `; ${p.fixError.message}` : ''}`;
+      });
+      return {
+        pages: clip(lines.join(' | '), 9000), summary: `${view.pages.length} pages: ${Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(', ')}`,
+        still_checking: view.job.running, site_ready: view.site.ready, site_message: view.site.message,
+      };
+    },
+  };
+
+  return [preview, status, schemaCheck];
 }
 
 export default createAuthorFixTools;

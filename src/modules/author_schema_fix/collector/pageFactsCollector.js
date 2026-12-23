@@ -125,6 +125,9 @@ export function mergeFacts({ wordpress, rendered, gravatar = {} }) {
       graph,
       invalid_json_ld_blocks: rendered?.invalid_json_ld_blocks || 0,
       signals: rendered?.signals || null,
+      // python shared/page_schema_type.py on the live page: what it is and which schema types contradict that
+      page_type: rendered?.page_type || null,
+      schema_sources: Array.isArray(rendered?.schema_sources) ? rendered.schema_sources : [],
     },
   };
 }

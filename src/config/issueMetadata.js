@@ -103,7 +103,7 @@ export const CANONICAL_ISSUE_TITLES = {
   sameas_array:                   "sameAs Array Missing or Incomplete",
   deprecated_schema_types:        "Deprecated Schema Type Used",
   duplicate_schema_formats:       "Duplicate Schema Formats",
-  invalid_schema_type:            "Invalid Schema Type for Page",
+  invalid_schema_type:            "Schema type doesn't match page",
   schema_type_conflict:           "Conflicting Schema Types Detected",
 
   // Crawlability / technical

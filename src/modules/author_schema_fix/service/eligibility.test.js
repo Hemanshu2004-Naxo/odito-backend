@@ -3,7 +3,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import {
-  siteStateOf, issueVerdict, pageVerdict, builderOf, getAuthorFixEligibility, clearEligibilityCache, AUTHOR_FIX_MIN_BRIDGE,
+  siteStateOf, siteBlock, schemaTypePage, issueVerdict, pageVerdict, builderOf, getAuthorFixEligibility, clearEligibilityCache, AUTHOR_FIX_MIN_BRIDGE,
 } from './eligibility.js';
 
 const ready = (provider = 'rank_math', version = AUTHOR_FIX_MIN_BRIDGE) => siteStateOf({ connected: true, bridge: { installed: true, bridgeVersion: version, provider } });
@@ -23,6 +23,35 @@ describe('site state', () => {
     assert.equal(ready('aioseo').state, 'out_of_scope');
     assert.equal(ready('multiple').state, 'out_of_scope');
     for (const p of ['rank_math', 'yoast', 'none']) assert.equal(ready(p).state, 'ready');
+  });
+});
+
+describe('each reason Odito cannot apply is its own state', () => {
+  const plugin = (over) => ({ connected: true, pluginVersion: '2.1.0', fixes: { available: true, allowed: false, needsUpdate: false }, ...over });
+  const who = (site) => issueVerdict('invalid_schema_type', site, [{ url: 'https://x.test/a', supported: true }]).who;
+  test('connect / update / allow / not answering, each with its own message; never plain "You"', () => {
+    const states = {
+      connect: siteStateOf({ connected: false }),
+      update: siteStateOf({ connected: false, plugin: plugin({ pluginVersion: '1.3.0', fixes: { available: true, needsUpdate: true } }) }),
+      allow: siteStateOf({ connected: false, plugin: plugin() }),
+      offline: siteStateOf({ connected: true, error: new Error('timeout') }),
+    };
+    for (const [expected, site] of Object.entries(states)) {
+      assert.equal(who(site), expected);
+      assert.ok(siteBlock(site).message && siteBlock(site).code);
+    }
+    assert.equal(new Set(Object.values(states).map((x) => x.message)).size, 4);
+    assert.match(states.update.message, /1\.3\.0.*version 2\.0\.0 or newer/);
+    assert.match(states.allow.message, /Allow Odito to apply fixes/);
+    assert.doesNotMatch(Object.values(states).map((x) => x.message).join(' '), /Application Password/i);
+    assert.equal(siteBlock(ready()), null);
+  });
+  test('schema type list: service, blog list and shop pages say why they are not automatic yet', () => {
+    const p = { url: 'https://x.test/a', supported: true, reason: null };
+    assert.equal(schemaTypePage(p, { pageType: 'legal' }).supported, true);
+    assert.match(schemaTypePage(p, { pageType: 'service' }).reason, /Service item/);
+    assert.match(schemaTypePage(p, { manualReason: 'blog_index' }).reason, /blog list pages are manual for now/);
+    assert.match(schemaTypePage(p, { manualReason: 'shop_page' }).reason, /shop pages are manual for now/);
   });
 });
 

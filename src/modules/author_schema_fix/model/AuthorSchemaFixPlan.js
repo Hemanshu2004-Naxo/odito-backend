@@ -70,6 +70,8 @@ const planSchema = new mongoose.Schema({
     required: { type: Boolean, default: false },
     reasons: { type: [String], default: [] },
     approvedBy: { type: mongoose.Schema.Types.ObjectId, default: null },
+    // the exact version the user approved: apply refuses any plan whose fingerprint is not this one
+    fingerprint: { type: String, default: null },
     approvedAt: { type: Date, default: null },
   },
   replannedFrom: { type: mongoose.Schema.Types.ObjectId, default: null },

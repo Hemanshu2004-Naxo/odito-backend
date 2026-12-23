@@ -107,11 +107,20 @@ test('skipped quietly: already running, not crawled, an error', async () => {
   }
 });
 
-test('nothing happens when the change was not applied or the fix was not started from WordPress', async () => {
+test('AgentChange approvals: nothing happens when the change was not applied or the fix was not started from WordPress', async () => {
   const c = recheck({ root: null });
   assert.equal(await recheckAfterChange(change()), null);
   recheck();
   assert.equal(await recheckAfterChange(change({ status: 'failed' })), null);
-  assert.equal(await recheckAfterAuthorFix({ projectId: P, taskId: 't', pageUrl: 'x', pageStatus: 'rolled_back' }), null);
+  assert.equal(await recheckAfterAuthorFix({ projectId: P, taskId: 't', pageUrl: 'x', pageStatus: 'failed' }), null);
   assert.equal(c.verify.length, 0);
+});
+
+test('author & schema fixes: a dashboard fix and an Undo check the page again too, so the count follows', async () => {
+  for (const pageStatus of ['applied_verified', 'rolled_back']) {
+    const c = recheck({ root: null });
+    await recheckAfterAuthorFix({ projectId: P, taskId: 't', pageUrl: 'https://shop.example/a', pageStatus });
+    assert.equal(c.verify.length, 1, pageStatus);
+    assert.equal(c.save?.length ?? 0, 0, 'no WordPress chat to note it on');
+  }
 });

@@ -133,6 +133,14 @@ export function nextFakeAuthorFixTurn(messages) {
   return reply([{ type: 'text', text }], 'end_turn', turn);
 }
 
+/** Schema type chats: read the check, then one short answer. */
+export function nextFakeSchemaCheckTurn(messages) {
+  const results = messages.at(-1)?.role === 'user' && Array.isArray(messages.at(-1).content) ? lastToolResults(messages) : [];
+  if (!results.length) return reply([toolUse('author_fix_schema_check', {})], 'tool_use', 0);
+  const out = parse(results[0]?.content);
+  return reply([{ type: 'text', text: `I checked your pages (dev fake run). ${plain(out?.summary || '')}. Choose what to fix in the table below; nothing changes before you approve it.` }], 'end_turn', 1);
+}
+
 /** Same contract as createAgentLlm(): { isAvailable(), create(args) }. */
 export function createFakeAgentLlm({ env = process.env, stepDelayMs = 900 } = {}) {
   if (String(env.NODE_ENV || '').toLowerCase() === 'production') throw new Error('The fake agent model cannot run in production.');
@@ -143,6 +151,7 @@ export function createFakeAgentLlm({ env = process.env, stepDelayMs = 900 } = {}
       await sleep(stepDelayMs, args.signal);
       // Small talk ("Hi", "thanks") is sent with no tools: answer in plain text, as the real model does.
       if (!(args.tools || []).length) return reply([{ type: 'text', text: 'Hi! I can show your most important SEO issues, summarise your Search Console clicks or suggest better meta titles. Which one should I start with?' }], 'end_turn', 0);
+      if ((args.tools || []).some((t) => t.name === 'author_fix_schema_check')) return nextFakeSchemaCheckTurn(args.messages || []);
       const authorFix = (args.tools || []).some((t) => t.name === 'author_fix_preview');
       return authorFix ? nextFakeAuthorFixTurn(args.messages || []) : nextFakeTurn(args.messages || []);
     },

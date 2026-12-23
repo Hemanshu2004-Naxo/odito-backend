@@ -110,7 +110,7 @@ function limitToScope(result, limit) {
 }
 
 export const DEFAULT_SEVERITY = Object.freeze({
-  invalid_schema_type: 'high', article_schema: 'high', author_name_bio: 'medium', person_schema_linked: 'medium',
+  invalid_schema_type: 'medium', article_schema: 'high', author_name_bio: 'medium', person_schema_linked: 'medium',
   author_photo: 'medium', multiple_h1_tags: 'high', heading_hierarchy_skipped: 'medium', heading_hierarchy_template: 'low',
 });
 
@@ -207,7 +207,8 @@ export async function runEngine(facts, { auditIssues = [], all = false, judgment
     return sanitize({
       key,
       ...rest,
-      severity: (key === 'heading_hierarchy_template' ? 'low' : issue?.severity) || DEFAULT_SEVERITY[key] || 'medium',
+      // rows stored before 2026-12-23 still say high for this rule
+      severity: (key === 'heading_hierarchy_template' ? 'low' : key === 'invalid_schema_type' ? 'medium' : issue?.severity) || DEFAULT_SEVERITY[key] || 'medium',
       audit_issue: issue ? { rule_id: issue.rule_id, dedup_key: issue.dedup_key || null, data_path: issue.data_path || null } : null,
     });
   });

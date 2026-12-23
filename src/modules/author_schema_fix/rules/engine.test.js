@@ -186,28 +186,51 @@ describe('page type (A)', () => {
     f.rendered.signals.schema.page_level_types = ['AboutPage', 'BlogPosting', 'Organization', 'Product', 'WebSite'];
     return f;
   };
-  test('Yoast service page: wrong WebPage subtype re-typed, stray Product removed (one issue, two ops)', () => {
-    const issue = { rule_id: 'invalid_schema_type', context: { invalid_types: ['AboutPage', 'Product'], suggested: 'WebPage, Service' } };
-    const r = planPageType(serviceFacts(), { issue });
+  const U = 'https://naxonify.com/technical-seo/';
+  const as = (f, page_type, sources = []) => { f.rendered.page_type = { confidence: 'high', reason: 'r', needs_review: false, manual_reason: null, wrong_types: [], ...page_type }; f.rendered.schema_sources = sources; return f; };
+  const legal = { type: 'legal', recommended: ['WebPage'], wrong_types: ['AboutPage', 'Product'] };
+  const plan = (f, ctx = {}) => planPageType(f, { issue: { rule_id: 'invalid_schema_type', context: ctx } });
+
+  test('policy page: the page item becomes WebPage and the stray Product goes, in one all-or-nothing issue', () => {
+    const r = plan(as(serviceFacts(), legal));
     assert.equal(r.status, 'auto_fix');
-    assert.deepEqual(r.ops, [
-      { op: 'jsonld.set_type', node_id: 'https://naxonify.com/technical-seo/#webpage', from: ['AboutPage'], to: 'WebPage', reason: 'AboutPage is not valid for this page type; the page node becomes WebPage.' },
-      { op: 'jsonld.remove_node', node_id: 'https://naxonify.com/technical-seo/#product', types: ['Product'], reason: 'Product is not valid for this page type.', preview: { name: 'Audit' } },
-    ]);
+    assert.deepEqual(r.ops.map((o) => [o.op, o.node_id, o.to || o.types]), [['jsonld.remove_node', `${U}#product`, ['Product']], ['jsonld.set_type', `${U}#webpage`, 'WebPage']]);
   });
-  test('types parsed from detected_value when an old issue has no context', () => {
-    const r = planPageType(serviceFacts(), { issue: { detected_value: 'Found: Product | Page type: Service' } });
-    assert.deepEqual(r.ops.map((o) => o.op), ['jsonld.remove_node']);
+  test('the live page decides, not the audit label or its reported types', () => {
+    const r = plan(as(serviceFacts(), { type: 'legal', recommended: ['WebPage'], wrong_types: [] }), { invalid_types: ['Product'], page_type: 'legal' });
+    assert.equal(r.status, 'false_positive');
   });
-  test('a referenced node is never removed; a type no longer on the page is a false positive', () => {
-    const f = serviceFacts();
-    f.rendered.graph.find((n) => n['@type'] === 'BlogPosting').about = { '@id': 'https://naxonify.com/technical-seo/#product' };
-    assert.equal(planPageType(f, { issue: { context: { invalid_types: ['Product'] } } }).status, 'manual_required');
-    assert.equal(planPageType(f, { issue: { context: { invalid_types: ['Recipe'] } } }).status, 'false_positive');
+  test('contact page: the EXISTING page item becomes ContactPage; no second page item', () => {
+    const f = as(serviceFacts(), { type: 'contact', recommended: ['ContactPage'], wrong_types: ['Product'] });
+    f.rendered.graph.find((n) => n['@id'] === `${U}#webpage`)['@type'] = 'WebPage';
+    const r = plan(f);
+    assert.deepEqual(r.ops.filter((o) => o.op === 'jsonld.set_type').map((o) => [o.node_id, o.from, o.to]), [[`${U}#webpage`, ['WebPage'], 'ContactPage']]);
+    assert.deepEqual([...new Set(r.ops.map((o) => o.op))].sort(), ['jsonld.remove_node', 'jsonld.set_type']);
+  });
+  test('service page: nothing is written until the plugin can add a Service item (never half a fix)', () => {
+    const r = plan(as(serviceFacts(), { type: 'service', recommended: ['WebPage', 'Service'], wrong_types: ['Product'] }));
+    assert.deepEqual([r.status, r.ops.map((o) => [o.op, o.code])], ['manual_required', [['manual.instruction', 'needs_service']]]);
+  });
+  test('needs review, blog list, shop, and a missing analyzer answer are never written, even with a chosen type', () => {
+    for (const [pt, code] of [[{ ...legal, type: 'service', needs_review: true }, 'needs_review'], [{ ...legal, type: 'collection', manual_reason: 'blog_index' }, 'blog_index'], [{ ...legal, type: 'collection', manual_reason: 'shop_page' }, 'shop_page'], [{ type: null }, 'analyzer_outdated']]) {
+      const r = plan(as(serviceFacts(), pt), { chosen_type: 'AboutPage' });
+      assert.deepEqual([r.status, r.ops[0].code], ['manual_required', code]);
+    }
+  });
+  test('the owner can pick another page type; anything outside the list is ignored', () => {
+    assert.equal(plan(as(serviceFacts(), legal), { chosen_type: 'CollectionPage' }).ops.at(-1).to, 'CollectionPage');
+    assert.equal(plan(as(serviceFacts(), legal), { chosen_type: 'Product' }).ops.at(-1).to, 'WebPage');
+  });
+  test('one unsafe part stops the whole page: referenced node, or markup printed by the theme', () => {
+    const f = as(serviceFacts(), legal);
+    f.rendered.graph.find((n) => n['@type'] === 'BlogPosting').about = { '@id': `${U}#product` };
+    assert.deepEqual(plan(f).ops.map((o) => o.code), ['node_referenced']);
+    const theme = as(serviceFacts(), legal, [{ id: `${U}#product`, types: ['Product'], source: 'other' }]);
+    assert.deepEqual(plan(theme).ops.map((o) => o.code), ['schema_source_not_overridable']);
   });
   test('no SEO plugin: the markup comes from somewhere Odito cannot override -> manual', () => {
-    const f = withEnv(serviceFacts(), { seo_plugin: 'none' });
-    assert.equal(planPageType(f, { issue: { context: { invalid_types: ['Product'] } } }).status, 'manual_required');
+    const f = withEnv(as(serviceFacts(), legal), { seo_plugin: 'none' });
+    assert.deepEqual(plan(f).ops.map((o) => o.code), ['schema_source_not_overridable']);
   });
 });
 

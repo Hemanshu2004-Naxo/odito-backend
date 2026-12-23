@@ -188,7 +188,7 @@ export async function applyAuthorSchemaFix(req, res) {
     const connection = await resolveTarget(task, deps);
     const input = { planId, projectId: task.projectId, taskId: task._id, connection, userId: req.user?._id || null };
     const result = await deps.service.applyPlan(input);
-    // Only when this fix was started from WordPress: checks the page again in the background (pluginFixRecheck.js).
+    // Checks the page again in the background so the issue count follows (pluginFixRecheck.js; free, one page).
     recheckAfterAuthorFix({ projectId: task.projectId, taskId: task._id, pageUrl: task.pageUrl, pageStatus: result.plan?.pageStatus });
     return res.status(200).json({ success: true, data: { code: result.code, plan: result.plan, reverifyStarted: false } });
   } catch (error) { return sendError(res, req, 'applyAuthorSchemaFix', error); }
@@ -225,7 +225,9 @@ export async function rollbackAuthorSchemaFix(req, res) {
     const connection = await resolveTarget(task, deps);
     const userId = req.user?._id || null;
     const result = await deps.service.rollbackFixes({ projectId: task.projectId, taskId: task._id, issueKeys, connection, userId });
-    // The rollback is confirmed on a live read of the page through the Bridge; no crawl runs afterwards.
+    // The rollback is confirmed on a live read of the page through the Bridge; the page is then checked again in the
+    // background so the issue comes back in the list.
+    if (!result.alreadyRolledBack) recheckAfterAuthorFix({ projectId: task.projectId, taskId: task._id, pageUrl: task.pageUrl, pageStatus: result.plan?.pageStatus });
     return res.status(200).json({ success: true, data: { results: result.results, plan: result.plan, alreadyRolledBack: Boolean(result.alreadyRolledBack), reverifyStarted: false } });
   } catch (error) { return sendError(res, req, 'rollbackAuthorSchemaFix', error); }
 }

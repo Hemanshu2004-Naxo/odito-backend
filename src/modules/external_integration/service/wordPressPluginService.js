@@ -11,7 +11,7 @@ import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import { signedPushEnabled, clearedKeys, newPendingKey, loadKeys, requestRotation } from '../signing/signingKeys.js';
 import { signedRequest } from '../signing/signedClient.js';
 import { canApplyFixes, pluginProblem } from './pluginTransport.js';
-import { isVersionAtLeast } from './seoBridgeVersion.js';
+import { isVersionAtLeast, MIN_FIX_PLUGIN_VERSION } from './seoBridgeVersion.js';
 
 /**
  * WordPress Plugin Service — pairing, plugin-credential lifecycle, status,
@@ -31,8 +31,7 @@ import { isVersionAtLeast } from './seoBridgeVersion.js';
 
 const PAIRING_TOKEN_BYTES = 32;
 const PAIRING_TOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
-/** The first plugin version that contains the fix code and accepts signed requests. */
-export const MIN_FIX_PLUGIN_VERSION = '2.0.0';
+export { MIN_FIX_PLUGIN_VERSION };
 const DISCONNECT_TIMEOUT_MS = 5_000; // someone is waiting for the Disconnect button
 
 export const SITE_URL_MISMATCH = 'SITE_URL_MISMATCH';

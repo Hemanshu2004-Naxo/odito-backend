@@ -43,6 +43,8 @@ function collector(factsNow, order) {
 }
 const crawlOf = (auditIssues, order, crawledPage = null) => async ({ url }) => { order?.push(`crawl ${url}`); return { runId: 'run1', completedAt: new Date(), auditIssues, crawledPage }; };
 const quietLog = { error: () => {}, warn: () => {} };
+/** The owner approves the version on screen, as every apply needs. */
+const approve = (plan) => approvePlan({ planId: plan.id, projectId: ids.projectId, userId: ids.userId, fingerprint: plan.fingerprint });
 const preview = (deps) => previewFix({ ...ids, connection: {}, postId: 77 }, { judgments, ...deps });
 
 describe('preview', () => {
@@ -83,6 +85,36 @@ describe('preview', () => {
   });
 });
 
+describe('every apply needs a recorded approval of the exact version', () => {
+  const small = () => outlineFacts({ headings: [[2, 'A'], [4, 'B']] });
+  const noWrite = { execute: async () => { throw new Error('must not write'); } };
+  const input = (plan) => ({ planId: plan.id, projectId: ids.projectId, connection: {}, userId: ids.userId });
+
+  test('a one-heading change ("previewed", under the size limit) is refused too, before the site is read', async () => {
+    const plan = await preview({ collect: collector(small), crawl: crawlOf([{ rule_id: 'heading_hierarchy_skipped' }]) });
+    assert.equal(plan.status, 'previewed');
+    let reads = 0;
+    await assert.rejects(() => applyPlan(input(plan), { judgments, collect: async () => { reads += 1; return small(); }, ...noWrite }), (e) => e.code === 'APPROVAL_REQUIRED');
+    assert.equal(reads, 0);
+    assert.equal(await WordPressFixRecord.countDocuments({ taskId: ids.taskId }), 0);
+  });
+
+  test('"approved" without who / when / this fingerprint is not an approval', async () => {
+    for (const patch of [{ 'approval.fingerprint': null }, { 'approval.fingerprint': 'f'.repeat(64) }, { 'approval.approvedBy': null }, { 'approval.approvedAt': null }]) {
+      ids.taskId = oid();
+      const plan = await preview({ collect: collector(small), crawl: crawlOf([{ rule_id: 'heading_hierarchy_skipped' }]) });
+      await approve(plan);
+      await AuthorSchemaFixPlan.updateOne({ _id: plan.id }, { $set: patch });
+      await assert.rejects(() => applyPlan(input(plan), { judgments, collect: collector(small), ...noWrite }), (e) => e.code === 'APPROVAL_REQUIRED', JSON.stringify(patch));
+    }
+  });
+
+  test('an approval needs a signed-in user', async () => {
+    const plan = await preview({ collect: collector(small), crawl: crawlOf([{ rule_id: 'heading_hierarchy_skipped' }]) });
+    await assert.rejects(() => approvePlan({ planId: plan.id, projectId: ids.projectId, userId: null, fingerprint: plan.fingerprint }), (e) => e.code === 'APPROVER_REQUIRED');
+  });
+});
+
 describe('preview uses the stored audit (no crawl) when Odito has the page', () => {
   test('stored copy + open issues: no crawl, plan says source stored', async () => {
     const order = [];
@@ -108,6 +140,7 @@ describe('apply re-reads the facts and compares the fingerprint', () => {
     assert.equal(plan.status, 'previewed');
     facts = outlineFacts({ headings: [[2, 'A'], [4, 'B (edited)']] });
     let executed = 0;
+    await approve(plan);
     const res = await applyPlan({ planId: plan.id, projectId: ids.projectId, connection: {} }, { judgments, collect: collector(() => facts), execute: async () => { executed += 1; } });
     assert.equal(res.code, 'PLAN_CHANGED');
     assert.equal(executed, 0);
@@ -131,6 +164,7 @@ describe('apply re-reads the facts and compares the fingerprint', () => {
     };
     const plan = await preview({ collect: collector(live), crawl: crawlOf([{ rule_id: 'heading_hierarchy_skipped' }]) });
     assert.equal(plan.status, 'previewed', 'two headings change: under the auto-apply limit');
+    await approve(plan);
     const res = await applyPlan({ planId: plan.id, projectId: ids.projectId, connection: {}, userId: ids.userId }, {
       judgments, collect: collector(live), execute: (input) => executeIssue(input, { bridge }),
     });
@@ -157,6 +191,7 @@ describe('apply re-reads the facts and compares the fingerprint', () => {
     const plan = await preview({ collect: collector(() => facts), crawl: crawlOf([{ rule_id: 'heading_hierarchy_skipped' }]) });
     let reads = 0;
     // apply's own re-read matches the preview; the post-write reading still shows the old outline (e.g. a cache the purge missed)
+    await approve(plan);
     const res = await applyPlan({ planId: plan.id, projectId: ids.projectId, connection: {} }, {
       judgments, collect: async () => { reads += 1; return clone(facts); },
       execute: (input) => executeIssue(input, { bridge }), rollback: (input) => rollbackIssue(input, { bridge }), log: quietLog,
@@ -190,6 +225,11 @@ test('fingerprint ignores read time but not the touched schema node', () => {
   const g = clone(f);
   g.rendered.graph.find((n) => n['@id'] === 'https://naxonify.com/technical-seo/#richSnippet').headline = 'Edited';
   assert.notEqual(planFingerprint(issues, g), a);
+  // any other node on the page counts too for a schema change; its order does not
+  const other = clone(f);
+  other.rendered.graph.push({ '@type': 'FAQPage', '@id': 'https://naxonify.com/technical-seo/#faq' });
+  assert.notEqual(planFingerprint(issues, other), a);
+  assert.equal(planFingerprint(issues, { ...clone(f), rendered: { ...clone(f).rendered, graph: clone(f).rendered.graph.reverse() } }), a);
 });
 
 // ── Step 5: jobs, reverify, rollback ──────────────────────────────────────────────────────────────
@@ -214,6 +254,7 @@ function headingSite() {
 
 async function appliedPlan(site) {
   const plan = await preview({ collect: collector(site.live), crawl: crawlOf([{ rule_id: 'heading_hierarchy_skipped', data_path: 'headings.hierarchy' }]) });
+  await approve(plan);
   const res = await applyPlan({ planId: plan.id, projectId: ids.projectId, connection: {}, userId: ids.userId }, { judgments, collect: collector(site.live), ...site.exec });
   // apply confirms the write on a live read of the page and is done: no crawl is waited for
   assert.equal(res.code, 'VERIFIED', JSON.stringify(res.plan.results));
@@ -429,6 +470,7 @@ describe('reverify: the fresh crawl decides', () => {
     const site = headingSite();
     const fresh = await preview({ collect: collector(site.live), crawl: crawlOf([{ rule_id: 'heading_hierarchy_skipped' }]) });
     await assert.rejects(() => startReverify({ planId: fresh.id, projectId: ids.projectId, connection: {} }, { judgments }), (e) => e.code === 'PLAN_NOT_VERIFIABLE');
+    await approve(fresh);
     const applied = await applyPlan({ planId: fresh.id, projectId: ids.projectId, connection: {} }, { judgments, collect: collector(site.live), ...site.exec });
     await startReverify({ planId: applied.plan.id, projectId: ids.projectId, connection: {} }, { judgments });
     await assert.rejects(() => startReverify({ planId: applied.plan.id, projectId: ids.projectId, connection: {} }, { judgments }), (e) => e.code === 'FIX_BUSY');
@@ -599,6 +641,7 @@ describe('rollback is confirmed on the live page; apply and rollback are safe to
   test('two applies at the same time: one writes, the other is refused', async () => {
     const site = headingSite();
     const plan = await preview({ collect: collector(site.live), crawl: crawlOf([{ rule_id: 'heading_hierarchy_skipped', data_path: 'headings.hierarchy' }]) });
+    await approve(plan);
     const go = () => applyPlan({ planId: plan.id, projectId: ids.projectId, connection: {}, userId: ids.userId }, { judgments, collect: collector(site.live), ...site.exec });
     const out = await Promise.allSettled([go(), go()]);
     assert.equal(out.filter((o) => o.status === 'fulfilled').length, 1);

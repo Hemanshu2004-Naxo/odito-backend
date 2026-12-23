@@ -130,7 +130,8 @@ function cleanAuthorFix(fix) {
     .filter((p) => p && typeof p.url === 'string' && /^https?:\/\//i.test(p.url) && /^[0-9a-f]{24}$/i.test(String(p.taskId)))
     .slice(0, 50)
     .map((p) => ({ url: p.url.slice(0, 2048), taskId: new mongoose.Types.ObjectId(String(p.taskId)) }));
-  return pages.length ? { issueCode: fix.issueCode.slice(0, 64), pages } : null;
+  const checkId = /^[0-9a-f]{24}$/i.test(String(fix.checkId || '')) ? new mongoose.Types.ObjectId(String(fix.checkId)) : null;
+  return pages.length || checkId ? { issueCode: fix.issueCode.slice(0, 64), pages, checkId } : null;
 }
 
 export function createAgentRunner({
@@ -243,10 +244,10 @@ export function createAgentRunner({
     // "Fix with AI" (author & schema): the handoff passes the pages; a follow-up in that chat keeps them.
     let fix = cleanAuthorFix(authorFix);
     if (!fix && chatId) {
-      const earlier = await Run.findOne({ ...conversationFilter(projectId, String(chatId)), 'authorFix.pages.0': { $exists: true } }, { authorFix: 1 }).sort({ createdAt: -1 }).lean().catch(() => null);
+      const earlier = await Run.findOne({ ...conversationFilter(projectId, String(chatId)), $or: [{ 'authorFix.pages.0': { $exists: true } }, { 'authorFix.checkId': { $type: 'objectId' } }] }, { authorFix: 1 }).sort({ createdAt: -1 }).lean().catch(() => null);
       fix = cleanAuthorFix(earlier?.authorFix);
     }
-    const plan = cost ? costPlan({ kind, text, ...(fix ? { focus: 'author_fix' } : {}) }, cost.env, { previousTasks }) : null;
+    const plan = cost ? costPlan({ kind, text, ...(fix ? { focus: fix.checkId ? 'schema_type' : 'author_fix' } : {}) }, cost.env, { previousTasks }) : null;
     // Step by step: "start with the first one only" / "do the next one" is one proposal, then the agent asks.
     if (plan?.oneItem) maxProposals = 1;
     const runModel = plan && !cost.keepModel ? plan.model : config.model;

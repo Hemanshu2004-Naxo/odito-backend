@@ -56,6 +56,8 @@ export const FOCUS_TOOLS = Object.freeze({
   reviews: Object.freeze(['read_reviews', 'draft_review_reply', 'list_datasets', 'query_dataset', 'summarize_dataset']),
   // "Fix with AI" on an author & schema issue: preview and read the existing fix; approval and writes are the owner's clicks.
   author_fix: Object.freeze(['author_fix_preview', 'author_fix_status']),
+  // Schema type issue: the server checks every page and the card shows the table; the agent only reads the outcome.
+  schema_type: Object.freeze(['author_fix_schema_check']),
   data: Object.freeze(['list_datasets', 'query_dataset', 'summarize_dataset', 'read_issues', 'read_page_seo', 'read_crawled_page', 'read_search_console', 'read_index_status']),
   // "Hi", "thanks", "what can you do": a short friendly reply from the prompt alone, no tool calls (one cheap model call).
   // Site-wide: one preview of every flagged page, ONE proposal (never page by page).
@@ -175,7 +177,7 @@ function countTargets(text) {
  */
 export function classifyTask(task) {
   // Set only by the server (agentRunner.startRun with an authorFix context): the owner's text never selects it.
-  if (task?.focus === 'author_fix') return { type: 'standard', focus: 'author_fix', targets: 0, writes: false };
+  if (task?.focus === 'author_fix' || task?.focus === 'schema_type') return { type: 'standard', focus: task.focus, targets: 0, writes: false };
   if (!task || task.kind !== 'custom') return { type: 'standard', focus: 'general', targets: 0, writes: true }; // fix_issues: the agent picks across pages
   const text = String(task.text || '');
   if (isSmallTalk(text)) return { type: 'simple', focus: 'chat', targets: 0, writes: false };
