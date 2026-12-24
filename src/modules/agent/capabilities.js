@@ -45,7 +45,7 @@ export const AGENT_CAPABILITIES = Object.freeze([
     manual: 'In WordPress → Media, open each image and fill in "Alternative text" with a short description of what it shows.',
   },
   {
-    key: 'author_schema', label: 'Author & Article schema and heading levels', scope: 'page', focus: 'author_fix', platforms: ['wordpress'],
+    key: 'author_schema', label: 'Page schema types (WebPage, Contact, About, Service schema), Author & Article schema and heading levels', scope: 'page', focus: 'author_fix', platforms: ['wordpress'],
     tools: ['author_fix_preview', 'author_fix_status'], minBridge: BRIDGE_CAPABILITY_MIN_VERSIONS.author_schema_fix,
     issueCodes: [...AUTHOR_FIX_ISSUE_CODES],
     manual: 'Open the issue in Odito for the exact steps for your editor and SEO plugin.',

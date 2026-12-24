@@ -17,7 +17,7 @@
 import { typesOf } from '../../schema-evidence/schemaGraph.js';
 import { graphOf, seoPluginOf, referencedIds, WEBPAGE_TYPES } from './factsHelpers.js';
 import { manual } from './operations.js';
-import { planServiceNode, SERVICE_PARTIAL_TEXT } from './serviceNode.js';
+import { planServiceNode, isPageNode, cleanServiceEdits, EXISTING_CHOICES, SERVICE_PARTIAL_TEXT } from './serviceNode.js';
 import { BRIDGE_CAPABILITY_MIN_VERSIONS, MIN_SERVICE_PLUGIN_VERSION, isVersionAtLeast } from '../../external_integration/service/seoBridgeVersion.js';
 
 /** Can the plugin on the site add a Service node? Older versions refuse the whole change, so Odito never sends it there. */
@@ -48,14 +48,14 @@ const OVERRIDABLE_SOURCES = new Set(['rank_math', 'yoast']);
 export const MANUAL_TEXT = Object.freeze({
   blog_index: 'WordPress builds this list of blog posts itself, so the plugin cannot edit it. The correct Collection Page schema is ready below: copy it and follow the steps.',
   shop_page: 'WooCommerce builds this shop page itself, so the plugin cannot edit it. The correct Collection Page schema is ready below: copy it and follow the steps.',
-  needs_review: 'Odito is not fully sure about this page, so it needs your OK first. You can prepare the recommended schema or copy it.',
+  needs_review: 'Odito is not fully sure about this page, so it needs your OK first. Generate the recommended schema to review it.',
   needs_product: 'This is a product page without product data in its schema. The page schema is ready below. Turn on Product schema in your shop or SEO plugin, so the price and stock come from your real product.',
   analyzer_outdated: 'Odito cannot check page types right now, so nothing is changed. Try again later.',
 });
 
 /** The page's own node. A separate FAQPage / QAPage node is content of the page, never the page itself. */
 export function pageNodeOf(graph) {
-  const own = graph.filter((n) => typesOf(n).some((t) => WEBPAGE_TYPES.has(t) && t !== 'FAQPage' && t !== 'QAPage'));
+  const own = graph.filter(isPageNode);
   return own.find((n) => /#webpage$/i.test(n['@id'] || '')) || own.find((n) => typesOf(n).includes('WebPage')) || own[0] || null;
 }
 
@@ -65,10 +65,11 @@ const uniq = (a) => [...new Set(a)];
  * Pure: what has to change on one page. Used by the fix plan and by the read-only check of many pages.
  * @param {{ graph: object[], pageType: object|null, sources?: object[], seoPlugin?: string|null, chosenType?: string|null,
  *   service?: object|null (python service_facts), serviceName?: string|null (the owner's answer),
- *   confirmed?: boolean (the owner chose to change a page Odito is not sure about) }} input
+ *   canonical?: string|null, edits?: object|null (the owner's edited service, cleanServiceEdits), existingChoice?: string|null
+ *   (what to do with a Service from another source), confirmed?: boolean (the owner chose to change a page Odito is not sure about) }} input
  * @returns {{ verdict: 'fix'|'correct'|'manual'|'needs_review'|'needs_answer', code: string|null, reason: string, ops: object[], partial: string|null, target: string|null, currentTypes: string[], recommended: string[] }}
  */
-export function planSchemaType({ graph, pageType, sources = [], seoPlugin = null, chosenType = null, service = null, serviceName = null, confirmed = false }) {
+export function planSchemaType({ graph, pageType, sources = [], seoPlugin = null, chosenType = null, service = null, serviceName = null, canonical = null, edits = null, existingChoice = null, confirmed = false }) {
   const pageNode = pageNodeOf(graph || []);
   const wrong = Array.isArray(pageType?.wrong_types) ? pageType.wrong_types : [];
   const currentTypes = uniq([...wrong, ...(pageNode ? typesOf(pageNode) : [])]);
@@ -120,7 +121,8 @@ export function planSchemaType({ graph, pageType, sources = [], seoPlugin = null
   let partial = null;
   if (!chosenType && recommended.includes('Service')) {
     const editable = (node) => { const s = sourceOf(node); return (!s || OVERRIDABLE_SOURCES.has(s)) && (!seoPlugin || OVERRIDABLE_SOURCES.has(seoPlugin)); };
-    const planned = planServiceNode({ graph, pageNode, service, serviceName, editable });
+    const outsideGraph = !onPage.has('Service') && sources.some((s) => (s.types || []).includes('Service'));
+    const planned = planServiceNode({ graph, pageNode, service, serviceName, editable, canonical, edits, existingChoice, outsideGraph });
     if (planned.stop) {
       const code = planned.stop[1];
       partial = SERVICE_PARTIAL_TEXT[code === 'service_name_unclear' && !confirmed ? null : code] || null;
@@ -144,6 +146,9 @@ export function planPageType(facts, { issue }) {
     chosenType: EDITABLE_PAGE_TYPES.includes(chosen) ? chosen : null,
     service: facts?.rendered?.service || null,
     serviceName: issue.context?.service_name || null,
+    canonical: facts?.rendered?.canonical || null,
+    edits: issue.context?.service_edits ? cleanServiceEdits(issue.context.service_edits).edits || null : null,
+    existingChoice: EXISTING_CHOICES.includes(issue.context?.existing_service) ? issue.context.existing_service : null,
     confirmed: issue.context?.owner_confirmed === true,
   });
   if (r.ops.some((o) => o.op === 'jsonld.service_node') && !supportsServiceNode(facts?.bridge_version)) {

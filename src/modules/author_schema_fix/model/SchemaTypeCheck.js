@@ -26,6 +26,11 @@ const pageSchema = new mongoose.Schema({
   // service pages whose service is unclear: what the page's heading says (shown next to the question) and the owner's answer
   serviceHint: { type: String, default: null },
   serviceName: { type: String, default: null },
+  // the owner's edited service (cleanServiceEdits), and the owner's choice about a Service item from another source
+  serviceEdits: { type: mongoose.Schema.Types.Mixed, default: null },
+  existingService: { type: String, enum: [null, 'complete', 'keep'], default: null },
+  // before/after made while the plugin cannot apply it (no fix plan exists): { at, nodes, code, steps, sideEffect, service }
+  draft: { type: mongoose.Schema.Types.Mixed, default: null },
   // the owner chose to prepare a page marked "needs review"
   confirmed: { type: Boolean, default: false },
   fixState: { type: String, enum: [null, 'queued', 'previewing', 'applying'], default: null },

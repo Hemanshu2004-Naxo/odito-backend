@@ -79,7 +79,7 @@ describe('GET /agent/tools', () => {
     const r = await call('GET', p(projects.a, '/tools'), { as: users.a });
     assert.equal(r.status, 200, JSON.stringify(r.json));
     const { tools, bridge, connections } = r.json.data;
-    assert.equal(tools.length, 23); // + author_fix_preview, author_fix_status, author_fix_schema_check ("Fix with AI" chats), breadcrumb_fix_preview, propose_breadcrumb_schema, organization_fix_preview, propose_organization_schema
+    assert.equal(tools.length, 24); // + generate_service_schema, author_fix_preview, author_fix_status, author_fix_schema_check ("Fix with AI" chats), breadcrumb_fix_preview, propose_breadcrumb_schema, organization_fix_preview, propose_organization_schema
     assert.equal(bridge.requiredVersion, '1.5.0');
     assert.equal(bridge.installed, false);
     assert.equal(connections.wordpress.connected, false);

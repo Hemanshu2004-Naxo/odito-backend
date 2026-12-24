@@ -253,12 +253,16 @@ describe('page type (A)', () => {
     const mine = { '@type': 'Service', '@id': `${U}#schema-1`, name: 'My name' };
     const one = servicePage();
     one.rendered.graph.push(mine);
-    const op = plan(one).ops[1];
+    assert.deepEqual([plan(one).status, plan(one).ops[0].code], ['manual_required', 'existing_service'], 'the owner decides first');
+    const op = plan(one, { existing_service: 'complete' }).ops[1];
     assert.deepEqual([op.node_id, op.create, op.fields.name], [`${U}#schema-1`, false, undefined]);
     const two = servicePage();
     two.rendered.graph.push(mine, { ...mine, '@id': `${U}#schema-2` });
     const onlyRemoval = (f, says) => { const r = plan(f); assert.deepEqual([r.status, r.ops.map((o) => o.op)], ['auto_fix', ['jsonld.remove_node']]); assert.match(r.reasons.join(' '), says); };
     onlyRemoval(two, /more than one Service/);
+    const twoPages = servicePage();
+    twoPages.rendered.graph.push({ '@type': 'WebPage', '@id': `${U}#theme` });
+    onlyRemoval(twoPages, /more than one page item/);
     onlyRemoval(servicePage({ ...SERVICE, description: null }), /no clear description/);
     onlyRemoval(servicePage({ ...SERVICE, description: null }, '1.13.0'), /no clear description/); // needs no newer plugin
     const taken = servicePage();

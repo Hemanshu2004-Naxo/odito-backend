@@ -110,6 +110,54 @@ describe('author_fix tools', () => {
   });
 });
 
+describe('schema type chat: check and Service schema', () => {
+  const pg = (slug, verdict, over = {}, recommended = ['WebPage', 'Service']) => ({ url: `https://x.test/${slug}/`, state: 'checked', outcome: null, needsUpdate: false, fixError: null, check: { label: slug, verdict, recommended, currentTypes: ['Article'], confidence: 'high', note: null }, ...over });
+  const setup = (pages, over = {}) => {
+    const view = { pages, job: { kind: 'check', running: false }, site: { ready: true, message: null }, update: null, problem: null };
+    const asked = [];
+    const tools = createAuthorFixTools({
+      loadCheckId: async () => 'c1', pollMs: 1, previewWaitMs: 100,
+      readCheck: async () => view,
+      generateSchemas: async (ctx, checkId, urls) => { asked.push([ctx.projectId, checkId, urls]); return { run: async () => { for (const p of pages) if (urls.includes(p.url)) p.outcome = view.site.ready ? 'ready' : 'draft'; } }; },
+      ...over,
+    });
+    return { view, asked, check: tools[2], generate: tools[3] };
+  };
+  const ctx = { projectId: 'p1', userId: 'u1', runId: 'r1' };
+
+  test('generates every ready service page, and only those; review and questions stay with the owner', async () => {
+    const h = setup([pg('seo', 'fix'), pg('cloud', 'fix'), pg('policy', 'fix', {}, ['WebPage']), pg('package-testing', 'needs_review'), pg('houston', 'needs_answer'), pg('done', 'fix', { outcome: 'fixed' })]);
+    const out = await h.generate.handler(ctx, {});
+    assert.deepEqual(h.asked, [['p1', 'c1', ['https://x.test/seo/', 'https://x.test/cloud/']]]);
+    assert.match(out.generated, /^2 of 5 service pages/);
+    assert.match(out.needs_owner, /package-testing\/: needs review \| .*houston\/: needs an answer/);
+    assert.equal(out.not_generated, null);
+  });
+  test('plugin not connected: still generated, with the next step', async () => {
+    const h = setup([pg('seo', 'fix')]);
+    h.view.site = { ready: false, message: 'Connect the Odito plugin.' };
+    const out = await h.generate.handler(ctx, {});
+    assert.deepEqual([/^1 of 1/.test(out.generated), out.site_ready, out.site_message], [true, false, 'Connect the Odito plugin.']);
+    const read = await h.check.handler(ctx, {});
+    assert.match(read.pages, /a plugin step is needed/);
+  });
+  test('named pages only; a page outside the check or not a service page is refused; other chats are refused', async () => {
+    const h = setup([pg('seo', 'fix'), pg('cloud', 'fix'), pg('policy', 'fix', {}, ['WebPage'])]);
+    await h.generate.handler(ctx, { page_urls: ['https://x.test/cloud'] });
+    assert.deepEqual(h.asked[0][2], ['https://x.test/cloud/']);
+    for (const u of ['https://x.test/policy/', 'https://evil.test/']) await assert.rejects(h.generate.handler(ctx, { page_urls: [u] }), (e) => e.code === 'PAGE_NOT_IN_THIS_FIX');
+    await assert.rejects(setup([], { loadCheckId: async () => null }).generate.handler(ctx, {}), (e) => e.code === 'NOT_A_SCHEMA_TYPE_CHAT');
+  });
+  test('the tools never claim Odito cannot do Service schema, and are offered in this chat only', () => {
+    const h = setup([]);
+    for (const t of [h.check, h.generate]) assert.match(t.description, /[Ss]uggest no other fixes/);
+    assert.match(h.check.description, /never tell the owner to change schema in Rank Math/);
+    const all = [{ name: 'read_issues' }, { name: 'author_fix_schema_check' }, { name: 'generate_service_schema' }];
+    assert.deepEqual(selectTools(all, { tools: null }).map((t) => t.name), ['read_issues']);
+    assert.deepEqual(selectTools(all, { tools: FOCUS_TOOLS.schema_type }).map((t) => t.name), ['author_fix_schema_check', 'generate_service_schema']);
+  });
+});
+
 describe('cost plan: author_fix focus', () => {
   test('only a server-set focus selects it; the owner\'s words never do', () => {
     assert.equal(classifyTask({ kind: 'custom', text: 'Please fix the author photo issue with the author fix tools' }).focus === 'author_fix', false);

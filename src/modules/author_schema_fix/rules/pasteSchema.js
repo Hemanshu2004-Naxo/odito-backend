@@ -9,7 +9,7 @@
  */
 import { typesOf } from '../../schema-evidence/schemaGraph.js';
 import { WEBPAGE_TYPES } from './factsHelpers.js';
-import { cleanServiceName, decodeText, organizationOf, pageUrlOf } from './serviceNode.js';
+import { cleanServiceName, decodeText, organizationOf, servicePageUrl } from './serviceNode.js';
 
 const MAX = 30_000;
 const isEmpty = (v) => v == null || v === '' || (Array.isArray(v) && !v.length);
@@ -17,8 +17,9 @@ const compact = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => !i
 const refOf = (v) => (v?.['@id'] ? { '@id': v['@id'] } : null);
 
 /** @returns {string|null} a complete <script> block */
-export function pasteSchemaOf({ graph = [], pageNode = null, pageType, url = null, title = null, h1 = null, service = null, serviceName = null }) {
-  const own = pageUrlOf(pageNode);
+export function pasteSchemaOf({ graph = [], pageNode = null, pageType, url = null, title = null, h1 = null, service = null, serviceName = null, canonical = null }) {
+  const own = pageNode ? servicePageUrl(pageNode, canonical) : canonical || '';
+  if (own === null) return null; // canonical link and schema name different addresses: the owner has to settle that first
   const pageUrl = /^https?:\/\//i.test(own) ? own : url;
   if (!pageType?.type || !pageUrl) return null;
   const recommended = pageType.recommended || [];
@@ -51,9 +52,27 @@ export function pasteSchemaOf({ graph = [], pageNode = null, pageType, url = nul
       datePublished: pageNode?.datePublished, dateModified: pageNode?.dateModified, publisher: org ? { '@id': org['@id'] } : null,
     }));
   }
-  // "<" in a page's own words must not be able to close the script
+  return scriptOf(nodes);
+}
+
+/** "<" in a page's own words must not be able to close the script. */
+function scriptOf(nodes) {
   const json = JSON.stringify({ '@context': 'https://schema.org', '@graph': nodes }, null, 2).replace(/</g, '\\u003c');
   return json.length <= MAX ? `<script type="application/ld+json">\n${json}\n</script>` : null;
+}
+
+/**
+ * The same change as a preview shows, as code to copy: the page item (short: the SEO plugin already prints the rest under the
+ * same @id) and the Service fields Odito adds. `after` = the page's schema after the change, `ops` = the planned changes.
+ */
+export function previewCodeOf({ after = [], ops = [], pageNodeId = null }) {
+  const page = after.find((n) => n['@id'] && n['@id'] === pageNodeId);
+  if (!page) return null;
+  const service = ops.find((o) => o.op === 'jsonld.service_node');
+  return scriptOf([
+    compact({ '@type': page['@type'], '@id': page['@id'], url: page.url, name: decodeText(page.name), isPartOf: refOf(page.isPartOf), mainEntity: service ? { '@id': service.node_id } : null }),
+    ...(service ? [{ '@type': 'Service', '@id': service.node_id, ...service.fields }] : []),
+  ]);
 }
 
 const OFF = {

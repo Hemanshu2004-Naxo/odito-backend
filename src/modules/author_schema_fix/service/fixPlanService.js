@@ -25,6 +25,7 @@
  * The Haiku dry-run record never leaves the server log: it is not part of the engine output, the stored plan or
  * anything returned here.
  */
+import { servicePageProblems } from '../rules/serviceNode.js';
 import crypto from 'crypto';
 import mongoose from 'mongoose';
 import AuthorSchemaFixPlan, { POST_APPLY_STATUSES, JOB_STALE_MS } from '../model/AuthorSchemaFixPlan.js';
@@ -537,7 +538,7 @@ async function completePreview(planId, input, d) {
   // Limited to one issue (the many-pages schema check): the page's other issues are not part of what the owner approves.
   // The owner's edited page type or service name travels with the issue, so apply re-plans with the same choice.
   if (input.onlyIssue) {
-    const chosen = { ...(input.chosenType ? { chosen_type: input.chosenType } : {}), ...(input.serviceName ? { service_name: input.serviceName } : {}), ...(input.confirmed ? { owner_confirmed: true } : {}) };
+    const chosen = { ...(input.chosenType ? { chosen_type: input.chosenType } : {}), ...(input.serviceName ? { service_name: input.serviceName } : {}), ...(input.serviceEdits ? { service_edits: input.serviceEdits } : {}), ...(input.existingService ? { existing_service: input.existingService } : {}), ...(input.confirmed ? { owner_confirmed: true } : {}) };
     // The live check also covers pages the audit did not flag; the rule itself decides on the live page either way.
     const issue = crawl.auditIssues.find((i) => i.rule_id === input.onlyIssue) || { rule_id: input.onlyIssue, context: {} };
     crawl = { ...crawl, auditIssues: [{ ...issue, context: { ...(issue.context || {}), ...chosen } }] };
@@ -660,6 +661,11 @@ export async function applyPlan({ planId, projectId, taskId = null, connection, 
         // the old type must be gone from the whole page, not only from the node Odito changed
         const left = record.target?.issueKey === 'invalid_schema_type' ? fresh?.rendered?.page_type?.wrong_types || [] : [];
         if (left.length) Object.assign(v, { status: 'failed', reasons: [...v.reasons, `${left.join(', ')} is still on the page`] });
+        // a service page must end with exactly one page item, one Service (verifyUnits) and no article, whoever prints them
+        if ((record.target?.units || []).some((u) => (u.ops || []).some((o) => o.op === 'jsonld.service_node'))) {
+          const problems = servicePageProblems(fresh?.rendered?.graph || []).filter((r) => !v.reasons.includes(r));
+          if (problems.length) Object.assign(v, { status: 'failed', reasons: [...v.reasons, ...problems] });
+        }
         const again = after.find((i) => i.key === record.target?.issueKey);
         // informational: the engine would change more (the audit rule on the fresh crawl decides, not the engine)
         const notes = again && EXECUTABLE.has(again.status) && writesOf(again).length ? ['the rule engine would still change this issue on the fresh reading'] : [];

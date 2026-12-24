@@ -56,8 +56,8 @@ export const FOCUS_TOOLS = Object.freeze({
   reviews: Object.freeze(['read_reviews', 'draft_review_reply', 'list_datasets', 'query_dataset', 'summarize_dataset']),
   // "Fix with AI" on an author & schema issue: preview and read the existing fix; approval and writes are the owner's clicks.
   author_fix: Object.freeze(['author_fix_preview', 'author_fix_status']),
-  // Schema type issue: the server checks every page and the card shows the table; the agent only reads the outcome.
-  schema_type: Object.freeze(['author_fix_schema_check']),
+  // Schema type issue: the server checks every page and the card shows the table; the agent reads the outcome and can generate Service schema for review.
+  schema_type: Object.freeze(['author_fix_schema_check', 'generate_service_schema']),
   data: Object.freeze(['list_datasets', 'query_dataset', 'summarize_dataset', 'read_issues', 'read_page_seo', 'read_crawled_page', 'read_search_console', 'read_index_status']),
   // "Hi", "thanks", "what can you do": a short friendly reply from the prompt alone, no tool calls (one cheap model call).
   // Site-wide: one preview of every flagged page, ONE proposal (never page by page).
@@ -283,8 +283,9 @@ export function requestThinking(plan) {
 
 /** Keeps only the plan's tools (null = all), in the registry's order (sorted by name: byte-identical between calls). */
 export function selectTools(allTools, plan) {
-  // The author_fix_* tools only work in a "Fix with AI" chat: never offered anywhere else.
-  if (!plan?.tools) return allTools.some((t) => t.name.startsWith('author_fix_')) ? allTools.filter((t) => !t.name.startsWith('author_fix_')) : allTools;
+  // These tools only work in a "Fix with AI" chat: never offered anywhere else.
+  const handoffOnly = (t) => t.name.startsWith('author_fix_') || t.name === 'generate_service_schema';
+  if (!plan?.tools) return allTools.some(handoffOnly) ? allTools.filter((t) => !handoffOnly(t)) : allTools;
   const allowed = new Set(plan.tools);
   return allTools.filter((t) => allowed.has(t.name));
 }

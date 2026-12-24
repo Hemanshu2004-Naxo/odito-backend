@@ -3,11 +3,14 @@
  * (mainEntity), in the same change that removes the wrong node. Op: jsonld.service_node (Odito plugin 2.2.0).
  *
  * Every value comes from the page: name, description, service type and area served from python shared/service_facts.py (or
- * the name the owner typed when the page is unclear), the address from the page node, the provider from the Organization
+ * what the owner typed), the address from the canonical link (else the page node), the provider from the Organization
  * node that is already there. No prices, offers, ratings, reviews or phone numbers: neither this file nor the plugin
- * accepts such a field. An existing Service keeps its own values and only gets the missing ones; a second is never added.
+ * accepts such a field. A second Service is never added: Odito's own is written again, and about one from another source
+ * the owner decides (complete its missing fields, or leave it alone).
  */
-import { typesOf, asArray, isOrganizationNode } from '../../schema-evidence/schemaGraph.js';
+import { typesOf, asArray, isOrganizationNode, isArticleNode } from '../../schema-evidence/schemaGraph.js';
+import { pageUrlKey } from '../../../utils/siteHost.js';
+import { WEBPAGE_TYPES } from './factsHelpers.js';
 
 export const SERVICE_FIELDS = Object.freeze(['name', 'description', 'url', 'serviceType', 'provider', 'areaServed']);
 export const SERVICE_NAME_MAX = 90;
@@ -32,6 +35,33 @@ export function cleanServiceName(v) {
   const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
   return s.length >= 2 && s.length <= SERVICE_NAME_MAX && /\p{L}/u.test(s) && !/[<>{}\u0000-\u001f]|[$€£₹]\s?\d|\d{6,}|@|https?:/u.test(s) ? s : null;
 }
+/** The four fields the owner may edit in the preview, and what the owner may choose about a Service that is already there. */
+export const SERVICE_EDIT_FIELDS = Object.freeze(['name', 'description', 'serviceType', 'areaServed']);
+export const EXISTING_CHOICES = Object.freeze(['complete', 'keep']);
+export const SERVICE_DESCRIPTION_MAX = 1000;
+const MAX_AREAS = 20;
+const plain = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+// Never in this schema, also when typed: markup, prices, links, e-mail, phone numbers, ratings and reviews.
+const NOT_ALLOWED = /[<>{}\u0000-\u001f]|[$€£₹]\s?\d|\d\s?(?:usd|inr|eur|gbp)\b|https?:|www\.|\S@\S+\.\S|\+?\d[\d ().-]{7,}\d|\b\d(?:[.,]\d)?\s*(?:stars?\b|\/\s*5\b)|\brated\s+\d|\d\s+reviews?\b/iu;
+
+/**
+ * The owner's edited Service, cleaned: all four fields together (an empty service type or area is left out of the schema).
+ * @returns {{ edits: { name, description, serviceType: string|null, areaServed: string[] } } | { error: string }}
+ */
+export function cleanServiceEdits(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'Fill in the service details.' };
+  const name = cleanServiceName(raw.name);
+  if (!name) return { error: 'Enter the name of the service in plain words, up to 90 characters, without prices or links.' };
+  const description = plain(raw.description);
+  if (description.length < 20 || description.length > SERVICE_DESCRIPTION_MAX) return { error: `Write a description of 20 to ${SERVICE_DESCRIPTION_MAX} characters.` };
+  if (NOT_ALLOWED.test(description)) return { error: 'Leave prices, ratings, links, phone numbers, e-mail addresses and code out of the description.' };
+  const serviceType = plain(raw.serviceType) ? cleanServiceName(raw.serviceType) : null;
+  if (plain(raw.serviceType) && !serviceType) return { error: 'Enter the service type in plain words, up to 90 characters.' };
+  const areas = [...new Set((Array.isArray(raw.areaServed) ? raw.areaServed : []).map(plain).filter(Boolean))];
+  if (areas.length > MAX_AREAS || areas.some((a) => a.length > 80 || !/\p{L}/u.test(a) || NOT_ALLOWED.test(a))) return { error: `Enter up to ${MAX_AREAS} areas as place names, separated by commas.` };
+  return { edits: { name, description, serviceType, areaServed: areas } };
+}
+
 const serviceTypeOf = (name) => name.replace(/\s+(services?|solutions?)$/i, '').trim() || name;
 
 /** The site's organization: the WebSite's publisher, else the only organization on the page. */
@@ -39,6 +69,29 @@ export function organizationOf(graph) {
   const orgs = graph.filter((n) => n['@id'] && isOrganizationNode(n));
   const publishers = new Set(graph.filter((n) => typesOf(n).includes('WebSite')).flatMap((n) => asArray(n.publisher).map((p) => p?.['@id'])).filter(Boolean));
   return orgs.find((n) => publishers.has(n['@id'])) || (orgs.length === 1 ? orgs[0] : null);
+}
+
+/** The page's own items (a separate FAQPage / QAPage is content of the page); one @id printed twice is one item. */
+export const isPageNode = (n) => typesOf(n).some((t) => WEBPAGE_TYPES.has(t) && t !== 'FAQPage' && t !== 'QAPage');
+const pageItemCount = (graph) => {
+  const own = graph.filter(isPageNode);
+  return new Set(own.map((n, i) => n['@id'] || `no-id-${i}`)).size;
+};
+
+/** What a service page must look like on the live page after the change (besides its one Service, checked by verifyUnits). */
+export function servicePageProblems(graph = []) {
+  const n = pageItemCount(graph);
+  return [
+    ...(n === 1 ? [] : [`expected one page item, found ${n}`]),
+    ...(graph.some(isArticleNode) ? ['Article is still on the page'] : []),
+  ];
+}
+
+/** The page's address: its canonical link; null when that names another page than the page's own schema item. */
+export function servicePageUrl(pageNode, canonical) {
+  const own = pageUrlOf(pageNode);
+  if (!isUrl(canonical)) return own;
+  return !isUrl(own) || pageUrlKey(own) === pageUrlKey(canonical) ? canonical : null;
 }
 
 export const pageUrlOf = (pageNode) => (isUrl(pageNode?.url) ? pageNode.url : String(pageNode?.['@id'] || '').replace(/#.*$/, ''));
@@ -52,6 +105,9 @@ const TEXT = {
   several_services: 'This page already has more than one Service item, so Odito cannot tell which one describes the page. Keep one of them, then check again.',
   service_not_editable: 'The Service item on this page has no ID or does not come from Rank Math or Yoast, so Odito cannot complete it. Change it in the plugin or theme that prints it.',
   page_has_main_entity: 'The page item already names something else as its main content. Odito does not overwrite that, so nothing is changed.',
+  several_page_nodes: 'This page has more than one page item in its schema, so Odito cannot tell which one to link the Service item to.',
+  canonical_conflict: 'The canonical link of this page names a different address than its schema, so Odito does not know which address is right. Set the canonical link of this page in your SEO plugin, then check again.',
+  existing_service: 'This page already has a Service item that Odito did not add. Choose whether Odito may fill in what is missing, or should leave it as it is.',
 };
 export const SERVICE_TEXT = Object.freeze(TEXT);
 /** Only the Service item cannot be added: the wrong type is still corrected, and the owner reads this before approving. */
@@ -61,17 +117,26 @@ export const SERVICE_PARTIAL_TEXT = Object.freeze({
   no_organization: 'The Service item is left out, because the page has no Organization item to link it to. A version without that link is ready to copy.',
   several_services: 'This page already has more than one Service item, so none is added.',
   service_not_editable: 'The Service item already on this page stays as it is, because the plugin cannot change it.',
+  several_page_nodes: 'The Service item is left out, because this page has more than one page item in its schema.',
+  existing_service_kept: 'The Service item already on this page stays as it is, as you chose.',
   page_has_main_entity: 'The Service item is not added automatically, because the page item already names other main content. The Service item is ready to copy.',
 });
 
 /**
  * Pure. @returns {{ op: object|null }} (null = the Service is already complete and linked) or {{ stop: [verdict, code, reason] }}
- * @param {{ graph: object[], pageNode: object|null, service: object|null, serviceName?: string|null, editable: (node: object) => boolean }} input
+ * @param {{ graph: object[], pageNode: object|null, service: object|null, serviceName?: string|null, editable: (node: object) => boolean,
+ *   canonical?: string|null, edits?: object|null (cleanServiceEdits), existingChoice?: 'complete'|'keep'|null,
+ *   outsideGraph?: boolean (a Service printed as microdata) }} input
  */
-export function planServiceNode({ graph, pageNode, service, serviceName = null, editable }) {
-  const stop = (code, verdict = 'manual') => ({ stop: [verdict, code, TEXT[code]] });
-  if (!service) return stop('service_facts_missing');
+export function planServiceNode({ graph, pageNode, service: facts, serviceName = null, editable, canonical = null, edits = null, existingChoice = null, outsideGraph = false }) {
+  const stop = (code, verdict = 'manual') => ({ stop: [verdict, code, TEXT[code] || SERVICE_PARTIAL_TEXT[code]] });
+  if (!facts && !edits) return stop('service_facts_missing');
+  const service = facts || {};
   if (!pageNode?.['@id'] || !isUrl(pageUrlOf(pageNode))) return stop('no_page_node');
+  if (pageItemCount(graph) > 1) return stop('several_page_nodes');
+  const url = servicePageUrl(pageNode, canonical);
+  if (!url) return stop('canonical_conflict');
+  if (outsideGraph) return stop('service_not_editable');
 
   const base = String(pageNode['@id']).replace(/#.*$/, '');
   const ownIds = [`${base}#service`, `${base}#odito-service`];
@@ -88,21 +153,32 @@ export function planServiceNode({ graph, pageNode, service, serviceName = null, 
 
   const create = !existing || own; // Odito's own node is always written whole, so a new version never loses a field
   const lacks = (f) => create || isEmpty(existing[f]);
-  const typed = cleanServiceName(serviceName);
-  if (lacks('name') && !typed && (service.question === 'name' || !cleanServiceName(service.name))) return stop('service_name_unclear', 'needs_answer');
-  if (lacks('description') && !service.description) return stop('service_description_missing', 'needs_review');
+  const foreign = Boolean(existing && !own);
+  const complete = foreign && SERVICE_FIELDS.every((f) => ['serviceType', 'areaServed'].includes(f) || !lacks(f)) && sameJson(pageNode.mainEntity, link);
+  if (complete) return { op: null };
+  if (foreign && existingChoice === 'keep') return stop('existing_service_kept');
+  if (foreign && existingChoice !== 'complete') return stop('existing_service', 'needs_answer');
+  const typed = edits ? null : cleanServiceName(serviceName);
+  if (!edits && lacks('name') && !typed && (service.question === 'name' || !cleanServiceName(service.name))) return stop('service_name_unclear', 'needs_answer');
+  if (!edits && lacks('description') && !service.description) return stop('service_description_missing', 'needs_review');
   const org = organizationOf(graph);
   if (lacks('provider') && !org) return stop('no_organization');
 
   const areas = asArray(service.area_served).filter((a) => typeof a === 'string' && a);
-  const all = {
+  const listed = (a) => (a.length === 1 ? a[0] : a);
+  const all = edits ? {
+    name: [edits.name, 'owner.service_edit'],
+    description: [edits.description, 'owner.service_edit'],
+    serviceType: [edits.serviceType, 'owner.service_edit'],
+    areaServed: [listed(edits.areaServed || []), 'owner.service_edit'],
+  } : {
     name: [typed || service.name, typed ? 'owner.service_name' : 'page.service.name'],
     description: [service.description, 'page.service.description'],
-    url: [pageUrlOf(pageNode), 'rendered.graph.page_url'],
     serviceType: [typed ? serviceTypeOf(typed) : (service.question === 'name' ? null : service.service_type), typed ? 'owner.service_name' : 'page.service.service_type'],
-    provider: [org ? { '@id': org['@id'] } : null, 'rendered.graph.organization'],
-    areaServed: [areas.length === 1 ? areas[0] : areas, 'page.service.area_served'],
+    areaServed: [listed(areas), 'page.service.area_served'],
   };
+  all.url = [url, url === canonical ? 'rendered.canonical' : 'rendered.graph.page_url'];
+  all.provider = [org ? { '@id': org['@id'] } : null, 'rendered.graph.organization'];
   const fields = {};
   const sources = {};
   for (const f of SERVICE_FIELDS) {
@@ -118,6 +194,13 @@ export function planServiceNode({ graph, pageNode, service, serviceName = null, 
   } };
 }
 
+/** An edited value is exactly what cleanServiceEdits lets through. */
+function ownerValueOk(f, v) {
+  const probe = { name: 'Name', description: 'A plain description of the service.', serviceType: null, areaServed: [], [f]: f === 'areaServed' ? asArray(v) : v };
+  const { edits } = cleanServiceEdits(probe);
+  return Boolean(edits) && sameJson(f === 'areaServed' ? asArray(v) : v, edits[f]);
+}
+
 /** Where a written value really comes from (validator). Returns a problem or null. */
 export function serviceTraceProblem(facts, op, graph) {
   const s = facts?.rendered?.service || {};
@@ -129,6 +212,8 @@ export function serviceTraceProblem(facts, op, graph) {
     else if (source === 'page.service.description') ok = v === s.description;
     else if (source === 'page.service.area_served') ok = sameJson(asArray(v), asArray(s.area_served));
     else if (source === 'owner.service_name') ok = ['name', 'serviceType'].includes(f) && cleanServiceName(v) === v;
+    else if (source === 'owner.service_edit') ok = SERVICE_EDIT_FIELDS.includes(f) && ownerValueOk(f, v);
+    else if (source === 'rendered.canonical') ok = f === 'url' && v === facts?.rendered?.canonical && v === servicePageUrl(graph.find((n) => n['@id'] === op.page_node_id), v);
     else if (source === 'rendered.graph.page_url') ok = v === pageUrlOf(graph.find((n) => n['@id'] === op.page_node_id));
     else if (source === 'rendered.graph.organization') ok = sameJson(v, { '@id': organizationOf(graph)?.['@id'] });
     if (!ok) return `service.${f}: value does not match ${source || 'any source'}`;

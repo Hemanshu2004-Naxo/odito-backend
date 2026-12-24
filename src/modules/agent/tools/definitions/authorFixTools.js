@@ -96,6 +96,10 @@ export function createAuthorFixTools(deps = {}) {
       const { default: checks } = await import('../../../author_schema_fix/service/schemaTypeCheck.js');
       return checks.describeCheck(await checks.loadCheck({ checkId, projectId: ctx.projectId }));
     }),
+    generateSchemas: deps.generateSchemas || (async (ctx, checkId, urls) => {
+      const { default: checks } = await import('../../../author_schema_fix/service/schemaTypeCheck.js');
+      return checks.startPreviews({ checkId, projectId: ctx.projectId, userId: ctx.userId, urls });
+    }),
     pollMs: deps.pollMs ?? 2_000,
   };
   // Batched reads for the page overview (one query each instead of two per page). A caller that injects its own
@@ -186,9 +190,24 @@ export function createAuthorFixTools(deps = {}) {
     },
   };
 
+  const waitWhile = async (ctx, checkId, busy) => {
+    const until = Date.now() + d.previewWaitMs;
+    for (;;) {
+      const view = await d.readCheck(ctx, checkId); // eslint-disable-line no-await-in-loop
+      if (!busy(view.job) || Date.now() >= until) return view;
+      await new Promise((r) => { setTimeout(r, d.pollMs).unref?.(); }); // eslint-disable-line no-await-in-loop
+    }
+  };
+  /** The check this chat was opened with (always of the chat's own project), once its pages are read. */
+  async function checkOfChat(ctx) {
+    const checkId = await d.loadCheckId(ctx);
+    if (!checkId) throw refuse('NOT_A_SCHEMA_TYPE_CHAT', 'This chat has no schema type check. Open it with "Fix with AI" on the issue "Schema type doesn\'t match page".');
+    try { return { checkId, view: await waitWhile(ctx, checkId, (job) => job.kind === 'check' && job.running) }; } catch (error) { throw asRefusal(error); }
+  }
+
   const schemaCheck = {
     name: 'author_fix_schema_check',
-    description: 'Reads the schema type check of this chat: every checked page, what kind of page it is, the schema type it has, the type it needs, and whether it is ready to fix, already correct, manual or needs review, plus what was fixed, undone or failed. The server does the check and it waits for it. The owner already sees the full table with buttons (generate, before/after, apply, undo) under your answer: never repeat the table or list every page. Every page that needs a change also has ready schema with paste steps in the card, so never say Odito cannot help with a page. Answer in at most 3 short sentences: how many pages were checked, how many need a change and which kinds, what needs the owner (their OK, an answer, a plugin update, or site_message), and that they can apply it in the card or copy the ready schema from it. Never write schema code yourself. Never say search engines penalise this. It never changes anything.',
+    description: 'Reads the schema type check of this chat: each checked page, what it is, the type it has and needs, and its state (ready to generate, correct, needs review, fixed, failed...). It waits for the check and changes nothing. The owner sees the full table with buttons (generate, edit, apply, undo) under your answer: never repeat it or list every page. Odito can generate and apply the right schema, Service schema included: never say it cannot help with a page, and never tell the owner to change schema in Rank Math, Yoast or WordPress themselves unless a page is "ready schema to copy". Talk only about these pages and their schema; suggest no other fixes. At most 3 short sentences: how many pages were checked, how many need a change and which kinds, and what needs the owner (review, an answer, a plugin step, or site_message). Never write schema code. Never say search engines penalise this.',
     kind: 'read',
     risk: 'low',
     requires: [],
@@ -197,19 +216,10 @@ export function createAuthorFixTools(deps = {}) {
     siteTextFields: [],
     maxResultChars: 12000,
     async handler(ctx) {
-      const checkId = await d.loadCheckId(ctx);
-      if (!checkId) throw refuse('NOT_A_SCHEMA_TYPE_CHAT', 'This chat has no schema type check. Open it with "Fix with AI" on the issue "Schema type doesn\'t match page".');
-      let view;
-      try {
-        const until = Date.now() + d.previewWaitMs;
-        for (;;) {
-          view = await d.readCheck(ctx, checkId); // eslint-disable-line no-await-in-loop
-          if (!(view.job.kind === 'check' && view.job.running) || Date.now() >= until) break;
-          await new Promise((r) => { setTimeout(r, d.pollMs).unref?.(); }); // eslint-disable-line no-await-in-loop
-        }
-      } catch (error) { throw asRefusal(error); }
-      const VERDICTS = { fix: 'ready to fix', correct: 'already correct', manual: 'ready schema to copy and paste', needs_review: 'needs the owner\'s OK first', needs_answer: 'needs the owner\'s answer in the card (which service this page is about)' };
-      const stateOf = (p) => (p.outcome && !['ready', 'skipped'].includes(p.outcome) ? p.outcome : p.needsUpdate ? 'needs an Odito plugin update first' : p.state === 'failed' ? 'could not be read' : VERDICTS[p.check?.verdict] || 'being checked');
+      const { view } = await checkOfChat(ctx);
+      const VERDICTS = { fix: 'ready to generate', correct: 'already correct', manual: 'ready schema to copy', needs_review: 'needs review by the owner first', needs_answer: 'needs the owner\'s answer in the card' };
+      const OUTCOMES = { ready: 'generated, waits for the owner\'s approval', changed: 'changed since the approval, waits for a new one', draft: 'generated; a plugin step is needed before it can be applied', fixed: 'fixed', undone: 'undone', failed: 'failed' };
+      const stateOf = (p) => OUTCOMES[p.outcome] || (p.state === 'failed' ? 'could not be read' : VERDICTS[p.check?.verdict] || 'being checked');
       const counts = {};
       const lines = view.pages.filter((p) => !p.blocked).flatMap((p) => {
         const s = stateOf(p);
@@ -225,7 +235,47 @@ export function createAuthorFixTools(deps = {}) {
     },
   };
 
-  return [preview, status, schemaCheck];
+  const generateService = {
+    name: 'generate_service_schema',
+    description: 'Generates the Service schema (the WebPage plus one linked Service, without the wrong Article) for the service pages of this chat, when the owner asks for it: all ready service pages at once, or only page_urls when the owner named pages. Also works with an old or disconnected plugin. It uses only facts of each live page and shows before/after in the card under your answer. Nothing is applied: the owner reviews, edits and approves there. Never write or repeat schema code yourself. At most 3 short sentences: how many were generated, which were not and why, and the owner\'s next step (review and apply in the card, answer a question, or the plugin step in site_message). Suggest no other fixes.',
+    kind: 'read',
+    risk: 'low',
+    requires: [],
+    inputSchema: obj({ page_urls: { type: 'array', maxItems: 50, items: S(2048), description: 'Only when the owner named pages' } }),
+    outputFields: ['generated', 'not_generated', 'needs_owner', 'still_working', 'site_ready', 'site_message'],
+    siteTextFields: ['not_generated'],
+    maxResultChars: 8000,
+    async handler(ctx, input) {
+      const { checkId, view } = await checkOfChat(ctx);
+      const named = input.page_urls?.length ? new Set(input.page_urls.map(norm)) : null;
+      const services = view.pages.filter((p) => p.check?.recommended?.includes('Service') && (!named || named.has(norm(p.url))));
+      if (named && services.length < named.size) throw refuse('PAGE_NOT_IN_THIS_FIX', 'Some of these pages are not service pages of this check. The card lists every page and what it is.');
+      // pages that need review or an answer are the owner's click in the card, never the model's
+      const todo = services.filter((p) => p.check.verdict === 'fix' && !['fixed', 'ready', 'draft', 'changed'].includes(p.outcome));
+      const asks = services.filter((p) => ['needs_review', 'needs_answer'].includes(p.check.verdict) && !p.outcome);
+      let after = view;
+      if (todo.length) {
+        try {
+          const { run } = await d.generateSchemas(ctx, checkId, todo.map((p) => p.url));
+          Promise.resolve().then(run).catch(() => {}); // run() stores every failure on its page
+          after = await waitWhile(ctx, checkId, (job) => job.kind === 'preview' && job.running);
+        } catch (error) { throw asRefusal(error); }
+      }
+      const now = new Map(after.pages.map((p) => [p.url, p]));
+      const rows = services.map((p) => now.get(p.url) || p);
+      const done = rows.filter((p) => ['ready', 'draft', 'changed'].includes(p.outcome));
+      const failed = rows.filter((p) => p.fixError && !done.includes(p));
+      const waiting = rows.filter((p) => p.needsUpdate && p.outcome === 'draft').length;
+      return {
+        generated: clip(`${done.length} of ${rows.length} service pages: ${done.map((p) => p.url).join(', ')}`, 4000),
+        not_generated: clip(failed.map((p) => `${p.url}: ${p.fixError.message}`).join(' | '), 2000) || null,
+        needs_owner: clip(asks.map((p) => `${p.url}: ${p.check.verdict === 'needs_review' ? 'needs review' : 'needs an answer in the card'}`).join(' | '), 1000) || null,
+        still_working: after.job.running, site_ready: after.site.ready && !waiting, site_message: after.site.message || after.update?.message || null,
+      };
+    },
+  };
+
+  return [preview, status, schemaCheck, generateService];
 }
 
 export default createAuthorFixTools;

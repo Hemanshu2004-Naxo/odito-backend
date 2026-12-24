@@ -5,7 +5,7 @@
  *
  *   GET  /:checkId            the card (?refresh=1 reads the plugin state again)
  *   POST /:checkId/restart    "Try again": reads the pages that could not be checked once more -> the card
- *   POST /:checkId/preview    { urls?, types?, services? }  -> before/after for these pages
+ *   POST /:checkId/preview    { urls?, types?, services?, edits?, existing? }  -> before/after for these pages
  *   POST /:checkId/apply      { pages: [{ url, planId, fingerprint }] } the versions the owner approved
  */
 import service, { MAX_CHECK_PAGES } from '../service/schemaTypeCheck.js';
@@ -39,11 +39,13 @@ export const restartSchemaTypeCheckHandler = handler('restart', async (req, res)
 });
 
 export const previewSchemaTypesHandler = handler('preview', async (req, res) => {
-  const { urls = null, types = {}, services = {} } = req.body || {};
+  const { urls = null, types = {}, services = {}, edits = {}, existing = {} } = req.body || {};
   if (urls !== null && !(Array.isArray(urls) && urls.length && urls.length <= MAX_CHECK_PAGES && urls.every(isUrl))) return fail(res, 400, 'INVALID_INPUT', 'urls must list the pages to prepare.');
   if (!types || typeof types !== 'object' || Array.isArray(types)) return fail(res, 400, 'INVALID_INPUT', 'types must map a page to its page type.');
   if (!services || typeof services !== 'object' || Array.isArray(services)) return fail(res, 400, 'INVALID_INPUT', 'services must map a page to the name of its service.');
-  const { run } = await service.startPreviews({ ...idsOf(req), userId: userOf(req), urls, types, services });
+  if (!edits || typeof edits !== 'object' || Array.isArray(edits)) return fail(res, 400, 'INVALID_INPUT', 'edits must map a page to its edited service.');
+  if (!existing || typeof existing !== 'object' || Array.isArray(existing)) return fail(res, 400, 'INVALID_INPUT', 'existing must map a page to your choice.');
+  const { run } = await service.startPreviews({ ...idsOf(req), userId: userOf(req), urls, types, services, edits, existing });
   background(run, 'preview');
   return res.status(202).json({ success: true, data: await view(req) });
 });
