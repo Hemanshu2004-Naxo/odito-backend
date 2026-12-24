@@ -7,6 +7,7 @@
 import SeoProject from '../../app_user/model/SeoProject.js';
 import Job from '../model/Job.js';
 import JobGroup from '../model/JobGroup.js';
+import AuditRun from '../../audit_history/model/AuditRun.js';
 import { JOB_TYPES } from '../constants/jobTypes.js';
 
 class ProjectStatusService {
@@ -22,6 +23,11 @@ class ProjectStatusService {
   async updateForJobType(updatedJob, stats, requestId) {
     console.log(`[PROJECT_STATUS:${requestId}] updateForJobType called | jobType=${updatedJob.jobType} | projectId=${updatedJob.project_id}`);
     
+    // A single-page recheck (e.g. after a WordPress fix) is not an audit: chainingEngine never finalizes it, so a
+    // 'crawled' written here would stay and send a finished project back to the processing screen for good. Its counts
+    // are one page's, not the project's; POST /jobs/:jobId/summary recomputes the project's own.
+    if (updatedJob.input_data?.mode === 'url_verification') return;
+
     switch (updatedJob.jobType) {
       case JOB_TYPES.LINK_DISCOVERY:
         await this.updateOnLinkDiscovery(updatedJob.project_id, stats, requestId);
@@ -185,6 +191,32 @@ class ProjectStatusService {
     }
   }
 
+  /**
+   * Repairs a finished project that an earlier single-page recheck left on 'crawled' (see updateForJobType).
+   * Proof that the audit finished is its audit_runs snapshot, unique per (project, audit start) and only ever written
+   * once every terminal job resolved. A running audit has none, so its status is never touched.
+   *
+   * @param {Object|null} project - lean SeoProject with crawl_status, current_run_id and audit_started_at
+   * @returns {Promise<string|null>} the project's crawl_status, repaired or as it was
+   */
+  async restoreFinishedAudit(project) {
+    if (project?.crawl_status !== 'crawled' || !project.audit_started_at) return project?.crawl_status || null;
+    try {
+      const finished = await AuditRun.exists({ projectId: project._id, startedAt: project.audit_started_at });
+      if (!finished) return project.crawl_status;
+      // only while it is still this same run: a new audit that starts meanwhile keeps its own status
+      const { modifiedCount } = await SeoProject.updateOne(
+        { _id: project._id, crawl_status: 'crawled', current_run_id: project.current_run_id ?? null },
+        { $set: { crawl_status: 'completed' } }
+      );
+      if (!modifiedCount) return project.crawl_status;
+      console.log(`[PROJECT_STATUS] Finished audit restored to 'completed' | projectId=${project._id}`);
+      return 'completed';
+    } catch (error) {
+      console.error(`[PROJECT_STATUS] Finished audit check failed | projectId=${project._id} | reason="${error.message}"`);
+      return project.crawl_status;
+    }
+  }
 }
 
 export default new ProjectStatusService();

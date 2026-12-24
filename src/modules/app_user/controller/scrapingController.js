@@ -5,6 +5,7 @@ import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import { JobService } from '../../jobs/service/jobService.js';
 import SeoProject from '../model/SeoProject.js';
 import auditProgressService from '../../jobs/service/auditProgressService.js';
+import projectStatusService from '../../jobs/service/projectStatusService.js';
 import fetch from 'node-fetch';
 import Job from '../../jobs/model/Job.js';
 import { startProjectAudit, AUDIT_RESULT_CODES } from '../service/projectAuditService.js';
@@ -397,7 +398,7 @@ export const getScrapingStatus = async (req, res) => {
     // in a future chunked stage) can never be counted alongside the run
     // that's actually live, which would otherwise let a completed status
     // from an old run mask a new run's still-in-progress state.
-    const project = await SeoProject.findById(project_id).select('current_run_id crawl_status').lean();
+    const project = await SeoProject.findById(project_id).select('current_run_id crawl_status audit_started_at').lean();
     const currentRunId = project?.current_run_id || null;
 
     const jobs = await jobService.getJobsByProject(
@@ -460,7 +461,7 @@ export const getScrapingStatus = async (req, res) => {
       // buckets alone can't represent it (no PAGE_SCRAPING/
       // HEADLESS_ACCESSIBILITY job exists yet while a project is parked in
       // that state).
-      crawl_status: project?.crawl_status || null
+      crawl_status: await projectStatusService.restoreFinishedAudit(project)
     });
 
   } catch (error) {
