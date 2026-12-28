@@ -1,5 +1,8 @@
-import { describe, test, beforeEach, mock } from 'node:test';
+import { describe, test, before, beforeEach, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import dotenv from 'dotenv';
 import axios from 'axios';
 
@@ -9,13 +12,28 @@ import SeoProject from '../model/SeoProject.js';
 import GoogleConnection from '../model/GoogleConnection.js';
 import BusinessProfilePost from '../model/BusinessProfilePost.js';
 import sharp from 'sharp';
-import {
-  getBusinessProfilePostsController,
-  createBusinessProfilePostController,
-  updateBusinessProfilePostController,
-  deleteBusinessProfilePostController,
-  uploadBusinessProfilePostMediaController
-} from './businessProfilePostController.js';
+
+// Uploads go to storage/ in the folder the process runs in, fixed when the service is loaded. So the test runs in a temporary folder
+// and loads the controller from there: it never writes into the real storage/.
+const realDir = process.cwd();
+const REAL_STORAGE = path.join(realDir, 'storage', 'business_profile_posts');
+const filesIn = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }).map(String).sort() : []);
+const realFilesBefore = filesIn(REAL_STORAGE);
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'odito-gbp-post-'));
+let getBusinessProfilePostsController; let createBusinessProfilePostController; let updateBusinessProfilePostController;
+let deleteBusinessProfilePostController; let uploadBusinessProfilePostMediaController;
+before(async () => {
+  process.chdir(tempDir);
+  ({
+    getBusinessProfilePostsController, createBusinessProfilePostController, updateBusinessProfilePostController,
+    deleteBusinessProfilePostController, uploadBusinessProfilePostMediaController,
+  } = await import('./businessProfilePostController.js'));
+});
+after(() => {
+  process.chdir(realDir);
+  fs.rmSync(tempDir, { recursive: true, force: true });
+  assert.deepEqual(filesIn(REAL_STORAGE), realFilesBefore, 'the real storage folder was not touched');
+});
 
 const USER = 'u12345';
 const PROJECT = '6ac4bf78867ae9b647ec8478';
@@ -311,6 +329,8 @@ describe('GBP Local Posts - Media Upload', () => {
     assert.equal(res.body.data.mimeType, 'image/jpeg');
     assert.equal(res.body.data.width, 50);
     assert.equal(res.body.data.height, 50);
+    const saved = path.join(tempDir, 'storage', 'business_profile_posts', PROJECT, res.body.data.filename);
+    assert.deepEqual(fs.readFileSync(saved), validJpgBuffer, 'the stored file is the uploaded image');
   });
 
   test('denies upload if user does not own project', async () => {
