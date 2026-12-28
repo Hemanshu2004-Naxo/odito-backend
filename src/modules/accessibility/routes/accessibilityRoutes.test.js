@@ -62,9 +62,9 @@ describe('/api/accessibility', () => {
     assert.equal(chrome.launches, 0);
   });
 
-  test('issues: signed out is 401; no project id is an error', async () => {
+  test('issues: signed out is 401; no project id is 400', async () => {
     assert.equal((await api.request('GET', `/api/accessibility/issues?projectId=${project}`)).status, 401);
-    assert.equal((await api.request('GET', '/api/accessibility/issues', { as: ids.owner })).status, 500);
+    assert.equal((await api.request('GET', '/api/accessibility/issues', { as: ids.owner })).status, 400);
   });
 
   test('issues: open accessibility issues are grouped, repeats counted once per page', async () => {
@@ -77,8 +77,9 @@ describe('/api/accessibility', () => {
     assert.deepEqual(issue, { issue_code: 'img_alt', issue_message: 'Image has no alt text', severity: 'high', category: 'Accessibility', pages_affected: 2, total_occurrences: 2, impact_percentage: 50, difficulty: 'hard' });
   });
 
-  // KNOWN GAP: the route checks the login but not who owns the project. Remove `todo` when that is fixed.
-  test('issues: another user must not read this project', { todo: 'the route has no project ownership check' }, async () => {
-    assert.equal((await api.request('GET', `/api/accessibility/issues?projectId=${project}`, { as: ids.other })).status, 403);
+  test('issues: another user must not read this project', async () => {
+    const res = await api.request('GET', `/api/accessibility/issues?projectId=${project}`, { as: ids.other });
+    assert.equal(res.status, 403);
+    assert.doesNotMatch(await res.text(), /img_alt|site\.test/);
   });
 });

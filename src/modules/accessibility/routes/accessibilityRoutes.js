@@ -5,6 +5,7 @@ import rateLimit from 'express-rate-limit';
 import { getAccessibilityIssues } from '../controller/accessibilityController.js';
 import { fastAccessibilityAuditController } from '../controller/fastAccessibilityController.js';
 import auth from '../../user/middleware/auth.js';
+import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
 
 const router = express.Router();
 
@@ -56,10 +57,10 @@ router.post('/fast-audit', [
 /**
  * GET /api/accessibility/issues
  * Fetch accessibility issues with optional filters
- * 🔒 SECURITY: Requires authentication
+ * 🔒 SECURITY: Requires authentication and ownership of the project
  * 
  * Query params:
- * - projectId (optional): Filter by project ID
+ * - projectId (required): The project whose issues to read
  * - seo_jobId (optional): Filter by SEO job ID
  * - severity (optional): Filter by severity (high, medium, low)
  * 
@@ -68,11 +69,11 @@ router.post('/fast-audit', [
  * - total: number
  * - issues: array of accessibility issues
  */
-router.get('/issues', auth, async (req, res) => {
+router.get('/issues', auth, validateProjectAccess(), async (req, res) => {
   try {
-    const { projectId, seo_jobId, severity } = req.query;
+    const { seo_jobId, severity } = req.query;
 
-    const result = await getAccessibilityIssues({ projectId, seo_jobId, severity });
+    const result = await getAccessibilityIssues({ projectId: req.projectId, seo_jobId, severity });
 
     res.json({
       success: true,
