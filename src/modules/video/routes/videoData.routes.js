@@ -5,7 +5,7 @@
 
 import express from 'express';
 import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
-import { getVideoData, getPageVideoData, getSlideTemplate } from '../controller/videoData.controller.js';
+import { getVideoData, getPageVideoData } from '../controller/videoData.controller.js';
 import { ScoreOnlyResponseService } from '../../../services/scoreOnlyResponse.service.js';
 import aiGeneratedVideoRoutes from './aiGeneratedVideo.routes.js';
 import auth from '../../user/middleware/auth.js';
@@ -29,12 +29,6 @@ router.get('/data/:projectId', validateProjectAccess(), getVideoData);
  * Get page-specific video data for slides
  */
 router.get('/data/:projectId/:pageType', validateProjectAccess(), getPageVideoData);
-
-/**
- * GET /api/video/template/:slideType
- * Get template example for a slide type (for testing)
- */
-router.get('/template/:slideType', getSlideTemplate);
 
 /**
  * AI-Generated Video Management Routes

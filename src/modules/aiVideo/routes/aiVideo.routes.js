@@ -1,30 +1,32 @@
-/**
- * AI Video Routes (Refactored - Script-Free)
- * Routes for video generation using structured data only
- */
-
 import express from 'express';
 import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
+import { 
+  generateVideo,
+  getVideoData  // Deprecated endpoint for backward compatibility
+} from '../controllers/aiScript.controller.js';
 import auth from '../../user/middleware/auth.js';
-import { generateVideo, getVideoData } from '../controllers/aiScript.controller.js';
-import { ScoreOnlyResponseService } from '../../../services/scoreOnlyResponse.service.js';
 
 const router = express.Router();
 
-// Apply score-only validation middleware to all routes
-router.use(ScoreOnlyResponseService.scoreOnlyMiddleware);
+/**
+ * AI Video Routes (/api/ai-video)
+ * All routes require authentication
+ */
+
+// Apply authentication middleware to all routes
+router.use(auth);
 
 /**
  * POST /api/ai-video/video
- * Generate a complete video for a project (script-free)
+ * Generate a complete video for a project (script-free version)
  */
-router.post('/video', auth, validateProjectAccess(), generateVideo);
+router.post('/video', validateProjectAccess(), generateVideo);
 
 /**
  * GET /api/ai-video/data/:projectId
  * Get structured video data (DEPRECATED - use /api/video/data/:projectId)
  * @deprecated This endpoint is deprecated. Use /api/video/data/:projectId instead.
  */
-router.get('/data/:projectId', auth, validateProjectAccess(), getVideoData);
+router.get('/data/:projectId', validateProjectAccess(), getVideoData);
 
 export default router;
