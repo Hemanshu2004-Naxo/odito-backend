@@ -97,6 +97,10 @@ const pidA = () => String(projectA._id);
 const CAL = '/api/social/content-calendar';
 const q = (pid) => `projectId=${encodeURIComponent(pid)}`;
 const firstItem = async () => SocialContentCalendarItem.findOne({ calendar_id: calendar._id }).sort({ contentDate: 1, order: 1 }).lean();
+/** An item approved with the older plan-only approval, before "Approve post" made the draft at the same time. Such items still exist. */
+const approvePlanOnly = (item) => SocialContentCalendarItem.findOneAndUpdate(
+  { _id: item._id ?? item.id, revision: item.revision }, { $set: { status: 'plan_approved', planApprovedAt: new Date(), planApprovedBy: owner._id }, $inc: { revision: 1 } }, { returnDocument: 'after' },
+).lean();
 const waitFor = async (fn, ms = 5000) => {
   const end = Date.now() + ms;
   while (Date.now() < end) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 25)); }
@@ -104,17 +108,22 @@ const waitFor = async (fn, ms = 5000) => {
 };
 
 describe('Content Calendar item API — wiring', () => {
-  test('1: the item routes exist with the right layers; the two AI routes also have the rate limiter (and the generic calendar routes are unchanged)', () => {
+  test('1: the item routes exist with the right layers; the AI routes also have the rate limiter (and the generic calendar routes are unchanged)', () => {
     const routes = calendarRouter.stack.filter((l) => l.route).map((l) => ({ id: `${Object.keys(l.route.methods)[0]} ${l.route.path}`, layers: l.route.stack.length }));
     assert.deepEqual(routes.map((r) => r.id).sort(), [
       'get /', 'get /options', 'get /items/:itemId', 'get /status', 'patch /items/:itemId', 'get /history', 'get /history/:calendarId', 'post /cancel', 'post /generate', 'post /preview', 'post /restore', 'post /resume', 'post /items', 'post /items/:itemId/approve',
       'post /items/:itemId/generate-content', 'post /items/:itemId/regenerate', 'post /items/:itemId/revoke-approval',
+      'get /items/:itemId/approval', 'post /items/:itemId/remove', 'post /items/:itemId/restore', 'post /items/:itemId/upgrade-direction',
+      'get /bulk/design/status', 'post /bulk/approve', 'post /bulk/approve/preview', 'post /bulk/design', 'post /bulk/design/preview',
+      'get /v5/month-plan', 'patch /v5/month-plan/:planId/rows/:slot', 'post /v5/items/:itemId/regenerate', 'post /v5/month-plan', 'post /v5/month-plan/:planId/approve', 'post /v5/month-plan/:planId/write-posts',
+      'post /v5/month-plan/preview', 'put /v5/settings',
     ].sort());
     const layers = (id) => routes.find((r) => r.id === id).layers;
     // auth + project access + rate limiter + handler (the same shape as POST /generate)
     assert.equal(layers('post /items/:itemId/regenerate'), 4);
     assert.equal(layers('post /items/:itemId/generate-content'), 4);
-    for (const id of ['patch /items/:itemId', 'post /items', 'post /items/:itemId/approve', 'get /options', 'get /items/:itemId']) assert.equal(layers(id), 3, id);
+    assert.equal(layers('post /items/:itemId/upgrade-direction'), 4);
+    for (const id of ['patch /items/:itemId', 'post /items', 'post /items/:itemId/approve', 'get /options', 'get /items/:itemId', 'get /items/:itemId/approval', 'post /items/:itemId/remove', 'post /items/:itemId/restore', 'post /items/:itemId/revoke-approval']) assert.equal(layers(id), 3, id);
     assert.ok(!routes.some((r) => r.id.includes(':id') || r.id.includes(':projectId')), 'a path param called id/projectId would be read as the project by the access middleware');
     assert.ok(!routes.some((r) => r.id.startsWith('delete')), 'there is no delete');
   });
@@ -208,8 +217,10 @@ describe('Content Calendar item API — editing flow', () => {
     assert.equal(unknown.body.details.code, 'UNKNOWN_FIELD');
     assert.equal((await patch({ topic: '' })).status, 400);
     assert.equal((await patch({ primaryKpi: 'bookings' })).status, 422);
-    assert.equal((await patch({ platforms: ['facebook', 'instagram'] })).status, 422, 'Instagram is not connected on this project');
-    assert.equal((await patch({ platforms: ['facebook', 'instagram'] })).body.details.code, 'PLATFORM_NOT_CONNECTED');
+    assert.equal((await patch({ platforms: ['facebook', 'myspace'] })).status, 400);
+    const textOnInstagram = await patch({ platforms: ['facebook', 'instagram'], format: 'text_post' });
+    assert.equal(textOnInstagram.status, 422, 'an Instagram post needs an image or video');
+    assert.equal(textOnInstagram.body.details.code, 'FORMAT_NOT_SUPPORTED');
     assert.equal((await patch({ date: addDays(90) })).status, 422);
     assert.equal((await patch({ contentPillar: 'Not a pillar' })).status, 400);
     assert.equal((await call('PATCH', `${CAL}/items/not-an-id`, { body: { projectId: pidA(), expectedRevision: 0, topic: 'x' } })).status, 404);
@@ -217,7 +228,39 @@ describe('Content Calendar item API — editing flow', () => {
     assert.equal((await firstItem()).topic, 'Edited over HTTP', 'nothing changed through any of those');
   });
 
-  test('8: approve the plan -> 200 plan_approved; the AI routes then follow: content only after approval, 202 with the existing generator, draft linked back', async (t) => {
+  test('7b: a platform without a connected account can be planned (the account is chosen when scheduling)', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    const item = await firstItem();
+    const setPlatforms = (platforms, rev) => call('PATCH', `${CAL}/items/${item._id}`, { body: { projectId: pidA(), expectedRevision: rev, platforms } });
+    const added = await setPlatforms(['facebook', 'instagram'], item.revision);
+    assert.equal(added.status, 200, JSON.stringify(added.body));
+    assert.deepEqual(added.body.data.item.platforms, ['facebook', 'instagram']);
+    const back = await setPlatforms(['facebook'], added.body.data.item.revision);
+    assert.deepEqual(back.body.data.item.platforms, ['facebook']);
+  });
+
+  test('8a: Approve post -> 200, and ONE draft with the approved words is made at once (one approval, not three); nothing is scheduled or published', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    const item = await SocialContentCalendarItem.findOne({ calendar_id: calendar._id, status: 'planned' }).sort({ contentDate: -1 }).lean();
+    const id = String(item._id);
+    const approve = await call('POST', `${CAL}/items/${id}/approve`, { body: { projectId: pidA(), expectedRevision: item.revision } });
+    assert.equal(approve.status, 200, JSON.stringify(approve.body));
+    assert.equal(approve.body.data.item.status, 'content_generated');
+    const [draft, ...more] = await SocialPublication.find({ project_id: projectA._id }).lean();
+    assert.equal(more.length, 0);
+    assert.deepEqual([draft.status, draft.approvalState, draft.platform, draft.scheduledAt ?? null, draft.externalPostId ?? null], ['draft', 'content_approved', 'facebook', null, null]);
+    assert.ok(draft.content.startsWith(item.caption));
+    assert.equal(String(draft.contentApprovedBy), String(owner._id));
+
+    // a second click changes nothing; content is not made a second time
+    assert.equal((await call('POST', `${CAL}/items/${id}/approve`, { body: { projectId: pidA(), expectedRevision: item.revision } })).status, 200);
+    const again = await call('POST', `${CAL}/items/${id}/generate-content`, { body: { projectId: pidA(), platform: 'facebook' } });
+    assert.equal(again.status, 409);
+    assert.equal(again.body.details.code, 'ALREADY_GENERATED');
+    assert.equal(await SocialPublication.countDocuments({ project_id: projectA._id }), 1);
+  });
+
+  test('8: a plan-only approval creates no publication; the AI routes then follow: content only after approval, 202 with the existing generator, draft linked back', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     const item = await firstItem();
     const id = String(item._id);
@@ -225,10 +268,8 @@ describe('Content Calendar item API — editing flow', () => {
     assert.equal(before.status, 409);
     assert.equal(before.body.details.code, 'PLAN_NOT_APPROVED');
 
-    const approve = await call('POST', `${CAL}/items/${id}/approve`, { body: { projectId: pidA(), expectedRevision: item.revision } });
-    assert.equal(approve.status, 200, JSON.stringify(approve.body));
-    assert.equal(approve.body.data.item.status, 'plan_approved');
-    assert.equal(await SocialPublication.countDocuments({ project_id: projectA._id }), 0, 'approving the plan creates no publication');
+    assert.equal((await approvePlanOnly(item)).status, 'plan_approved');
+    assert.equal(await SocialPublication.countDocuments({ project_id: projectA._id }), 1, 'only the draft of test 8a exists');
 
     setContentProviderOverride(mockContentProvider({ behavior: ({ user }) => validRawPost({ platform: 'facebook', contentPillar: /content_pillar: (.*)/.exec(user)[1].trim() }) }));
     const started = await call('POST', `${CAL}/items/${id}/generate-content`, { body: { projectId: pidA(), platform: 'facebook', mode: 'ai' } });
@@ -258,14 +299,12 @@ describe('Content Calendar item API — editing flow', () => {
     const id = String(item._id);
     const edit = await call('PATCH', `${CAL}/items/${id}`, { body: { projectId: pidA(), expectedRevision: item.revision, caption: 'The exact words the owner reviewed.', hashtags: ['#Reviewed'] } });
     assert.equal(edit.status, 200, JSON.stringify(edit.body));
-    const approve = await call('POST', `${CAL}/items/${id}/approve`, { body: { projectId: pidA(), expectedRevision: edit.body.data.item.revision } });
-    assert.equal(approve.status, 200, JSON.stringify(approve.body));
-    const rev = approve.body.data.item.revision;
+    const rev = (await approvePlanOnly(edit.body.data.item)).revision;
 
     assert.equal((await call('POST', `${CAL}/items/${id}/generate-content`, { body: { projectId: pidA(), platform: 'facebook', mode: 'plan' } })).status, 400, 'the revision is required');
     const stranger = await call('POST', `${CAL}/items/${id}/generate-content`, { token: tokenB, body: { projectId: pidA(), platform: 'facebook', mode: 'plan', expectedRevision: rev } });
     assert.ok([403, 404].includes(stranger.status), String(stranger.status));
-    assert.equal(await SocialPublication.countDocuments({ project_id: projectA._id }), 1, 'only the draft of test 8 exists so far');
+    assert.equal(await SocialPublication.countDocuments({ project_id: projectA._id }), 2, 'only the drafts of tests 8a and 8 exist so far');
 
     const res = await call('POST', `${CAL}/items/${id}/generate-content`, { body: { projectId: pidA(), platform: 'facebook', mode: 'plan', expectedRevision: rev } });
     assert.equal(res.status, 201, JSON.stringify(res.body));
@@ -321,10 +360,8 @@ describe('Content Calendar item API — editing flow', () => {
     const list = await call('GET', `${CAL}?${q(pidA())}`);
     const target = list.body.data.items.filter((i) => i.status === 'planned' && i.topic !== 'A manual post over HTTP').pop();
     assert.ok(target, 'a planned item to work with');
-    const approve = await call('POST', `${CAL}/items/${target.id}/approve`, { body: { projectId: pidA(), expectedRevision: target.revision } });
-    assert.equal(approve.status, 200, JSON.stringify(approve.body));
-    assert.equal(approve.body.data.item.status, 'plan_approved');
-    const approved = approve.body.data.item;
+    const approved = await approvePlanOnly(target);
+    assert.equal(approved.status, 'plan_approved');
 
     setCalendarProviderOverride(mockCalendarProvider({ behavior: ({ slots }) => ({ items: slots.map((s) => validRawCalendarItem(s, { caption: 'A brand new caption from the AI over HTTP.' })) }) }));
     const regen = await call('POST', `${CAL}/items/${target.id}/regenerate`, { body: { projectId: pidA(), expectedRevision: approved.revision, fields: ['caption'] } });
@@ -338,6 +375,21 @@ describe('Content Calendar item API — editing flow', () => {
     assert.equal(replay.status, 409);
     assert.equal(replay.body.details.code, 'ITEM_CONFLICT');
     assert.equal(replay.body.details.item.status, 'planned', 'the conflict shows the current, not-approved item');
+  });
+
+  test('10c: a post that was approved is never rewritten by the AI: 409 POST_APPROVED, the draft keeps its words', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    const list = await call('GET', `${CAL}?${q(pidA())}`);
+    const target = list.body.data.items.filter((i) => i.status === 'planned').pop();
+    const approve = await call('POST', `${CAL}/items/${target.id}/approve`, { body: { projectId: pidA(), expectedRevision: target.revision } });
+    assert.equal(approve.status, 200, JSON.stringify(approve.body));
+    const drafts = () => SocialPublication.find({ project_id: projectA._id }).sort({ _id: 1 }).select('content approvalState status').lean();
+    const before = await drafts();
+    setCalendarProviderOverride(mockCalendarProvider({ behavior: ({ slots }) => ({ items: slots.map((s) => validRawCalendarItem(s, { caption: 'Words nobody approved.' })) }) }));
+    const regen = await call('POST', `${CAL}/items/${target.id}/regenerate`, { body: { projectId: pidA(), expectedRevision: approve.body.data.item.revision, fields: ['caption'], overwriteEdited: true } });
+    assert.equal(regen.status, 409, JSON.stringify(regen.body));
+    assert.equal(regen.body.details.code, 'POST_APPROVED');
+    assert.deepEqual(await drafts(), before);
   });
 
   test('11: the two AI routes are rate limited per user (429 + Retry-After + RATE_LIMITED), the edit routes are not', async (t) => {

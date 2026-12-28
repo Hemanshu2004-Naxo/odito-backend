@@ -108,17 +108,31 @@ describe('poster picture rules in the brief and the carousel planner', () => {
 });
 
 describe('poster image prompt', () => {
-  test('template A asks for the subject on seamless white, B for a full colourful scene; no text zone, no conflicts', () => {
-    const a = finalImagePrompt({ ...cover(), layout: 'poster_a_cover' }, BRAND);
-    const b = finalImagePrompt({ ...cover(), layout: 'poster_b_cover' }, BRAND);
+  const prompts = () => ['poster_a_cover', 'poster_b_cover'].map((layout) => finalImagePrompt({ ...cover(), layout }, BRAND));
+  const common = (p) => {
+    assert.match(p, /vivid, saturated/);
+    assert.match(p, /#0D1F4B/);
+    assert.doesNotMatch(p, /must be calm, EMPTY background/);
+    assert.deepEqual(promptZoneConflicts(p, 'poster_a_cover'), []);
+  };
+
+  test('both templates ask for a full, detailed scene edge to edge; no text zone, no conflicts', () => {
+    for (const p of prompts()) {
+      assert.match(p, /a full, detailed scene that fills the whole frame edge to edge/);
+      assert.match(p, /out of the top and bottom tenth/);
+      assert.doesNotMatch(p, /PURE WHITE/);
+      common(p);
+    }
+  });
+
+  test('previous templates (SOCIAL_AI_POSTER_SKELETON=v1): A asks for the subject on seamless white, B for a full colourful scene', (t) => {
+    const before = process.env.SOCIAL_AI_POSTER_SKELETON;
+    process.env.SOCIAL_AI_POSTER_SKELETON = 'v1';
+    t.after(() => { if (before === undefined) delete process.env.SOCIAL_AI_POSTER_SKELETON; else process.env.SOCIAL_AI_POSTER_SKELETON = before; });
+    const [a, b] = prompts();
     assert.match(a, /PURE WHITE background/);
     assert.match(b, /full, colourful scene/);
-    for (const p of [a, b]) {
-      assert.match(p, /vivid, saturated/);
-      assert.match(p, /#0D1F4B/);
-      assert.doesNotMatch(p, /must be calm, EMPTY background/);
-      assert.deepEqual(promptZoneConflicts(p, 'poster_a_cover'), []);
-    }
+    for (const p of [a, b]) common(p);
   });
 });
 

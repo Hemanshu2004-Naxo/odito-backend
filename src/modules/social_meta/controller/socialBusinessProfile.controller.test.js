@@ -81,7 +81,7 @@ describe('social business profile — endpoints (real MongoDB)', () => {
     owner = new mongoose.Types.ObjectId();
     stranger = new mongoose.Types.ObjectId();
     const mk = (u, extra = {}) => SeoProject.create({ user_id: u, project_name: `Biz Ctrl ${Date.now()} ${Math.random().toString(36).slice(2, 8)}`, main_url: 'https://example.com', seo_scope: 'local', keywords: ['k'], ...extra });
-    project = track(await mk(owner, { verified_business: { name: 'Owner Biz' } }));
+    project = track(await mk(owner, { verified_business: { name: 'Owner Biz', placeId: 'place-owner' } }));
     otherProject = track(await mk(stranger, { verified_business: { name: 'Stranger Biz' } }));
     pid = project._id.toString();
   });
@@ -108,6 +108,13 @@ describe('social business profile — endpoints (real MongoDB)', () => {
     assert.equal(googleStatus.connectionStatus, 'not_connected');
     assert.equal(resolvedProfile.meta.hasGoogleBusinessProfile, false);
     assert.equal(editableProfile.exists, false);
+  });
+
+  test('3b: a business name typed during setup, with no Google Places match, is the project\'s own data and never called verified', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    await SeoProject.updateOne({ _id: project._id }, { $unset: { 'verified_business.placeId': 1 } });
+    const { name } = (await get()).body.data.resolvedProfile.business;
+    assert.deepEqual([name.value, name.source], ['Owner Biz', 'seo_project']);
   });
 
   test('4: PUT saves manual fields and returns the re-resolved profile (an override takes effect server-side)', async (t) => {

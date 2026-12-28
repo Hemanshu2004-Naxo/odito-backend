@@ -101,7 +101,12 @@ const waitReady = async (pid, token = tokenA) => {
 describe('Content Calendar API — wiring, authentication and isolation', () => {
   test('1: the calendar-level routes are GET /, GET /status, POST /generate (the per-item routes are covered by socialContentCalendarItem.api.test.js); generate has auth + access + rate limit + handler', () => {
     const routes = calendarRouter.stack.filter((l) => l.route && !l.route.path.startsWith('/items') && l.route.path !== '/options').map((l) => ({ id: `${Object.keys(l.route.methods)[0]} ${l.route.path}`, layers: l.route.stack.length }));
-    assert.deepEqual(routes.map((r) => r.id).sort(), ['get /', 'get /history', 'get /history/:calendarId', 'get /status', 'post /cancel', 'post /generate', 'post /preview', 'post /restore', 'post /resume']);
+    assert.deepEqual(routes.map((r) => r.id).sort(), ['get /', 'get /history', 'get /history/:calendarId', 'get /status', 'post /cancel', 'post /generate', 'post /preview', 'post /restore', 'post /resume',
+      // bulk actions and the v5 month plan
+      'get /bulk/design/status', 'get /v5/month-plan', 'patch /v5/month-plan/:planId/rows/:slot', 'post /bulk/approve', 'post /bulk/approve/preview', 'post /bulk/design', 'post /bulk/design/preview',
+      'post /v5/items/:itemId/regenerate', 'post /v5/month-plan', 'post /v5/month-plan/:planId/approve', 'post /v5/month-plan/:planId/write-posts', 'post /v5/month-plan/preview', 'put /v5/settings'].sort());
+    const paid = ['post /bulk/design', 'post /generate', 'post /resume', 'post /v5/items/:itemId/regenerate', 'post /v5/month-plan', 'post /v5/month-plan/:planId/write-posts'];
+    for (const r of routes) assert.equal(r.layers, paid.includes(r.id) ? 4 : 3, `${r.id}: auth + access + ${paid.includes(r.id) ? 'rate limit + ' : ''}handler`);
     assert.equal(routes.find((r) => r.id === 'post /generate').layers, 4);
     assert.equal(routes.find((r) => r.id === 'post /resume').layers, 4, 'resume spends AI tokens: auth + access + rate limit + handler');
     assert.equal(routes.find((r) => r.id === 'post /cancel').layers, 3);
@@ -152,16 +157,32 @@ describe('Content Calendar API — generation flow', () => {
     assert.equal(await SocialContentCalendar.countDocuments({ project_id: projectA._id }), 0);
   });
 
-  test('6: a project with no strategy is a 422 NO_STRATEGY; a platform that is not connected is a 422 naming it', async (t) => {
+  test('6: a project with no strategy is a 422 NO_STRATEGY; a platform the strategy does not cover is a 422 naming it; one without a connected account can be planned', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     setCalendarProviderOverride(mockCalendarProvider());
     const none = await call('POST', '/api/social/content-calendar/generate', { token: tokenB, body: request({}, pidB()) });
     assert.equal(none.status, 422);
     assert.equal(none.body.details.code, 'NO_STRATEGY');
-    const ig = await call('POST', '/api/social/content-calendar/generate', { body: request({ platforms: ['facebook', 'instagram'] }) });
+    const both = () => call('POST', '/api/social/content-calendar/generate', { body: request({ platforms: ['facebook', 'instagram'] }) });
+    const strategy = await SocialAIStrategy.findOne({ project_id: projectA._id, status: 'ready' }).lean();
+    const setPlatforms = (platformStrategy) => SocialAIStrategy.collection.updateOne({ _id: strategy._id }, { $set: { 'strategy.platformStrategy': platformStrategy } });
+    await setPlatforms(strategy.strategy.platformStrategy.filter((p) => p.platform !== 'instagram'));
+    const ig = await both();
     assert.equal(ig.status, 422);
-    assert.equal(ig.body.details.code, 'PLATFORM_NOT_CONNECTED');
+    assert.equal(ig.body.details.code, 'PLATFORM_NOT_IN_STRATEGY');
     assert.deepEqual(ig.body.details.platforms, ['instagram']);
+    assert.equal(await SocialContentCalendar.countDocuments({ project_id: projectA._id }), 0, 'nothing was started');
+    await setPlatforms(strategy.strategy.platformStrategy);
+
+    // Instagram has no connected account here: posts are planned and designed first, the account is chosen when scheduling
+    const planned = await both();
+    assert.equal(planned.status, 202, JSON.stringify(planned.body));
+    assert.equal((await waitReady(pidA())).status, 'ready');
+    const state = (await call('GET', `/api/social/content-calendar?${q(pidA())}`)).body.data;
+    assert.ok(state.items.some((i) => i.platforms.includes('instagram')));
+    assert.deepEqual(state.connectedPlatforms, { facebook: true, instagram: false });
+    // the next tests count versions from an empty project
+    await SocialContentCalendarItem.deleteMany({ project_id: projectA._id }); await SocialContentCalendar.deleteMany({ project_id: projectA._id });
   });
 
   test('7: POST /generate is 202 and starts ONE generation; the status endpoint follows it; GET returns the calendar with its items', async (t) => {

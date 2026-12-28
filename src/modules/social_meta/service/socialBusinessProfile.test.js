@@ -485,9 +485,10 @@ describe('SocialBusinessProfile — resolver + service (real MongoDB)', () => {
     await updateProfile(pid, userId, { goals: ['Grow'], audience: { primary: 'Locals' } });
     const raw = await mongoose.connection.db.collection('socialbusinessprofiles').findOne({ project_id: project._id });
     const keys = Object.keys(raw).sort();
-    assert.deepEqual(keys, ['__v', '_id', 'additionalInstructions', 'audience', 'brand', 'businessModel', 'competitors', 'contentPillars', 'createdAt', 'createdBy', 'goals', 'offers', 'overrides', 'project_id', 'prohibitedPhrases', 'services', 'toneOfVoice', 'uniqueSellingPoints', 'updatedAt', 'updatedBy'].sort());
+    assert.deepEqual(keys, ['__v', '_id', 'additionalInstructions', 'audience', 'brand', 'businessModel', 'calendarSettings', 'competitors', 'contentPillars', 'createdAt', 'createdBy', 'goals', 'offers', 'overrides', 'project_id', 'prohibitedPhrases', 'services', 'toneOfVoice', 'uniqueSellingPoints', 'updatedAt', 'updatedBy'].sort());
     assert.ok(Object.values(raw.overrides).every((v) => v === null), 'no override is created implicitly from Google data');
     assert.equal(raw.businessModel, null, 'the business model is never guessed');
+    assert.deepEqual(raw.calendarSettings, { timezone: null }, 'the calendar settings are never filled in by a profile save');
     const dump = JSON.stringify(raw);
     for (const googleValue of ['Google Name', 'Dentist', '+1 555 0100', '1 Main St', 'loc-222', 'acct-111', 'Verified Name']) {
       assert.equal(dump.includes(googleValue), false, `${googleValue} must not be copied`);

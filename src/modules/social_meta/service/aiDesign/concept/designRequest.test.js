@@ -73,7 +73,17 @@ describe('the poster applies the requested style', () => {
     assert.equal(out.report.legibility?.color ?? '#ffffff', '#ffffff');
   });
 
-  test('no style -> the template is unchanged (white page)', async () => {
+  test('no style -> the picture prompt asks for a full scene, with no page colour of its own', () => {
+    const rules = posterImageRules('A', '').join(' ');
+    assert.match(rules, /fills the whole frame edge to edge/);
+    assert.match(rules, /no seamless studio backdrop/);
+    assert.doesNotMatch(rules, /PURE WHITE|solid #/);
+  });
+
+  test('no style, previous templates (SOCIAL_AI_POSTER_SKELETON=v1) -> the template is unchanged (white page)', async (t) => {
+    const saved = process.env.SOCIAL_AI_POSTER_SKELETON;
+    process.env.SOCIAL_AI_POSTER_SKELETON = 'v1';
+    t.after(() => { if (saved === undefined) delete process.env.SOCIAL_AI_POSTER_SKELETON; else process.env.SOCIAL_AI_POSTER_SKELETON = saved; });
     const brief = posterize({ ...cover(), layout: 'poster_a_cover' }, { input: { caption: CAPTION, website: 'https://www.oditoai.com', posterSeed: 'x' } });
     assert.equal(brief.poster.style, undefined);
     const out = await composeConcept({ brief, image: await picture('#ffffff'), size: SIZE, brand: BRAND });

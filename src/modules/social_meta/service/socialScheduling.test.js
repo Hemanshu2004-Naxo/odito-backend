@@ -530,11 +530,17 @@ describe('scheduling design-approved posts (real MongoDB, Meta adapters counted)
   test('28: forged fields cannot change a legitimate schedule either (status/approval/versions/account stay server-owned)', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     const p = await post();
-    const res = mockRes();
-    await schedulePublicationHandler({
-      projectId: pid, userId: String(userId), params: { publicationId: p.id },
-      body: { scheduledAt: future(), timezone: 'UTC', status: 'published', approvalState: null, contentVersion: 99, designVersion: 99, socialAccountId: String(ig._id), platform: 'instagram', externalPostId: 'x' },
-    }, res);
+    const forged = { scheduledAt: future(), timezone: 'UTC', status: 'published', approvalState: null, contentVersion: 99, designVersion: 99, platform: 'instagram', externalPostId: 'x' };
+    const schedule = async (body) => { const res = mockRes(); await schedulePublicationHandler({ projectId: pid, userId: String(userId), params: { publicationId: p.id }, body }, res); return res; };
+
+    // another account is refused, never silently ignored or switched
+    const unscheduled = await row(p.id);
+    const refused = await schedule({ ...forged, socialAccountId: String(ig._id) });
+    assert.equal(refused.statusCode, 409);
+    assert.equal(refused.body.details.code, 'ACCOUNT_MISMATCH');
+    assert.deepEqual(await row(p.id), unscheduled, 'the refused request changed nothing');
+
+    const res = await schedule(forged);
     assert.equal(res.statusCode, 200);
     const after = await row(p.id);
     assert.equal(after.status, 'scheduled');
@@ -542,6 +548,7 @@ describe('scheduling design-approved posts (real MongoDB, Meta adapters counted)
     assert.equal(after.contentVersion, 1);
     assert.equal(after.designVersion, 1);
     assert.equal(after.platform, 'facebook');
+    assert.equal(String(after.social_account_id), String(fb._id));
     assert.equal(after.externalPostId ?? null, null);
   });
 

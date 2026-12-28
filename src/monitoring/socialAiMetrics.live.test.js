@@ -180,12 +180,27 @@ describe('Social AI operational metrics (real MongoDB, scripted providers)', () 
   test('M4: a calendar that stops part-way is a "partial" run and a partial-calendars gauge, with its failure code', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     const before = await scrape();
-    await start(scriptedProvider(async ({ n }) => (n === 2 || n === 3 ? { items: [] } : null)), {}, { background: false });
+    // a permanent provider failure in the second batch; an answer that fails Odito's own checks no longer stops a calendar (M4b)
+    await start(scriptedProvider(async ({ n }) => { if (n >= 2) throw providerError('CLAUDE_AUTH'); return null; }), {}, { background: false });
     assert.equal((await latest()).status, 'partial');
     const after = await scrape();
     assert.equal(series(after, 'odito_social_calendar_runs_total', 'outcome', 'partial') - series(before, 'odito_social_calendar_runs_total', 'outcome', 'partial'), 1);
-    assert.equal(series(after, 'odito_social_calendar_provider_errors_total', 'code', 'AI_BAD_OUTPUT') - series(before, 'odito_social_calendar_provider_errors_total', 'code', 'AI_BAD_OUTPUT'), 1);
+    assert.equal(series(after, 'odito_social_calendar_provider_errors_total', 'code', 'AI_UNAVAILABLE') - series(before, 'odito_social_calendar_provider_errors_total', 'code', 'AI_UNAVAILABLE'), 1);
     assert.ok(series(after, 'odito_social_calendar_partial') >= 1);
+  });
+
+  test('M4b: empty AI answers are asked again and never leave a calendar part-way: the run is "ready", with no partial run and no provider error', async (t) => {
+    if (!mongoAvailable) return t.skip('local MongoDB not reachable');
+    const before = await scrape();
+    await start(scriptedProvider(async ({ n }) => (n === 2 || n === 3 ? { items: [] } : null)), {}, { background: false });
+    const doc = await latest();
+    assert.equal(doc.status, 'ready');
+    assert.equal(doc.generation.progress.plannedPosts, doc.generation.progress.totalPosts, 'every post is there');
+    const after = await scrape();
+    const delta = (name, label, value) => series(after, name, label, value) - series(before, name, label, value);
+    assert.equal(delta('odito_social_calendar_runs_total', 'outcome', 'ready'), 1);
+    assert.equal(delta('odito_social_calendar_runs_total', 'outcome', 'partial'), 0);
+    assert.equal(delta('odito_social_calendar_provider_errors_total', 'code', 'AI_BAD_OUTPUT'), 0);
   });
 
   test('M5: allowance events: a refusal, a blocked configuration (production, nothing decided) and a stale-reservation release each move their own series; a leaked reservation shows in the gauge until the sweep releases it', async (t) => {

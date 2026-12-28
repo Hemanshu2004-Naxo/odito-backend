@@ -75,7 +75,7 @@ function claudeScript(run, plan = {}, { config = ccfg(), searchResults } = {}) {
   const positionOf = new Map(run.questionSnapshot.map((q, i) => [q.text, i + 1]));
   const answer = (kind) => ({
     status_code: 20000, status_message: 'Ok.', cost: 0.0124,
-    tasks: [{ id: '11201234-1234-0000-0000-abcdef012345', status_code: 20000, cost: 0.0124, result: [{ model_name: 'claude-sonnet-4-5', input_tokens: 900, output_tokens: 400, web_search_calls: 1, datetime: '2026-11-21 06:30:00 +00:00', ...(searchResults !== undefined ? { search_results: searchResults } : {}), items: [{ type: 'message', sections: kind === 'owned'
+    tasks: [{ id: '11201234-1234-0000-0000-abcdef012345', status_code: 20000, cost: 0.0124, result: [{ model_name: 'claude-haiku-5-5', input_tokens: 900, output_tokens: 400, web_search_calls: 1, datetime: '2026-11-21 06:30:00 +00:00', ...(searchResults !== undefined ? { search_results: searchResults } : {}), items: [{ type: 'message', sections: kind === 'owned'
       ? [{ type: 'text', text: 'ASG Eye Hospital is a good option in Nashik.', annotations: [{ title: 'ASG', url: `https://${run.target?.targetHost || 'asgeye.example'}/nashik` }, { title: 'Practo', url: 'https://www.practo.example/nashik' }] }]
       : [{ type: 'text', text: 'Try Sankara Eye Care.', annotations: [{ title: 'Practo', url: 'https://www.practo.example/nashik' }] }] }] }] }],
   });
@@ -105,7 +105,7 @@ describe('starting a run with Claude', () => {
     await dropTestCollections(COLLECTIONS);
     const on = await queuedRun({ includeClaude: true });
     assert.equal(on.started.options.claude, true);
-    assert.deepEqual([on.started.policy.claude.model, on.started.policy.claude.webSearch, on.started.policy.claude.endpoint], ['claude-sonnet-4-5', true, 'ai_optimization/claude/llm_responses/live']);
+    assert.deepEqual([on.started.policy.claude.model, on.started.policy.claude.webSearch, on.started.policy.claude.endpoint], ['claude-haiku-5-5', true, 'ai_optimization/claude/llm_responses/live']);
     assert.equal(toSummaryDto(on.started).options.claude, true);
   });
 
@@ -127,7 +127,7 @@ describe('a run that also asks Claude', () => {
     const docs = await docsOf(claimed._id);
     assert.deepEqual(docs.map((d) => d.status), Array(5).fill('succeeded'));
     assert.deepEqual(docs.map((d) => d.claude.status), Array(5).fill('succeeded'));
-    assert.ok(docs.every((d) => d.claude.attempts === 1 && d.claude.text && d.claude.modelName === 'claude-sonnet-4-5' && d.claude.cost === 0.0124 && d.claude.costStatus === 'reported'));
+    assert.ok(docs.every((d) => d.claude.attempts === 1 && d.claude.text && d.claude.modelName === 'claude-haiku-5-5' && d.claude.cost === 0.0124 && d.claude.costStatus === 'reported'));
     assert.deepEqual([...claude.sends.values()], [1, 1, 1, 1, 1], 'one Claude request per question');
     assert.ok(docs.every((d) => d.claude.request.web_search_country_iso_code === 'IN' && !JSON.stringify(d.claude.request).includes(d.questionText)), 'country steers the search; the prompt is not stored in the request metadata');
 
@@ -137,7 +137,7 @@ describe('a run that also asks Claude', () => {
     assert.equal(run.metrics.aiOverview.count, 5, 'the Google figures are as they always were');
     assert.equal(run.metrics.claude.questions.answered, 5);
     assert.deepEqual([run.metrics.claude.brandMention.count, run.metrics.claude.brandMention.denominator, run.metrics.claude.websiteCitation.count], [5, 5, 5], 'every scripted answer names the business and links its site');
-    assert.deepEqual([run.metrics.claude.model, run.metrics.claude.cost.amount, run.metrics.claude.webSearchCalls], ['claude-sonnet-4-5', 0.062, 5]);
+    assert.deepEqual([run.metrics.claude.model, run.metrics.claude.cost.amount, run.metrics.claude.webSearchCalls], ['claude-haiku-5-5', 0.062, 5]);
     assert.equal(run.totalCost.amount, 0.056, 'the run totalCost stays the Google cost; Claude has its own');
 
     const dto = toEvidenceDto(docs[0], { detail: true });

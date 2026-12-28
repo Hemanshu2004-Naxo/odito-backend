@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { resetImageProbeCache, verifyImageUrls } from './imageVerificationClient.js';
 import { probe404, probeOk } from './__fixtures__/clinicSite.js';
+import { WORKER_SECRET_HEADER } from '../../middleware/workerAuth.js';
 
 const WORKER = 'http://worker.test:8000';
 const URL_A = 'https://clinic.example/a.png';
@@ -110,12 +111,19 @@ describe('verifyImageUrls', () => {
     assert.equal(out[1].status, 'worker_unavailable');
   });
 
-  test('the request carries only the URLs and a bounded timeout — no credentials or cookies', async () => {
+  test('the request carries only the URLs, a bounded timeout and the shared worker secret — no user credentials or cookies', async () => {
     const calls = [];
-    await verifyImageUrls([URL_A], { post: okPost(calls), workerUrl: WORKER });
-    assert.deepEqual(Object.keys(calls[0].body), ['urls']);
-    assert.ok(calls[0].options.timeout <= 40000);
-    assert.deepEqual(Object.keys(calls[0].options.headers), ['Content-Type']);
+    const saved = process.env.WORKER_SHARED_SECRET;
+    process.env.WORKER_SHARED_SECRET = 'w'.repeat(64);
+    try {
+      await verifyImageUrls([URL_A], { post: okPost(calls), workerUrl: WORKER });
+      assert.deepEqual(Object.keys(calls[0].body), ['urls']);
+      assert.ok(calls[0].options.timeout <= 40000);
+      assert.deepEqual(calls[0].options.headers, { 'Content-Type': 'application/json', [WORKER_SECRET_HEADER]: 'w'.repeat(64) });
+      delete process.env.WORKER_SHARED_SECRET;
+      await verifyImageUrls([URL_B], { post: okPost(calls), workerUrl: WORKER });
+      assert.deepEqual(Object.keys(calls[1].options.headers), ['Content-Type'], 'no secret configured: no secret header');
+    } finally { if (saved === undefined) delete process.env.WORKER_SHARED_SECRET; else process.env.WORKER_SHARED_SECRET = saved; }
   });
 
   test('empty / junk input is a no-op', async () => {

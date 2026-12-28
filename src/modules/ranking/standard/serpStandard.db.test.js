@@ -448,13 +448,18 @@ describe('duplicates, independence, queue, breaker', () => {
     cfgOverride = { maxAttempts: 1, stepDown: false }; // this case is about the final failure itself, not the depth step-down
     const serpFetcher = (keyword, locationCode, languageCode, { device }) => fetchSerpViaStandard({ keyword, locationCode, languageCode, device }, { service, waitMs: 3000 });
     const scanning = scanKeywordDevices({ keyword: kw(1), locationCode: 1007785, languageCode: 'en', serpFetcher, mobileEnabled: true });
-    await drive(async () => (await SerpStandardTask.countDocuments({ status: { $in: ['submitted', 'processing'] } })) === 2);
-    const tasks = await SerpStandardTask.find({}).lean();
-    const desk = tasks.find((x) => x.device === 'desktop'); const mob = tasks.find((x) => x.device === 'mobile');
-    dfs.finish(desk.dfsTaskId, serpTask(organicItems(30, { 5: organicItem(5, DOMAIN) })));
-    dfs.finish(mob.dfsTaskId, { status_code: 40101, status_message: 'Internal SE Server Error.', result: null });
-    await SerpStandardTask.updateMany({}, { $set: { readyHint: true } });
-    const { desktop, mobile } = await (async () => { await drive(async () => (await SerpStandardTask.countDocuments({ status: { $in: ['completed', 'failed'] } })) === 2); return scanning; })();
+    // Mobile is requested only after the desktop scan has finished, never in parallel (2026-12-04): one device after the other.
+    const answer = async (device, task) => {
+      await drive(async () => (await SerpStandardTask.countDocuments({ device, status: { $in: ['submitted', 'processing'] } })) === 1);
+      if (device === 'desktop') assert.equal(await SerpStandardTask.countDocuments({ device: 'mobile' }), 0, 'no mobile request while desktop is running');
+      dfs.finish((await SerpStandardTask.findOne({ device }).lean()).dfsTaskId, task);
+      await SerpStandardTask.updateMany({ device }, { $set: { readyHint: true } });
+      await drive(async () => (await SerpStandardTask.countDocuments({ device, status: { $in: ['completed', 'failed'] } })) === 1);
+    };
+    await answer('desktop', serpTask(organicItems(30, { 5: organicItem(5, DOMAIN) })));
+    await answer('mobile', { status_code: 40101, status_message: 'Internal SE Server Error.', result: null });
+    const { desktop, mobile } = await scanning;
+    assert.equal(await SerpStandardTask.countDocuments({}), 2, 'one task per device');
     const d = buildDeviceResult(desktop, DOMAIN); const m = buildDeviceResult(mobile, DOMAIN);
     assert.equal(d.best_rank, 5);
     assert.equal(d.scan_error, null);

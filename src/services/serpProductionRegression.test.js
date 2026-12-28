@@ -43,7 +43,7 @@ let posts;
 function stubProvider({ desktop, mobile }) {
   posts = { desktop: 0, mobile: 0, urls: new Set() };
   axios.post = async (url, payload) => {
-    const device = payload[0].device;
+    const device = payload[0].device ?? 'desktop'; // the desktop request names no device: it is the provider's default (2026-12-04)
     posts.urls.add(url);
     posts[device] += 1;
     return (device === 'desktop' ? desktop : mobile)(posts[device]);
@@ -92,7 +92,7 @@ describe('Issue 4: the production sequence end to end', () => {
   const okDevice = (name, rank, at) => buildDeviceResult({ device: name, serpData: serpResponse({ items: organicItems(100, { [rank]: organicItem(rank, TRACKED, '/') }) }).data, serpError: null, attempts: 1,
     serpMeta: { outcome: 'complete', provider_code: 20000, requested_depth: 100, returned_results: 100 }, scanned_at: at }, TRACKED);
 
-  test('desktop 40101,40101,40106 (9 results, opaque links) + mobile 40101 x3: desktop becomes not_ranked_partial after ONE retry, mobile (nothing returned) keeps its rank as a scan error', async (t) => {
+  test('desktop 40101,40101,40106 (9 results, opaque links) + mobile 40101 x4: desktop becomes not_ranked_partial with NO further request, mobile (nothing returned) keeps its rank as a scan error', async (t) => {
     if (!mongoAvailable) return t.skip('MongoDB not reachable');
     const projectId = new mongoose.Types.ObjectId(); const userId = new mongoose.Types.ObjectId();
     const seedAt = new Date(Date.now() - 3_600_000);
@@ -105,13 +105,13 @@ describe('Issue 4: the production sequence end to end', () => {
       mobile: () => fail40101(),
     });
     const { desktop, mobile } = await scanKeywordDevices({ keyword: 'asg krishna eye centre', locationCode: 1007785, languageCode: 'en', mobileEnabled: true, cleanDomain: TRACKED });
-    // desktop: 3 provider attempts (40101, 40101, 40106) + the single partial retry (40106 again); mobile: 3 attempts, all 40101.
-    assert.deepEqual([posts.desktop, posts.mobile], [4, 3]);
-    assert.equal(desktop.attempts, 4);
+    // desktop: 3 requests (40101, 40101, 40106); an answer, even a partial one, is final and never asked again (2026-12-04).
+    // mobile: 1 request + 3 retries, all 40101.
+    assert.deepEqual([posts.desktop, posts.mobile], [3, 4]);
+    assert.equal(desktop.attempts, 3);
     assert.equal(desktop.serpMeta.outcome, 'partial');
     assert.equal(desktop.serpMeta.returned_results, 9);
-    // Step-down (serpStepDown.js): the 40106 answered the THIRD request, sent at depth 10 (100 -> 30 -> 10), so that is the depth recorded;
-    // the single partial retry (one request at depth 100) brought nothing better and was not kept.
+    // Step-down (serpStepDown.js): the 40106 answered the THIRD request, sent at depth 10 (100 -> 30 -> 10), so that is the depth recorded.
     assert.equal(desktop.serpMeta.requested_depth, 10);
     assert.equal(desktop.scanParams.depth, 10);
     assert.equal(desktop.scanParams.configured_depth, 100);
@@ -125,7 +125,7 @@ describe('Issue 4: the production sequence end to end', () => {
     assert.equal(d.unreadable_count >= 0, true);
     assert.equal(m.ranking_status, 'unknown');
     assert.equal(m.rank_state, 'scan_error');
-    assert.equal(m.attempts, 3);
+    assert.equal(m.attempts, 4);
 
     await mergeSingleKeywordRescan({ projectId, userId, domain: TRACKED, keywordResult: kwResult(d, m), scanSource: 'manual_rescan' });
     const kw = (await SeoRankingCurrent.findOne({ project_id: projectId }).lean()).keywords[0];
