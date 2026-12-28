@@ -6,7 +6,7 @@
 import express from 'express';
 import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
 import { getVideoData, getPageVideoData } from '../controller/videoData.controller.js';
-import { ScoreOnlyResponseService } from '../../../services/scoreOnlyResponse.service.js';
+import { ScoreOnlyResponseService } from '../services/scoreOnlyResponse.service.js';
 import aiGeneratedVideoRoutes from './aiGeneratedVideo.routes.js';
 import auth from '../../user/middleware/auth.js';
 

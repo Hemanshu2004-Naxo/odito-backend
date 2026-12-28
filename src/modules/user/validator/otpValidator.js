@@ -1,5 +1,5 @@
 import { body, query } from 'express-validator';
-import { normalizeAuthEmail } from '../../user/utils/authEmail.js';
+import { normalizeAuthEmail } from '../utils/authEmail.js';
 
 // H3 fix: these chains previously used express-validator's `.normalizeEmail()`,
 // which strips dots and `+tags` from Gmail addresses. authService.js /

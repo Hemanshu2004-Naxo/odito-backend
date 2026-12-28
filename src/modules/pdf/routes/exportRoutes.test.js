@@ -1,12 +1,12 @@
-import '../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
-import { openDatabase, closeDatabase, addProject, startServer, fakePuppeteer, blockedConnections, newId } from '../../testing/routeTestKit.js';
+import '../../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
+import { openDatabase, closeDatabase, addProject, startServer, fakePuppeteer, blockedConnections, newId } from '../../../testing/routeTestKit.js';
 import { describe, test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
 // Real routes, login, project access and PDF service. Only Chrome is fake.
-const REPORTS_DIR = path.resolve(import.meta.dirname, '../../../reports'); // must stay <backend>/reports when files move
+const REPORTS_DIR = path.resolve(import.meta.dirname, '../../../../reports'); // must stay <backend>/reports when files move
 const today = () => new Date().toISOString().split('T')[0];
 
 describe('project PDF export: /api/export', () => {
@@ -18,8 +18,8 @@ describe('project PDF export: /api/export', () => {
     chrome = await fakePuppeteer();
     ids = await openDatabase({ owner: {}, other: {} });
     project = await addProject(ids.owner);
-    ({ generateRealPDF } = await import('../pdf/service/pdfGeneratorService.js'));
-    api = await startServer({ '/api/export': (await import('../pdf/routes/exportRoutes.js')).default });
+    ({ generateRealPDF } = await import('../service/pdfGeneratorService.js'));
+    api = await startServer({ '/api/export': (await import('./exportRoutes.js')).default });
   });
   after(async () => {
     await api?.close();

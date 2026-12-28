@@ -3,7 +3,7 @@ import { workerAuthHeaders } from '../../../middleware/workerAuth.js';
 
 import { JobService } from '../service/jobService.js';
 
-import AIScript from '../../aiVideo/models/aiScript.model.js';
+import AIScript from '../../video/models/aiScript.model.js';
 
 import { getEnvVar } from '../../../config/env.js';
 

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import 'dotenv/config';
 import mongoose from 'mongoose';
 import User from '../model/User.js';
-import Otp from '../../otp/model/Otp.js';
+import Otp from '../model/Otp.js';
 import { normalizeAuthEmail } from '../utils/authEmail.js';
 import {
   register,
@@ -138,7 +138,7 @@ describe('§13 — password change and reset invalidate older tokens via tokenVe
 
     // issueOtp is what forgotPassword() calls internally; call it directly
     // only because a test can't read the plaintext code out of an email.
-    const { issueOtp } = await import('../../otp/service/otpService.js');
+    const { issueOtp } = await import('./otpService.js');
     const code = await issueOtp({ userId: u._id, email: canonical, purpose: 'FORGOT_PASSWORD' });
 
     // Real service path, with a different-casing email variant on purpose.

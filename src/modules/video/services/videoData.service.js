@@ -4,8 +4,8 @@
  * Replaces script-based approach with pure score/metric data
  */
 
-import { AiDataService } from '../modules/aiVideo/services/aiData.service.js';
-import { ScoreOnlyResponseService } from '../services/scoreOnlyResponse.service.js';
+import { AiDataService } from './aiData.service.js';
+import { ScoreOnlyResponseService } from './scoreOnlyResponse.service.js';
 
 export class VideoDataService {
   /**

@@ -1,11 +1,11 @@
-import { VideoDataService } from '../../../services/videoData.service.js';
-import { ScoreOnlyResponseService } from '../../../services/scoreOnlyResponse.service.js';
+import { VideoDataService } from '../services/videoData.service.js';
+import { ScoreOnlyResponseService } from '../services/scoreOnlyResponse.service.js';
 import { JobService } from '../../jobs/service/jobService.js';
 import SeoProject from '../../app_user/model/SeoProject.js';
 import JobDispatcher from '../../jobs/service/jobDispatcher.js';
 import AIScript from '../models/aiScript.model.js';
 import { AiScriptService } from '../services/aiScript.service.js';
-import { AIGeneratedVideoService } from '../../video/services/aiGeneratedVideo.service.js';
+import { AIGeneratedVideoService } from '../services/aiGeneratedVideo.service.js';
 import { ObjectId } from 'mongodb';
 
 /**

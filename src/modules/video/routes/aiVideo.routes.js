@@ -3,7 +3,7 @@ import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
 import { 
   generateVideo,
   getVideoData  // Deprecated endpoint for backward compatibility
-} from '../controllers/aiScript.controller.js';
+} from '../controller/aiScript.controller.js';
 import auth from '../../user/middleware/auth.js';
 
 const router = express.Router();

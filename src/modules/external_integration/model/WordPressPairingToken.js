@@ -11,7 +11,7 @@ import mongoose from 'mongoose';
  *   plugin POSTs it to Odito -> Odito verifies + issues a
  *   long-lived WordPressPluginInstallation credential -> token consumed
  *
- * Modeled on the existing OTP pattern (modules/otp/model/Otp.js) — hashed
+ * Modeled on the existing OTP pattern (modules/user/model/Otp.js) — hashed
  * value, expiry, single-use flag, attempt counter, TTL auto-cleanup index —
  * rather than a JWT: the token only ever needs to prove "the person who
  * clicked Generate in the dashboard also controls this WordPress site,"

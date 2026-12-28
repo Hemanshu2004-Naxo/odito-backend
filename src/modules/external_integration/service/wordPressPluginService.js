@@ -23,7 +23,7 @@ import { isVersionAtLeast, MIN_FIX_PLUGIN_VERSION } from './seoBridgeVersion.js'
  * value has no need for a signature scheme; a hashed-lookup-and-compare is
  * both simpler and sufficient. Hashing uses SHA-256 (fast), not bcrypt
  * (deliberately slow): bcrypt's cost exists to blunt brute-forcing a
- * low-entropy human-chosen/typed secret (see modules/otp/service/otpService.js's
+ * low-entropy human-chosen/typed secret (see modules/user/service/otpService.js's
  * 6-digit codes) — it adds nothing against a 256-bit random value, which is
  * already infeasible to brute-force at any hash speed, and would just make
  * every plugin heartbeat/sync artificially slower for no security benefit.

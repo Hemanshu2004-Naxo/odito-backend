@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import Otp from '../model/Otp.js';
-import { normalizeAuthEmail } from '../../user/utils/authEmail.js';
+import { normalizeAuthEmail } from '../utils/authEmail.js';
 
 const OTP_MIN = 100000;
 const OTP_MAX = 1000000; // exclusive — crypto.randomInt(min, max) always yields exactly 6 digits

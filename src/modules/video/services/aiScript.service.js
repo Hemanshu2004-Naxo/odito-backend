@@ -2,8 +2,8 @@
 import { AiDataService } from './aiData.service.js';
 import { AiHubSnapshotService } from './AiHubSnapshotService.js';
 import { NarrationGeneratorService } from './narrationGenerator.service.js';
-import { GroqService } from '../../../services/groq.service.js';
-import { GeminiService } from '../../../services/gemini.service.js';
+import { GroqService } from './groq.service.js';
+import { GeminiService } from './gemini.service.js';
 import SeoProject from '../../app_user/model/SeoProject.js';
 
 /**

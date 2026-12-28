@@ -6,7 +6,7 @@ import {
   forgotPasswordController, verifyResetOtpController, validateResetTokenController, resetPasswordController,
 } from '../controller/authController.js';
 import auth from '../middleware/auth.js';
-import { emailValidator, emailAndOtpValidator, resetTokenValidator, resetPasswordTokenValidator } from '../../otp/validator/otpValidator.js';
+import { emailValidator, emailAndOtpValidator, resetTokenValidator, resetPasswordTokenValidator } from '../validator/otpValidator.js';
 import { updateProfileValidator } from '../validator/profileValidator.js';
 import { changePasswordValidator } from '../validator/changePasswordValidator.js';
 import { verifyAccountDeletionValidator, deleteAccountValidator } from '../validator/deleteAccountValidator.js';

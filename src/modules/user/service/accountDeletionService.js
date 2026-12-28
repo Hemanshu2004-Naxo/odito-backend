@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
 import User from '../model/User.js';
-import { issueOtp, verifyOtp } from '../../otp/service/otpService.js';
+import { issueOtp, verifyOtp } from './otpService.js';
 import { sendMail } from '../../mail/services/mailService.js';
 import { MAIL_TYPES } from '../../mail/constants/emailTypes.js';
 

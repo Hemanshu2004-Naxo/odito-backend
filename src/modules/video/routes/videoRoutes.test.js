@@ -42,18 +42,18 @@ before(async () => {
 
   ids = await openDatabase({ owner: {}, other: {}, admin: { roleId: 2 } });
   project = await addProject(ids.owner);
-  const { AiDataService } = await import('../../aiVideo/services/aiData.service.js');
+  const { AiDataService } = await import('../services/aiData.service.js');
   mock.method(AiDataService, 'fetchAuditData', async () => ({ success: true, data: structuredClone(AUDIT) }));
   const { UnifiedJsonService } = await import('../../pdf/service/unifiedJsonService.js');
   unified = mock.method(UnifiedJsonService, 'getFullReportJson', async () => ({ success: true, data: structuredClone(AUDIT) }));
-  const { GroqService } = await import('../../../services/groq.service.js');
-  const { GeminiService } = await import('../../../services/gemini.service.js');
+  const { GroqService } = await import('../services/groq.service.js');
+  const { GeminiService } = await import('../services/gemini.service.js');
   snapshots = [mock.method(GroqService, 'generateScript', async () => { throw new Error('Groq must not be called'); }),
     mock.method(GeminiService, 'generateScript', async () => { throw new Error('Gemini must not be called'); })];
   api = await startServer({
     '/api/video': (await import('./videoData.routes.js')).default,
-    '/api/ai-video': (await import('../../aiVideo/routes/aiVideo.routes.js')).default,
-    '/api/debug': (await import('../../aiVideo/routes/debug.routes.js')).default,
+    '/api/ai-video': (await import('./aiVideo.routes.js')).default,
+    '/api/debug': (await import('./debug.routes.js')).default,
   });
 });
 after(async () => {

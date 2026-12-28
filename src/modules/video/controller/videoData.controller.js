@@ -3,9 +3,9 @@
  * Provides structured data for video generation without scripts
  */
 
-import { VideoDataService } from '../../../services/videoData.service.js';
-import { ScoreOnlyResponseService } from '../../../services/scoreOnlyResponse.service.js';
-import AIScript from '../../aiVideo/models/aiScript.model.js';
+import { VideoDataService } from '../services/videoData.service.js';
+import { ScoreOnlyResponseService } from '../services/scoreOnlyResponse.service.js';
+import AIScript from '../models/aiScript.model.js';
 
 /**
  * GET /api/video/data/:projectId
