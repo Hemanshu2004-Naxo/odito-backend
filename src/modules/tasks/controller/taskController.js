@@ -22,6 +22,23 @@ function emitTaskEvent(projectId, eventName, payload) {
 }
 
 /**
+ * Refuses (422) a recommendation of another project: its text would be copied into this task's fix history.
+ * One that no longer exists passes: recommendations expire, and nothing is copied from it.
+ * Returns true if the caller must stop (the response is written).
+ */
+async function refusedForeignRecommendation(res, recommendationId, projectId) {
+  if (!recommendationId) return false;
+  const recommendation = await Recommendation.findById(recommendationId).select('projectId').lean();
+  if (!recommendation || recommendation.projectId.toString() === projectId.toString()) return false;
+  res.status(422).json({
+    success: false,
+    message: 'This recommendation does not belong to the same project as this task.',
+    code: 'RECOMMENDATION_REQUIRED',
+  });
+  return true;
+}
+
+/**
  * POST /tasks
  *
  * Create a new task for a specific issue + URL.
@@ -46,6 +63,9 @@ export async function createTask(req, res) {
       return res.status(400).json({ success: false, message: 'Invalid projectId' });
     }
 
+    const recId = recommendationId ? toObjectId(recommendationId) : null;
+    if (await refusedForeignRecommendation(res, recId, pid)) return;
+
     // Idempotency — return existing task if already created
     const existing = await Task.findOne({ projectId: pid, issueKey, pageUrl });
     if (existing) {
@@ -62,7 +82,7 @@ export async function createTask(req, res) {
       pageUrl,
       status:           status           || 'task_created',
       origin:           origin           || 'manual',
-      recommendationId: recommendationId ? toObjectId(recommendationId) : null,
+      recommendationId: recId,
       auditId:          auditId          ? toObjectId(auditId) : null,
       createdBy:        req.user?._id    || null,
     };
@@ -169,6 +189,7 @@ export async function updateTaskStatus(req, res) {
         const recId = recommendationId
           ? (mongoose.isValidObjectId(recommendationId) ? recommendationId : null)
           : task.recommendationId;
+        if (await refusedForeignRecommendation(res, recId, task.projectId)) return;
 
         // A task created before issueContext existed (or whose audit was not available then)
         // captures it now, from the latest audit — the best evidence of what was affected.
