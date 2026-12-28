@@ -1,4 +1,4 @@
-import '../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
+import '../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 import { describe, test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import dotenv from 'dotenv';
@@ -8,16 +8,16 @@ dotenv.config();
 // These tests expect the default organic depth (100); a local .env value must not leak in.
 process.env.DATAFORSEO_SERP_DEPTH = '100';
 
-import SeoRankingCurrent from '../modules/app_user/model/SeoRankingCurrent.js';
-import KeywordRankingHistory from '../modules/app_user/model/KeywordRankingHistory.js';
+import SeoRankingCurrent from '../../modules/app_user/model/SeoRankingCurrent.js';
+import KeywordRankingHistory from '../../modules/app_user/model/KeywordRankingHistory.js';
 import { saveCanonicalRanking, mergeSingleKeywordRescan, guardShortCoverage } from './rankingHistoryService.js';
-import { buildDeviceResult } from '../modules/ranking/services/deviceSerpScan.js';
-import { buildSerpOrganicPayload } from '../modules/ranking/services/DataForSeoService.js';
-import { summarizeOrganicResponse, assessOrganicOutcome, assessCoverage, toSerpMeta } from '../modules/ranking/services/serpResponseOutcome.js';
-import { calculateSerpRankings } from '../modules/ranking/services/serpRankCalculator.js';
-import { RankingParserService } from '../modules/ranking/services/RankingParserService.js';
-import { providerFor } from '../modules/ranking/standard/config.js';
-import { serpResponse, organicItems, organicItem, localPack, peopleAlsoAsk, aiOverview } from '../modules/ranking/services/fixtures/organicSerpFixtures.js';
+import { buildDeviceResult } from '../../modules/ranking/services/deviceSerpScan.js';
+import { buildSerpOrganicPayload } from '../../modules/ranking/services/DataForSeoService.js';
+import { summarizeOrganicResponse, assessOrganicOutcome, assessCoverage, toSerpMeta } from '../../modules/ranking/services/serpResponseOutcome.js';
+import { calculateSerpRankings } from '../../modules/ranking/services/serpRankCalculator.js';
+import { RankingParserService } from '../../modules/ranking/services/RankingParserService.js';
+import { providerFor } from '../../modules/ranking/standard/config.js';
+import { serpResponse, organicItems, organicItem, localPack, peopleAlsoAsk, aiOverview } from '../../modules/ranking/services/fixtures/organicSerpFixtures.js';
 
 /**
  * Requested depth vs what the provider returned (production: depth 100 -> 48 desktop / 50 mobile organic results with task status 20000),

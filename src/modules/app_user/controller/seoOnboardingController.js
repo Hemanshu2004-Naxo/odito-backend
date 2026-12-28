@@ -1,9 +1,9 @@
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import { syncTrackedLocation } from '../../keyword_research/service/trackedLocationSync.js';
 import { AuthUtil } from '../../../utils/AuthUtil.js';
-import { COUNTRY_TO_LOCATION_CODE, extractCityFromAddress } from '../../../services/dataforseoLocationService.js';
-import { resolveLocalLocationCode } from '../../../services/localLocationResolver.js';
-import { resolveLocationFromWebsiteData } from '../../../services/websiteLocationResolverService.js';
+import { COUNTRY_TO_LOCATION_CODE, extractCityFromAddress } from '../../../services/ranking/dataforseoLocationService.js';
+import { resolveLocalLocationCode } from '../../../services/ranking/localLocationResolver.js';
+import { resolveLocationFromWebsiteData } from '../../../services/ranking/websiteLocationResolverService.js';
 import {
   saveCanonicalRanking,
   mergeSingleKeywordRescan,
@@ -13,7 +13,7 @@ import {
   ensureCanonicalRanking,
   deleteKeyword,
   withDeviceStatuses
-} from '../../../services/rankingHistoryService.js';
+} from '../../../services/ranking/rankingHistoryService.js';
 import { canConsumeQuota } from '../../subscription/service/subscriptionLifecycle.js';
 import { getKeywordLimit } from '../../../config/plans.js';
 import {

@@ -9,7 +9,7 @@ import { RankingParserService } from './RankingParserService.js';
 import { createStandardClient } from '../standard/serpStandardClient.js';
 import { createStandardService, __setStandardServiceForTests } from '../standard/serpStandardService.js';
 import { readStandardConfig } from '../standard/config.js';
-import { saveCanonicalRanking, mergeSingleKeywordRescan } from '../../../services/rankingHistoryService.js';
+import { saveCanonicalRanking, mergeSingleKeywordRescan } from '../../../services/ranking/rankingHistoryService.js';
 import SeoRankingCurrent from '../../app_user/model/SeoRankingCurrent.js';
 
 

@@ -1,9 +1,9 @@
 import mongoose from 'mongoose';
-import SeoRankingCurrent from '../modules/app_user/model/SeoRankingCurrent.js';
-import KeywordRankingHistory from '../modules/app_user/model/KeywordRankingHistory.js';
-import { LoggerUtil } from '../utils/LoggerUtil.js';
-import { getKeywordLimit } from '../config/plans.js';
-import { escapeRegex as escapeRegExp } from '../utils/regexSearch.js';
+import SeoRankingCurrent from '../../modules/app_user/model/SeoRankingCurrent.js';
+import KeywordRankingHistory from '../../modules/app_user/model/KeywordRankingHistory.js';
+import { LoggerUtil } from '../../utils/LoggerUtil.js';
+import { getKeywordLimit } from '../../config/plans.js';
+import { escapeRegex as escapeRegExp } from '../../utils/regexSearch.js';
 
 // ─── Invariant helpers ───────────────────────────────────────────────────────
 

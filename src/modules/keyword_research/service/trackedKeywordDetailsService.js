@@ -9,7 +9,7 @@ import { DataForSeoApiError, DATAFORSEO_ERROR, hasCredentials } from '../../data
 import { resolveMarket } from '../../dataforseo-api/domain_overview/validator/domainOverviewValidation.js';
 import { takeProviderCalls } from '../../dataforseo-api/domain_overview/service/providerBudget.js';
 import { SECTIONS } from '../../dataforseo-api/domain_overview/config.js';
-import { deriveHistoricalRanks, deriveKeywordStatus, deriveMobileStatus } from '../../../services/rankingHistoryService.js';
+import { deriveHistoricalRanks, deriveKeywordStatus, deriveMobileStatus } from '../../../services/ranking/rankingHistoryService.js';
 import { resolveSerpDepth } from '../../ranking/services/serpDevices.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import { fetchKeywordOverview } from './keywordOverviewProvider.js';

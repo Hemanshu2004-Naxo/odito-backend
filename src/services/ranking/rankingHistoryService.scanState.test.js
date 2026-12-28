@@ -1,4 +1,4 @@
-import '../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
+import '../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 import { describe, test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import dotenv from 'dotenv';
@@ -6,8 +6,8 @@ import mongoose from 'mongoose';
 
 dotenv.config();
 
-import SeoRankingCurrent from '../modules/app_user/model/SeoRankingCurrent.js';
-import KeywordRankingHistory from '../modules/app_user/model/KeywordRankingHistory.js';
+import SeoRankingCurrent from '../../modules/app_user/model/SeoRankingCurrent.js';
+import KeywordRankingHistory from '../../modules/app_user/model/KeywordRankingHistory.js';
 import { saveCanonicalRanking, mergeSingleKeywordRescan, addKeyword, nextChannelScan } from './rankingHistoryService.js';
 
 /**
@@ -15,7 +15,7 @@ import { saveCanonicalRanking, mergeSingleKeywordRescan, addKeyword, nextChannel
  * Real MongoDB (same convention as rankingHistoryService.mobile.test.js) — auto-skips when unreachable.
  *
  *   MONGO_URI=mongodb://localhost:27017/odito_ranking_it \
- *     node --test --test-concurrency=1 src/services/rankingHistoryService.scanState.test.js
+ *     node --test --test-concurrency=1 src/services/ranking/rankingHistoryService.scanState.test.js
  */
 
 let mongoAvailable = false;

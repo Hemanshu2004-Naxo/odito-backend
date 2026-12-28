@@ -1,4 +1,4 @@
-import '../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
+import '../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 import { describe, test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import dotenv from 'dotenv';
@@ -6,11 +6,11 @@ import mongoose from 'mongoose';
 
 dotenv.config();
 
-import SeoRankingCurrent from '../modules/app_user/model/SeoRankingCurrent.js';
-import KeywordRankingHistory from '../modules/app_user/model/KeywordRankingHistory.js';
+import SeoRankingCurrent from '../../modules/app_user/model/SeoRankingCurrent.js';
+import KeywordRankingHistory from '../../modules/app_user/model/KeywordRankingHistory.js';
 import { saveCanonicalRanking, mergeSingleKeywordRescan, nextChannelScan } from './rankingHistoryService.js';
-import { buildDeviceResult } from '../modules/ranking/services/deviceSerpScan.js';
-import { serpResponse, organicItems } from '../modules/ranking/services/fixtures/organicSerpFixtures.js';
+import { buildDeviceResult } from '../../modules/ranking/services/deviceSerpScan.js';
+import { serpResponse, organicItems } from '../../modules/ranking/services/fixtures/organicSerpFixtures.js';
 
 /**
  * Persistence of redirect resolution: original_url on ranking_urls, unresolved_candidates on the channel scan, and

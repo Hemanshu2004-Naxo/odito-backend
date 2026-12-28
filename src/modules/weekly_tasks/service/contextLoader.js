@@ -173,7 +173,7 @@ export async function loadContext(projectId, { db = mongoose.connection.db, now 
   let weekAgo = new Map();
   if (rankDoc?.keywords?.length) {
     try {
-      const { deriveHistoricalRanksForProject } = await import('../../../services/rankingHistoryService.js');
+      const { deriveHistoricalRanksForProject } = await import('../../../services/ranking/rankingHistoryService.js');
       weekAgo = (await deriveHistoricalRanksForProject(String(pid), 'desktop')).weekByKeyword || new Map();
     } catch { /* keep the cached values */ }
   }

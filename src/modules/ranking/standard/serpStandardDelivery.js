@@ -3,7 +3,7 @@ import { setStandardDeliveryHandler } from './serpStandardService.js';
 import { envelopeFromTask } from './serpStandardCore.js';
 import { summarizeOrganicResponse, assessOrganicOutcome, toSerpMeta } from '../services/serpResponseOutcome.js';
 import { buildDeviceResult } from '../services/deviceSerpScan.js';
-import { mergeSingleKeywordRescan } from '../../../services/rankingHistoryService.js';
+import { mergeSingleKeywordRescan } from '../../../services/ranking/rankingHistoryService.js';
 import SeoRankingCurrent from '../../app_user/model/SeoRankingCurrent.js';
 
 /**

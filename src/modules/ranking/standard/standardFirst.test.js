@@ -11,7 +11,7 @@ import { deliverStandardTask, deviceScanFromTask } from './serpStandardDelivery.
 import { buildDeviceResult } from '../services/deviceSerpScan.js';
 import { classifyDataForSeoError } from '../services/dataForSeoRetry.js';
 import { serpResponse, organicItems } from '../services/fixtures/organicSerpFixtures.js';
-import { saveCanonicalRanking, mergeSingleKeywordRescan } from '../../../services/rankingHistoryService.js';
+import { saveCanonicalRanking, mergeSingleKeywordRescan } from '../../../services/ranking/rankingHistoryService.js';
 import SeoRankingCurrent from '../../app_user/model/SeoRankingCurrent.js';
 import KeywordRankingHistory from '../../app_user/model/KeywordRankingHistory.js';
 import { SerpTaskError } from './serpStandardService.js';

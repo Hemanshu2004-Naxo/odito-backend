@@ -1,4 +1,4 @@
-import '../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
+import '../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 import { describe, test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import dotenv from 'dotenv';
@@ -14,13 +14,13 @@ process.env.DATAFORSEO_RETRY_MAX_DELAY_MS = '2';
 delete process.env.DATAFORSEO_SERP_MODE;
 delete process.env.DATAFORSEO_SERP_FALLBACK_TO_LIVE;
 
-import SeoRankingCurrent from '../modules/app_user/model/SeoRankingCurrent.js';
-import KeywordRankingHistory from '../modules/app_user/model/KeywordRankingHistory.js';
+import SeoRankingCurrent from '../../modules/app_user/model/SeoRankingCurrent.js';
+import KeywordRankingHistory from '../../modules/app_user/model/KeywordRankingHistory.js';
 import { saveCanonicalRanking, mergeSingleKeywordRescan } from './rankingHistoryService.js';
-import { scanKeywordDevices, buildDeviceResult } from '../modules/ranking/services/deviceSerpScan.js';
-import { providerFor } from '../modules/ranking/standard/config.js';
-import { resolveSerpItem } from '../modules/ranking/services/serpUrlResolver.js';
-import { serpResponse, organicItems, organicItem } from '../modules/ranking/services/fixtures/organicSerpFixtures.js';
+import { scanKeywordDevices, buildDeviceResult } from '../../modules/ranking/services/deviceSerpScan.js';
+import { providerFor } from '../../modules/ranking/standard/config.js';
+import { resolveSerpItem } from '../../modules/ranking/services/serpUrlResolver.js';
+import { serpResponse, organicItems, organicItem } from '../../modules/ranking/services/fixtures/organicSerpFixtures.js';
 
 /**
  * Regression for the production incident: tracked domain krishnaeyecentre.com; desktop = 40101, 40101, 40106 (9 organic results of 100

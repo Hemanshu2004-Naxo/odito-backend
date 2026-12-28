@@ -36,7 +36,7 @@ import mongoose from 'mongoose';
 import connectDB from '../../../config/database.js';
 import SeoRankingCurrent from '../model/SeoRankingCurrent.js';
 import KeywordRankingHistory from '../model/KeywordRankingHistory.js';
-import { mergeSingleKeywordRescan } from '../../../services/rankingHistoryService.js';
+import { mergeSingleKeywordRescan } from '../../../services/ranking/rankingHistoryService.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 

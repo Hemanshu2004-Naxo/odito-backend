@@ -20,7 +20,7 @@ import Task from '../../tasks/model/Task.js';
 import IssueAggregationService from '../../../services/issueAggregationService.js';
 import { getOnPageIssues, getIssueUrls } from '../../../services/onPageIssuesService.js';
 import { getAccessibilityIssues } from '../../accessibility/service/accessibilityIssuesService.js';
-import { deriveHistoricalRanksForProject } from '../../../services/rankingHistoryService.js';
+import { deriveHistoricalRanksForProject } from '../../../services/ranking/rankingHistoryService.js';
 import { ProjectPerformanceService } from '../../app_user/service/projectPerformance.service.js';
 import { TechnicalChecksService } from '../../app_user/service/technicalChecks.service.js';
 import AuditComparisonService from '../../audit_history/service/AuditComparisonService.js';

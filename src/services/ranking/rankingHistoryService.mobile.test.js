@@ -1,4 +1,4 @@
-import '../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
+import '../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 import { describe, test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import dotenv from 'dotenv';
@@ -6,8 +6,8 @@ import mongoose from 'mongoose';
 
 dotenv.config();
 
-import SeoRankingCurrent from '../modules/app_user/model/SeoRankingCurrent.js';
-import KeywordRankingHistory from '../modules/app_user/model/KeywordRankingHistory.js';
+import SeoRankingCurrent from '../../modules/app_user/model/SeoRankingCurrent.js';
+import KeywordRankingHistory from '../../modules/app_user/model/KeywordRankingHistory.js';
 import {
   appendHistory,
   saveCanonicalRanking,
@@ -25,7 +25,7 @@ import {
  * when unreachable. Run against an isolated database, never a shared one:
  *
  *   MONGO_URI=mongodb://localhost:27017/odito_ranking_it \
- *     node --test --test-concurrency=1 src/services/rankingHistoryService.mobile.test.js
+ *     node --test --test-concurrency=1 src/services/ranking/rankingHistoryService.mobile.test.js
  */
 
 let mongoAvailable = false;

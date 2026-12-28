@@ -14,8 +14,8 @@ import { createLimiter } from '../../ranking/services/serpDevices.js';
 const RANK_CHECK_CONCURRENCY = 2;
 import SeoRanking        from '../../app_user/model/SeoRanking.js';
 import SeoProject        from '../../app_user/model/SeoProject.js';
-import { COUNTRY_TO_LOCATION_CODE } from '../../../services/dataforseoLocationService.js';
-import { resolveLocalLocationCode } from '../../../services/localLocationResolver.js';
+import { COUNTRY_TO_LOCATION_CODE } from '../../../services/ranking/dataforseoLocationService.js';
+import { resolveLocalLocationCode } from '../../../services/ranking/localLocationResolver.js';
 import { ValidationError } from '../../../utils/ErrorUtil.js';
 import { withLlmContext } from '../../../services/llm.js';
 

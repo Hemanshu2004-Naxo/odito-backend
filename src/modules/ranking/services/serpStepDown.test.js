@@ -10,7 +10,7 @@ import { createDataForSeoOrganicProvider, setOrganicProvider } from './serpProvi
 import { fetchSerpViaStandard } from '../standard/serpStandardFetcher.js';
 import { __setStandardServiceForTests, SerpTaskError } from '../standard/serpStandardService.js';
 import { serpResponse, organicItems, organicItem, localPack, aiOverview } from './fixtures/organicSerpFixtures.js';
-import { nextChannelScan, guardShortCoverage, saveCanonicalRanking, mergeSingleKeywordRescan } from '../../../services/rankingHistoryService.js';
+import { nextChannelScan, guardShortCoverage, saveCanonicalRanking, mergeSingleKeywordRescan } from '../../../services/ranking/rankingHistoryService.js';
 import SeoRankingCurrent from '../../app_user/model/SeoRankingCurrent.js';
 
 

@@ -1,4 +1,4 @@
-import { getDataForSEOLocations } from '../../../../services/dataforseoLocationService.js';
+import { getDataForSEOLocations } from '../../../../services/ranking/dataforseoLocationService.js';
 import { normalizeForMatching } from '../../shared/services/brandMatchingService.js';
 
 /**
