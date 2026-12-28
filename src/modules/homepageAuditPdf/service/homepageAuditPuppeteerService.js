@@ -16,13 +16,13 @@
  * Mirrors puppeteerPdfService.js structure exactly so maintenance is uniform.
  */
 
-import { quickAuditKey } from '../utils/signedAccess.js';
+import { quickAuditKey } from '../../../utils/signedAccess.js';
 import puppeteer from 'puppeteer';
 import fs from 'fs';
 import crypto from 'crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { getEnvVar } from '../config/env.js';
+import { getEnvVar } from '../../../config/env.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,7 +32,7 @@ const __dirname = path.dirname(__filename);
 // ─────────────────────────────────────────────────────────────────────────────
 
 const FRONTEND_URL = getEnvVar('CORS_ORIGIN'); // e.g. http://localhost:3000
-const REPORTS_DIR = path.join(__dirname, '..', '..', 'reports');
+const REPORTS_DIR = path.join(__dirname, '..', '..', '..', '..', 'reports');
 
 const NAVIGATION_TIMEOUT = 60_000;  // 60s for page load
 const REPORT_LOAD_TIMEOUT = 60_000;  // 60s for #report-loaded

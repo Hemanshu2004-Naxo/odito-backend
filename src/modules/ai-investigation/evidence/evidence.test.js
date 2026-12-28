@@ -4,7 +4,7 @@ import { inspectHtml } from './pageInspector.js';
 import { collectEvidence, parseRobotsTxt, isOnSite } from './evidenceCollector.js';
 import { resolveInvestigationPlan } from './investigationPlans.js';
 import { EvidenceLedger, clearLiveEvidenceCache } from './evidenceLedger.js';
-import { SafeFetchError, SSRF_ERROR } from '../net/ssrfGuard.js';
+import { SafeFetchError, SSRF_ERROR } from '../../../utils/ssrfGuard.js';
 import { decideRender } from './renderDecision.js';
 import { compareRawRendered } from './renderComparison.js';
 import { PAGE, SITE, PROJECT, page, jsonLd, breadcrumbLd, VISIBLE_CRUMBS, fakeFetcher, makeDeps, issue } from '../testSupport/testKit.js';

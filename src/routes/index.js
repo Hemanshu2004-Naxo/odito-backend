@@ -12,7 +12,7 @@ import businessProfileRoutes from '../modules/app_user/routes/businessProfileRou
 import googleAdsRoutes from '../modules/app_user/routes/googleAdsRoutes.js';
 import aiCampaignRoutes from '../modules/aiCampaign/routes/aiCampaignRoutes.js';
 import brandAssetRoutes from '../modules/app_user/routes/brandAssetRoutes.js';
-import exportRoutes from '../modules/export/exportRoutes.js';
+import exportRoutes from '../modules/pdf/routes/exportRoutes.js';
 import keywordResearchRoutes from '../modules/keyword_research/routes/keywordResearchRoutes.js';
 import pdfRoutes from '../modules/pdf/routes/pdfRoutes.js';
 import aiVideoRoutes from '../modules/aiVideo/routes/aiVideo.routes.js';

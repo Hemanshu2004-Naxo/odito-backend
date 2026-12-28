@@ -1,4 +1,4 @@
-import { safeFetch } from '../../ai-investigation/net/ssrfGuard.js';
+import { safeFetch } from '../../../utils/ssrfGuard.js';
 import * as cheerio from 'cheerio';
 
 const FETCH_TIMEOUT_MS = 8000;

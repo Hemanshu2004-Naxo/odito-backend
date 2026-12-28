@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { InvestigationRunner, InvestigationError, INVESTIGATION_ERROR } from './investigationOrchestrator.js';
 import { MASTER_PROMPT_VERSION } from '../prompt/masterPrompt.js';
 import { LlmError, LLM_ERROR } from '../llm/investigationLlm.js';
-import { SafeFetchError, SSRF_ERROR } from '../net/ssrfGuard.js';
+import { SafeFetchError, SSRF_ERROR } from '../../../utils/ssrfGuard.js';
 import {
   PAGE, SITE, PROJECT, ELIGIBLE, NOT_SUPPORTED, page, jsonLd, breadcrumbLd, VISIBLE_CRUMBS,
   fakeFetcher, fakeLlm, makeDeps, issue, goodAnswer, waitFor,

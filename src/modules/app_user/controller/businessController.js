@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { searchBusinesses, PlacesError, PLACES_ERROR } from '../../../services/googlePlacesService.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
-import { rankBusinessResults, hasGoodResults } from '../../../services/businessRankingService.js';
+import { rankBusinessResults, hasGoodResults } from '../service/businessRankingService.js';
 import { extractBusinessData } from '../../../services/websiteExtractionService.js';
 
 /**

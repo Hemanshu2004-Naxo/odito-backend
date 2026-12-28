@@ -12,7 +12,7 @@ import { googleCallbackLimiter } from "../middleware/authRateLimiters.js";
 import { AuthUtil } from "../../../utils/AuthUtil.js";
 import { LoggerUtil } from "../../../utils/LoggerUtil.js";
 import auth from "../middleware/auth.js";
-import { signGoogleVisibilityState, verifyGoogleVisibilityState } from "../../../utils/oauthState.js";
+import { signGoogleVisibilityState, verifyGoogleVisibilityState } from "../utils/oauthState.js";
 import {
   getAccountConnectionStatus,
   disconnectAccountGoogleConnections,
@@ -95,7 +95,7 @@ const GOOGLE_ADS_SCOPES = [
 ];
 
 // Signing/verification of the short-lived state token now lives in
-// utils/oauthState.js so it can be unit tested without pulling in this
+// ../utils/oauthState.js so it can be unit tested without pulling in this
 // route's full dependency graph (User/GoogleConnection/SeoProject/mailers).
 const signState = signGoogleVisibilityState;
 const verifyState = verifyGoogleVisibilityState;

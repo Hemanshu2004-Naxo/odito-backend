@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isBlockedIp, resolveSafeTarget, safeFetch, SSRF_ERROR } from './ssrfGuard.js';
+import { isBlockedIp, resolveSafeTarget, safeFetch, SSRF_ERROR } from '../../../utils/ssrfGuard.js';
 
 const resolverTo = (...addresses) => async () => addresses.map((address) => ({ address, family: address.includes(':') ? 6 : 4 }));
 const rejects = (promise, code) => assert.rejects(promise, (e) => e.code === code, `expected ${code}`);

@@ -5,7 +5,7 @@ import Transaction from '../../subscription/model/Transaction.js';
 import PagePurchase from '../../page_purchase/model/PagePurchase.js';
 import CreditPurchase from '../../credit_purchase/model/CreditPurchase.js';
 import SystemAdminAuditLog from '../../subscription/model/SystemAdminAuditLog.js';
-import { summarizeQuota } from '../../../utils/creditService.js';
+import { summarizeQuota } from '../../subscription/service/creditService.js';
 import { literalSearchPattern } from '../../../utils/regexSearch.js';
 
 // roleId -> name. Duplicates the same tiny map already hand-kept in

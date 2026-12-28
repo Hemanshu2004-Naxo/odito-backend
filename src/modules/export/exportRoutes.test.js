@@ -18,8 +18,8 @@ describe('project PDF export: /api/export', () => {
     chrome = await fakePuppeteer();
     ids = await openDatabase({ owner: {}, other: {} });
     project = await addProject(ids.owner);
-    ({ generateRealPDF } = await import('../../services/pdfGeneratorService.js'));
-    api = await startServer({ '/api/export': (await import('./exportRoutes.js')).default });
+    ({ generateRealPDF } = await import('../pdf/service/pdfGeneratorService.js'));
+    api = await startServer({ '/api/export': (await import('../pdf/routes/exportRoutes.js')).default });
   });
   after(async () => {
     await api?.close();

@@ -1,4 +1,4 @@
-import User from '../modules/user/model/User.js';
+import User from '../../user/model/User.js';
 
 /**
  * Subscription quota operations — two independent resources, both stored the

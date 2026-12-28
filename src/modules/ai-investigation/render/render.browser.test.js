@@ -10,7 +10,7 @@ import { createPdfBrowserService } from '../../pdf/render/pdfBrowserService.js';
 import { resolveChromePath } from '../../pdf/render/chromePath.js';
 import { createNavigationPolicy } from './navigationPolicy.js';
 import { createInvestigationRenderer, InvestigationRenderError } from './investigationRenderer.js';
-import { SafeFetchError, SSRF_ERROR } from '../net/ssrfGuard.js';
+import { SafeFetchError, SSRF_ERROR } from '../../../utils/ssrfGuard.js';
 import { InvestigationRunner } from '../service/investigationOrchestrator.js';
 import { createMemoryStore } from '../service/investigationStore.js';
 import { fakeFetcher, fakeLlm, goodAnswer, ELIGIBLE } from '../testSupport/testKit.js';

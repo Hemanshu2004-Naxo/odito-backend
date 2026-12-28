@@ -6,7 +6,7 @@ import JobDispatcher from '../../jobs/service/jobDispatcher.js';
 import auditProgressService from '../../jobs/service/auditProgressService.js';
 import User from '../../user/model/User.js';
 import AuditRun from '../../audit_history/model/AuditRun.js';
-import { hasRecrawls, deductRecrawls, refundRecrawls, summarizeQuota } from '../../../utils/creditService.js';
+import { hasRecrawls, deductRecrawls, refundRecrawls, summarizeQuota } from '../../subscription/service/creditService.js';
 import { canConsumeQuota } from '../../subscription/service/subscriptionLifecycle.js';
 import { RUN_SOURCES, consumesRecrawlCredit } from '../../jobs/runSources.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';

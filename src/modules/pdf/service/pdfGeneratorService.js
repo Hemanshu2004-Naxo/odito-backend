@@ -12,7 +12,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { generateProjectPDF } from './puppeteerPdfService.js';
-import User from '../modules/user/model/User.js';
+import User from '../../user/model/User.js';
 import mongoose from 'mongoose';
 
 const __filename = fileURLToPath(import.meta.url);

@@ -1,4 +1,4 @@
-import { getAccessibilityIssues as getAccessibilityIssuesService } from '../../../services/accessibilityIssuesService.js';
+import { getAccessibilityIssues as getAccessibilityIssuesService } from '../service/accessibilityIssuesService.js';
 
 /**
  * Get accessibility issues from seo_page_issues collection

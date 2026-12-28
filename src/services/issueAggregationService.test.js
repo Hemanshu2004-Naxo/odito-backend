@@ -10,7 +10,7 @@ import { IssueAggregationService } from './issueAggregationService.js';
 import { IssueCountsService } from '../modules/app_user/service/issueCounts.service.js';
 import { ProjectIssuesService } from '../modules/app_user/service/projectIssues.service.js';
 import { getOnPageIssues } from './onPageIssuesService.js';
-import { getAccessibilityIssues } from './accessibilityIssuesService.js';
+import { getAccessibilityIssues } from '../modules/accessibility/service/accessibilityIssuesService.js';
 
 // Regression coverage for the "different Total Issues on every tab" bug:
 // four independent Node aggregations over `seo_page_issues` (onPageIssuesService,

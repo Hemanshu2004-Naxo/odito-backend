@@ -18,7 +18,7 @@ describe('/api/accessibility', () => {
       row('https://site.test/a', 'img[0]'), row('https://site.test/a', 'img[0]'), row('https://site.test/b', 'img[0]'),
       row('https://site.test/a', 'x', { status: 'resolved' }), row('https://site.test/a', 'y', { category: 'SEO' }),
     ]);
-    ({ default: Scanner } = await import('../../../services/fastAccessibilityService.js'));
+    ({ default: Scanner } = await import('../service/fastAccessibilityService.js'));
     api = await startServer({ '/api/accessibility': (await import('./accessibilityRoutes.js')).default });
   });
   after(async () => {

@@ -1,4 +1,4 @@
-import { generateProjectPDF } from '../../services/puppeteerPdfService.js';
+import { generateProjectPDF } from '../service/puppeteerPdfService.js';
 import fs from 'fs';
 import path from 'path';
 

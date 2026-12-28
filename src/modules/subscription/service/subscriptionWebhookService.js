@@ -2,7 +2,7 @@ import User from '../../user/model/User.js';
 import WebhookEvent from '../model/WebhookEvent.js';
 import Transaction from '../model/Transaction.js';
 import { getPlan, getPlanLimits, isValidPlan, getPlanIdByStripePriceId } from '../../../config/plans.js';
-import { allocateQuotaFromPlan, reallocateQuotaForPlanChange } from '../../../utils/creditService.js';
+import { allocateQuotaFromPlan, reallocateQuotaForPlanChange } from './creditService.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import { getEnvVar } from '../../../config/env.js';
 import { sendMail } from '../../mail/services/mailService.js';

@@ -1,5 +1,5 @@
 import { validationResult } from 'express-validator';
-import FastAccessibilityService from '../../../services/fastAccessibilityService.js';
+import FastAccessibilityService from '../service/fastAccessibilityService.js';
 
 const accessibilityService = new FastAccessibilityService();
 

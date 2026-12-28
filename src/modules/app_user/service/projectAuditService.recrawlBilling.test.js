@@ -13,7 +13,7 @@ import AuditRun from '../../audit_history/model/AuditRun.js';
 import JobDispatcher from '../../jobs/service/jobDispatcher.js';
 import { JobService } from '../../jobs/service/jobService.js';
 import { startProjectAudit, AUDIT_RESULT_CODES } from './projectAuditService.js';
-import { deductRecrawls, hasRecrawls, refundRecrawls, summarizeQuota } from '../../../utils/creditService.js';
+import { deductRecrawls, hasRecrawls, refundRecrawls, summarizeQuota } from '../../subscription/service/creditService.js';
 import { RUN_SOURCES } from '../../jobs/runSources.js';
 
 // Manual Recrawl billing (B/E of the Recrawl-vs-Recheck split): a manual

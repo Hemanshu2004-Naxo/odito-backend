@@ -13,7 +13,7 @@ import chainingEngine from '../chainingEngine.js';
 import { AIGeneratedVideoService } from '../../video/services/aiGeneratedVideo.service.js';
 import { sendMail } from '../../mail/services/mailService.js';
 import { MAIL_TYPES } from '../../mail/constants/emailTypes.js';
-import { generateRealPDF } from '../../../services/pdfGeneratorService.js';
+import { generateRealPDF } from '../../pdf/service/pdfGeneratorService.js';
 import { getEnvVar } from '../../../config/env.js';
 import User from '../../user/model/User.js';
 import SeoProject from '../../app_user/model/SeoProject.js';

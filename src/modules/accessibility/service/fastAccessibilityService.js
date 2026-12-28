@@ -13,10 +13,10 @@
  *   6. Calculate score and return structured result
  */
 
-import { launchUntrustedBrowser } from '../utils/launchUntrustedBrowser.js';
+import { launchUntrustedBrowser } from '../../../utils/launchUntrustedBrowser.js';
 import axe from 'axe-core';
-import { resolveSafeTarget, SafeFetchError } from '../modules/ai-investigation/net/ssrfGuard.js';
-import { attachSsrfGuard } from '../utils/browserSsrfGuard.js';
+import { resolveSafeTarget, SafeFetchError } from '../../../utils/ssrfGuard.js';
+import { attachSsrfGuard } from '../../../utils/browserSsrfGuard.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants

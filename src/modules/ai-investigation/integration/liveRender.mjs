@@ -6,7 +6,7 @@
 import { createInvestigationRenderer } from '../render/investigationRenderer.js';
 import { getPdfBrowserService } from '../../pdf/render/pdfBrowserService.js';
 import { inspectHtml } from '../evidence/pageInspector.js';
-import { safeFetch } from '../net/ssrfGuard.js';
+import { safeFetch } from '../../../utils/ssrfGuard.js';
 import { compareRawRendered } from '../evidence/renderComparison.js';
 
 const PAGE = process.argv[2] || 'https://www.sapphiredigitalagency.com/about-us/';

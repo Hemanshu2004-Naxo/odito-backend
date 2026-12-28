@@ -6,7 +6,7 @@ import UrlSelection from '../../jobs/model/UrlSelection.js';
 import SeoProject from '../model/SeoProject.js';
 import chainingEngine from '../../jobs/chainingEngine.js';
 import { JOB_TYPES } from '../../jobs/constants/jobTypes.js';
-import { deductPages, refundPages } from '../../../utils/creditService.js';
+import { deductPages, refundPages } from '../../subscription/service/creditService.js';
 import { canConsumeQuota } from '../../subscription/service/subscriptionLifecycle.js';
 import { literalSearchCondition, literalSearchRegExp } from '../../../utils/regexSearch.js';
 

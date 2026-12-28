@@ -5,7 +5,7 @@
  */
 import { collectEvidence } from '../evidence/evidenceCollector.js';
 import { resolveInvestigationPlan } from '../evidence/investigationPlans.js';
-import { safeFetch } from '../net/ssrfGuard.js';
+import { safeFetch } from '../../../utils/ssrfGuard.js';
 import { createInvestigationRenderer } from '../render/investigationRenderer.js';
 import { getPdfBrowserService } from '../../pdf/render/pdfBrowserService.js';
 

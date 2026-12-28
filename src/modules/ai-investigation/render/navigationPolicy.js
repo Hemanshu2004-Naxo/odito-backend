@@ -13,7 +13,7 @@
  * (A single GET may have reached an internal address in that case; nothing from it is ever used or returned.)
  */
 
-import { resolveSafeTarget, isBlockedIp, SafeFetchError } from '../net/ssrfGuard.js';
+import { resolveSafeTarget, isBlockedIp, SafeFetchError } from '../../../utils/ssrfGuard.js';
 
 export const POLICY_REASON = Object.freeze({
   METHOD: 'method_not_allowed',

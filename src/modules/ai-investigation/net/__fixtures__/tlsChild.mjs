@@ -1,7 +1,7 @@
 // Child process for tls.integration.test.js. Trusts ONLY the test CA (via NODE_EXTRA_CA_CERTS set by the parent).
 import https from 'node:https';
 import fs from 'node:fs';
-import { __transportForTests as transport } from '../ssrfGuard.js';
+import { __transportForTests as transport } from '../../../../utils/ssrfGuard.js';
 
 const { key, cert } = JSON.parse(process.env.TLS_FIXTURE);
 let seenSni = null;

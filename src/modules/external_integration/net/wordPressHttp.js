@@ -2,7 +2,7 @@
  * wordPressHttp — the ONLY way Odito's Node code talks to a customer's WordPress site.
  *
  * Every request, and every redirect hop, goes through the same checks as the investigation engine's
- * SSRF guard (ai-investigation/net/ssrfGuard.js, reused here, not re-implemented):
+ * SSRF guard (utils/ssrfGuard.js, reused here, not re-implemented):
  *   - http/https only, no credentials in the URL, ports 80/443 only;
  *   - the host name is resolved ONCE here and every answer must be a public unicast address
  *     (private, loopback, link-local, multicast, unique-local, cloud-metadata, IPv4-mapped IPv6... are refused);
@@ -26,7 +26,7 @@ import net from 'node:net';
 import http from 'node:http';
 import https from 'node:https';
 import axios from 'axios';
-import { resolveSafeTarget, SafeFetchError, SSRF_ERROR } from '../../ai-investigation/net/ssrfGuard.js';
+import { resolveSafeTarget, SafeFetchError, SSRF_ERROR } from '../../../utils/ssrfGuard.js';
 
 export { SafeFetchError, SSRF_ERROR };
 

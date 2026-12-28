@@ -1,5 +1,5 @@
 import * as cheerio from 'cheerio';
-import { safeFetch } from '../../ai-investigation/net/ssrfGuard.js';
+import { safeFetch } from '../../../utils/ssrfGuard.js';
 
 /**
  * What a website says about itself, read from its HOMEPAGE only (never a crawl): title, description, headings, structured data (JSON-LD

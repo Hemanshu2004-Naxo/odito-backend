@@ -19,19 +19,19 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import jwt from 'jsonwebtoken';
 import { waitForReportReady } from './pdfReadiness.js';
-import { resolveChromePath } from '../modules/pdf/render/chromePath.js';
+import { resolveChromePath } from '../render/chromePath.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Configuration
-import { getEnvVar } from '../config/env.js';
+import { getEnvVar } from '../../../config/env.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 
 const FRONTEND_URL = getEnvVar('CORS_ORIGIN');
-const REPORTS_DIR = path.join(__dirname, '..', '..', 'reports');
+const REPORTS_DIR = path.join(__dirname, '..', '..', '..', '..', 'reports');
 
 // Timeouts
 const NAVIGATION_TIMEOUT = 60_000;      // 60s for page load

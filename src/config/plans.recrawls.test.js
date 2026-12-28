@@ -8,7 +8,7 @@ dotenv.config();
 
 import User from '../modules/user/model/User.js';
 import { getPlanLimits, getPlan } from './plans.js';
-import { allocateQuotaFromPlan, reallocateQuotaForPlanChange, summarizeQuota } from '../utils/creditService.js';
+import { allocateQuotaFromPlan, reallocateQuotaForPlanChange, summarizeQuota } from '../modules/subscription/service/creditService.js';
 
 // Manual Recrawl allowance: single source of truth is config/plans.js.
 // Starter 3 / Pro 10 / Premium 30 per billing period, per user, reset on renewal.

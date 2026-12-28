@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import zlib from 'node:zlib';
-import { __transportForTests as transport, SSRF_ERROR } from './ssrfGuard.js';
+import { __transportForTests as transport, SSRF_ERROR } from '../../../utils/ssrfGuard.js';
 
 // The transport is exercised against a real local server. Address validation is covered in ssrfGuard.test.js; here the
 // target is built directly (as resolveSafeTarget would) to test pinning, decoding, caps and timeouts on a real socket.

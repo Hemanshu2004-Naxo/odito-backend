@@ -1,5 +1,5 @@
 import { getPlan, getActivePlans, isValidPlan, getStripePriceId } from '../../../config/plans.js';
-import { summarizeQuota } from '../../../utils/creditService.js';
+import { summarizeQuota } from '../service/creditService.js';
 import {
   createCheckoutSession as createStripeCheckoutSession,
   createBillingPortalSession as createStripeBillingPortalSession,
@@ -9,7 +9,7 @@ import {
 import { processStripeEvent } from '../service/subscriptionWebhookService.js';
 import { canChangePlan } from '../service/subscriptionLifecycle.js';
 import { submitCustomPlanRequest, getLatestCustomPlanRequest } from '../service/customPlanRequestService.js';
-import { validateCustomPlanRequestInput } from '../../../utils/customPlanRequestValidation.js';
+import { validateCustomPlanRequestInput } from '../validator/customPlanRequestValidation.js';
 import Transaction from '../model/Transaction.js';
 import PagePurchase from '../../page_purchase/model/PagePurchase.js';
 import CreditPurchase from '../../credit_purchase/model/CreditPurchase.js';

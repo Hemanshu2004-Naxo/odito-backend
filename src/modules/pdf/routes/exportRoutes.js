@@ -1,7 +1,7 @@
 import express from 'express';
-import { generatePDF } from './exportController.js';
-import auth from '../../modules/user/middleware/auth.js';
-import { validateProjectAccess } from '../../middleware/auth.middleware.js';
+import { generatePDF } from '../controller/exportController.js';
+import auth from '../../user/middleware/auth.js';
+import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
 
 const router = express.Router();
 

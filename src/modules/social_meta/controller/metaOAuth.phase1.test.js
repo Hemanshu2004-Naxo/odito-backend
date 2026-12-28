@@ -10,7 +10,7 @@ dotenv.config();
 import SeoProject from '../../app_user/model/SeoProject.js';
 import PendingMetaConnection from '../model/PendingMetaConnection.js';
 import crypto from 'crypto';
-import { signOAuthState, verifyOAuthState } from '../../../utils/oauthState.js';
+import { signOAuthState, verifyOAuthState } from '../../user/utils/oauthState.js';
 import MetaOAuthState from '../model/MetaOAuthState.js';
 import { verifyMetaStateToken } from '../service/metaOAuthStateService.js';
 import { mintState, mintStateWith } from '../testSupport/metaState.js';
@@ -87,7 +87,7 @@ describe('oauthState — signOAuthState / verifyOAuthState (pure functions, prov
   });
 
   test('Google\'s existing state signing still works unchanged (regression)', async () => {
-    const { signGoogleVisibilityState, verifyGoogleVisibilityState } = await import('../../../utils/oauthState.js');
+    const { signGoogleVisibilityState, verifyGoogleVisibilityState } = await import('../../user/utils/oauthState.js');
     const state = signGoogleVisibilityState({ purpose: 'google_visibility', projectId: 'x', userId: 'y' });
     const decoded = verifyGoogleVisibilityState(state);
     assert.equal(decoded.purpose, 'google_visibility');

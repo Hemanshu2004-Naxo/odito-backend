@@ -4,7 +4,7 @@ import { writeFile, unlink, mkdir } from 'fs/promises';
 import sharp from 'sharp';
 import User from '../model/User.js';
 import { AuthUtil } from '../../../utils/AuthUtil.js';
-import { summarizeQuota } from '../../../utils/creditService.js';
+import { summarizeQuota } from '../../subscription/service/creditService.js';
 import { normalizeAuthEmail } from '../utils/authEmail.js';
 import { signAuthToken } from './tokenService.js';
 import { issueSessionBundle, revokeUserRefreshTokens } from './refreshTokenService.js';

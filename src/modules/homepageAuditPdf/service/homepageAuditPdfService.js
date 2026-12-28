@@ -1,7 +1,7 @@
 import fs from 'fs';
 import HomepageAuditRepository from '../repository/homepageAuditRepository.js';
 import { mapHomepageAuditToPdfData } from './homepageAuditPdfMapper.js';
-import { generateHomepageAuditPDF } from '../../../services/homepageAuditPuppeteerService.js';
+import { generateHomepageAuditPDF } from './homepageAuditPuppeteerService.js';
 
 /**
  * Typed error for the Homepage Audit PDF data layer. Carries an HTTP status

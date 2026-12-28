@@ -4,10 +4,10 @@ import http from 'node:http';
 import fs from 'node:fs';
 import puppeteer from 'puppeteer';
 import { attachSsrfGuard } from './browserSsrfGuard.js';
-import { safeFetch } from '../modules/ai-investigation/net/ssrfGuard.js';
+import { safeFetch } from './ssrfGuard.js';
 import { discoverBusinessFromUrl } from '../modules/external/service/businessDiscoveryService.js';
 import { extractWebsiteBrandAssets } from '../services/brandAssetService.js';
-import FastAccessibilityService from '../services/fastAccessibilityService.js';
+import FastAccessibilityService from '../modules/accessibility/service/fastAccessibilityService.js';
 
 const listen = (handler) => new Promise((resolve) => { const s = http.createServer(handler); s.listen(0, '127.0.0.1', () => resolve(s)); });
 const close = (s) => { s.closeAllConnections(); s.close(); };

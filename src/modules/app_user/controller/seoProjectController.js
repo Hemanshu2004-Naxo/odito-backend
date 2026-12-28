@@ -11,7 +11,7 @@ import mongoose from 'mongoose';
 import { checkPublicWebsiteUrl } from '../../../utils/publicWebsiteUrl.js';
 import { isAuditInProgress } from '../service/projectAuditService.js';
 import { deleteProjectCascade } from '../service/projectCascadeDeleteService.js';
-import { hasCredits, deductCredits, refundCredits } from '../../../utils/creditService.js';
+import { hasCredits, deductCredits, refundCredits } from '../../subscription/service/creditService.js';
 import { canConsumeQuota } from '../../subscription/service/subscriptionLifecycle.js';
 import { isIndustryValue, LOCATION_SOURCES } from '../../../config/industries.js';
 import { RankingParserService } from '../../ranking/services/RankingParserService.js';

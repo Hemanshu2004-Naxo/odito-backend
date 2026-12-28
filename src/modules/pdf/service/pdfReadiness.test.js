@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer';
 
 import { waitForReportReady, ReportReadinessError } from './pdfReadiness.js';
-import { resolveChromePath } from '../modules/pdf/render/chromePath.js';
+import { resolveChromePath } from '../render/chromePath.js';
 
 const chrome = (() => { try { return resolveChromePath({ managedPath: null }); } catch { return null; } })();
 

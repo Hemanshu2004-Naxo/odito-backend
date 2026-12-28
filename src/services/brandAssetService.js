@@ -1,4 +1,4 @@
-import { safeFetch } from '../modules/ai-investigation/net/ssrfGuard.js';
+import { safeFetch } from '../utils/ssrfGuard.js';
 import * as cheerio from 'cheerio';
 import SeoProject from '../modules/app_user/model/SeoProject.js';
 import GoogleConnection from '../modules/app_user/model/GoogleConnection.js';

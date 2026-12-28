@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import User from '../../user/model/User.js';
 import SystemAdminAuditLog from '../model/SystemAdminAuditLog.js';
 import { isValidPlan, getPlanLimits } from '../../../config/plans.js';
-import { reallocateQuotaForPlanChange } from '../../../utils/creditService.js';
+import { reallocateQuotaForPlanChange } from '../service/creditService.js';
 import { ResponseUtil } from '../../../utils/ResponseUtil.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 

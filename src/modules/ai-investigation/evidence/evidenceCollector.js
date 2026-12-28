@@ -11,7 +11,7 @@
  * Dependencies are injected so the whole thing runs offline in tests.
  */
 
-import { safeFetch, SafeFetchError, SSRF_ERROR } from '../net/ssrfGuard.js';
+import { safeFetch, SafeFetchError, SSRF_ERROR } from '../../../utils/ssrfGuard.js';
 import { inspectHtml } from './pageInspector.js';
 import { decideRender } from './renderDecision.js';
 import { compareRawRendered } from './renderComparison.js';

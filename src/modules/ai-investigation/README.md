@@ -15,7 +15,7 @@ diagnose (master prompt) -> validate output -> persist.
 
 | Concern | File |
 |---|---|
-| Only network access (SSRF guard, DNS pinning, per-hop redirect checks) | `net/ssrfGuard.js` |
+| Only network access (SSRF guard, DNS pinning, per-hop redirect checks) | `src/utils/ssrfGuard.js` |
 | Page facts from HTML (JSON-LD, breadcrumbs, images, a11y, rendering hints) | `evidence/pageInspector.js` |
 | Evidence ledger (source / method / timestamp / status, dedupe, freshness) | `evidence/evidenceLedger.js` |
 | Which evidence an issue family needs (data table) | `evidence/investigationPlans.js` |

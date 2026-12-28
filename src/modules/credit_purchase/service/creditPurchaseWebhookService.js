@@ -1,6 +1,6 @@
 import CreditPurchase from '../model/CreditPurchase.js';
 import User from '../../user/model/User.js';
-import { addCredits } from '../../../utils/creditService.js';
+import { addCredits } from '../../subscription/service/creditService.js';
 import { fetchInvoiceUrls } from '../../../services/stripeService.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import { sendMail } from '../../mail/services/mailService.js';

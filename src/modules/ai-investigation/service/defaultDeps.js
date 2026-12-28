@@ -5,7 +5,7 @@
 
 import mongoose from 'mongoose';
 import IssueContextEngine from '../../issue-context/service/IssueContextEngine.js';
-import { safeFetch } from '../net/ssrfGuard.js';
+import { safeFetch } from '../../../utils/ssrfGuard.js';
 import { claudeInvestigationLlm } from '../llm/investigationLlm.js';
 import { resolveFixCapabilities } from '../capabilities/fixCapabilities.js';
 import { createMongoStore } from './investigationStore.js';

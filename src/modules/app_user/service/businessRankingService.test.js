@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rankBusinessResults, getBestMatch, hasGoodResults } from '../../../services/businessRankingService.js';
+import { rankBusinessResults, getBestMatch, hasGoodResults } from './businessRankingService.js';
 
 const place = (name, address = 'Main St, Nashik', rating = 4) => ({ name, address, rating });
 

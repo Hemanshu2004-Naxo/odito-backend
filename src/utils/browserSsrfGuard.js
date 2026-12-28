@@ -6,7 +6,7 @@
  * Chrome resolves DNS itself, so the address it really connected to is checked again afterwards: `assertClean()` throws
  * when any of them was internal, and the caller must then discard the result.
  */
-import { resolveSafeTarget, isBlockedIp, SafeFetchError, SSRF_ERROR } from '../modules/ai-investigation/net/ssrfGuard.js';
+import { resolveSafeTarget, isBlockedIp, SafeFetchError, SSRF_ERROR } from './ssrfGuard.js';
 
 /**
  * @param {import('puppeteer').Page} page a new page, before its first navigation
