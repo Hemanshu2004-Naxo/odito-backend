@@ -14,6 +14,9 @@
  * (bcrypt, cost 12) — the exact same code path every normal user's
  * password goes through, not a re-implementation.
  *
+ * The password comes from SYSTEM_ADMIN_SEED_PASSWORD. Without it the script
+ * stops before it connects to the database; there is no default.
+ *
  * Refuses to run when NODE_ENV=production. Never runs automatically —
  * invoke it explicitly:
  *   npm run seed:system-admin
@@ -35,6 +38,12 @@ async function seedSystemAdmin() {
     process.exit(1);
   }
 
+  const password = process.env.SYSTEM_ADMIN_SEED_PASSWORD?.trim();
+  if (!password) {
+    console.error('Refusing to run: SYSTEM_ADMIN_SEED_PASSWORD is not set. Set it in .env or in the shell, then run this again.');
+    process.exit(1);
+  }
+
   await connectDB();
 
   try {
@@ -53,7 +62,7 @@ async function seedSystemAdmin() {
       firstName: 'System',
       lastName: 'Administrator',
       email: SYSTEM_ADMIN_EMAIL,
-      password: '12345678', // hashed by the pre('save') hook — never stored plaintext
+      password, // hashed by the pre('save') hook — never stored plaintext
       roleId: 1,
       isActive: true,
       isEmailVerified: true,
