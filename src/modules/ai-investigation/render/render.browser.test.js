@@ -13,7 +13,7 @@ import { createInvestigationRenderer, InvestigationRenderError } from './investi
 import { SafeFetchError, SSRF_ERROR } from '../net/ssrfGuard.js';
 import { InvestigationRunner } from '../service/investigationOrchestrator.js';
 import { createMemoryStore } from '../service/investigationStore.js';
-import { fakeFetcher, fakeLlm, goodAnswer, ELIGIBLE } from '../testKit.js';
+import { fakeFetcher, fakeLlm, goodAnswer, ELIGIBLE } from '../testSupport/testKit.js';
 
 const chrome = (() => { try { return resolveChromePath({ managedPath: null }); } catch { return null; } })();
 const skip = !chrome && 'no Chrome/Chromium installed';

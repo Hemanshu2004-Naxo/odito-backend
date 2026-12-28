@@ -4,7 +4,7 @@ import { validateModelOutput, extractJson, lintJsonLd, buildEvidenceOnlyResult, 
 import { buildMasterPrompt, redactSecrets, MASTER_PROMPT_VERSION } from '../prompt/masterPrompt.js';
 import { collectEvidence } from '../evidence/evidenceCollector.js';
 import { resolveInvestigationPlan } from '../evidence/investigationPlans.js';
-import { PAGE, SITE, PROJECT, ELIGIBLE, NOT_SUPPORTED, page, jsonLd, breadcrumbLd, VISIBLE_CRUMBS, fakeFetcher, makeDeps, issue, goodAnswer } from '../testKit.js';
+import { PAGE, SITE, PROJECT, ELIGIBLE, NOT_SUPPORTED, page, jsonLd, breadcrumbLd, VISIBLE_CRUMBS, fakeFetcher, makeDeps, issue, goodAnswer } from '../testSupport/testKit.js';
 
 async function ledgerFor({ body = page({ body: VISIBLE_CRUMBS }), iss = issue(), extra = {} } = {}) {
   const fetcher = fakeFetcher({ [PAGE]: { body }, [`${SITE}/`]: { body: page() }, [`${SITE}/services`]: { body: page({ title: 'Services' }) }, ...extra });

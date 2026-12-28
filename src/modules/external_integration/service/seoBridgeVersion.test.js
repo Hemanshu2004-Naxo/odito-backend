@@ -14,7 +14,7 @@ import {
   parsePluginHeaderVersion,
   parseReadmeStableTag,
 } from './seoBridgeVersion.js';
-import { makeFakeBridgeSource, removeDir, withBridgeSourceDir } from './seoBridgeTestFixtures.js';
+import { makeFakeBridgeSource, removeDir, withBridgeSourceDir } from '../testSupport/seoBridgeTestFixtures.js';
 
 describe('compareVersions — semantic, never string order', () => {
   test('orders the versions named in the requirement correctly', () => {

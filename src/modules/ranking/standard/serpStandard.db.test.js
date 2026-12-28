@@ -7,7 +7,7 @@ import axios from 'axios';
 
 dotenv.config();
 
-import SerpStandardTask, { SerpStandardControl } from './SerpStandardTask.js';
+import SerpStandardTask, { SerpStandardControl } from '../model/SerpStandardTask.js';
 import { createStandardService, serpTaskEvents, __setStandardServiceForTests } from './serpStandardService.js';
 import { fetchSerpViaStandard } from './serpStandardFetcher.js';
 import { readStandardConfig } from './config.js';

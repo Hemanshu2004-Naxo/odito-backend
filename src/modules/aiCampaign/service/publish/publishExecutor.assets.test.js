@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { executePublishPlan, PublishExecutionError } from './publishExecutor.js';
-import { MockGoogleAdsPublishProvider } from '../../providers/mockGoogleAdsPublishProvider.js';
+import { MockGoogleAdsPublishProvider } from '../../testSupport/mockGoogleAdsPublishProvider.js';
 
 function fakePublishAttemptService(initialResources = []) {
   const resources = [...initialResources];

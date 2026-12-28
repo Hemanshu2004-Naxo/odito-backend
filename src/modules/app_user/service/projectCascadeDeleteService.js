@@ -57,9 +57,9 @@ const CASCADE_REGISTRY = [
 
   // 4. Recommendations
   { category: 'recommendations', collection: 'recommendations', field: 'projectId' },
-  // Owner-confirmed breadcrumb hierarchies (schema-evidence/SchemaBreadcrumbEvidence.js).
+  // Owner-confirmed breadcrumb hierarchies (schema-evidence/model/SchemaBreadcrumbEvidence.js).
   { category: 'recommendations', collection: 'schema_breadcrumb_evidence', field: 'projectId' },
-  // Owner-confirmed Organization address (schema-evidence/SchemaOrganizationAddress.js).
+  // Owner-confirmed Organization address (schema-evidence/model/SchemaOrganizationAddress.js).
   { category: 'recommendations', collection: 'schema_organization_address', field: 'projectId' },
 
   // 5. Tasks

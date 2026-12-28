@@ -5,7 +5,7 @@ import { resolveFixCapabilities, ELIGIBILITY } from '../capabilities/fixCapabili
 import { deriveLifecycle, createLifecycleService } from './lifecycleService.js';
 import { InvestigationRunner } from './investigationOrchestrator.js';
 import { createInvestigationController, toView } from '../controller/investigationController.js';
-import { PAGE, SITE, PROJECT, ELIGIBLE, page, VISIBLE_CRUMBS, fakeFetcher, fakeLlm, makeDeps, goodAnswer, waitFor } from '../testKit.js';
+import { PAGE, SITE, PROJECT, ELIGIBLE, page, VISIBLE_CRUMBS, fakeFetcher, fakeLlm, makeDeps, goodAnswer, waitFor } from '../testSupport/testKit.js';
 
 // ── Capability resolution (uses Odito's REAL provider registry) ───────────────────────────
 const connected = { connected: true, bridgeInstalled: true, ambiguous: false, provider: 'rank_math', faqSchemaSupported: true, ratingSchemaSupported: true, capabilities: { title: { write: true } } };

@@ -32,7 +32,7 @@ import wordPressSeoFixService, { } from '../../external_integration/service/word
 import { WordPressConnectionError } from '../../external_integration/service/wordPressService.js';
 import { createApprovalService } from '../service/approvalService.js';
 import { __setApprovalServiceForTests } from '../service/approvalRuntime.js';
-import { fakeFetcher, page, VISIBLE_CRUMBS, goodAnswer, ELIGIBLE, NOT_SUPPORTED } from '../testKit.js';
+import { fakeFetcher, page, VISIBLE_CRUMBS, goodAnswer, ELIGIBLE, NOT_SUPPORTED } from '../testSupport/testKit.js';
 
 let mongoOk = false; let server; let base;
 let tenantA; let tenantB; let apiA; let apiB; let apiAnon;

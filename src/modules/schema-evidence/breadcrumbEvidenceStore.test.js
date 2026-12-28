@@ -9,7 +9,7 @@ import mongoose from 'mongoose';
 
 dotenv.config();
 
-import SchemaBreadcrumbEvidence from './SchemaBreadcrumbEvidence.js';
+import SchemaBreadcrumbEvidence from './model/SchemaBreadcrumbEvidence.js';
 import { getUserBreadcrumbEvidence, markBreadcrumbEvidenceRegenerated, saveUserBreadcrumbEvidence } from './breadcrumbEvidenceStore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

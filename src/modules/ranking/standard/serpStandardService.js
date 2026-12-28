@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import mongoose from 'mongoose';
-import SerpStandardTask, { SerpStandardControl, ACTIVE_TASK_STATUSES } from './SerpStandardTask.js';
+import SerpStandardTask, { SerpStandardControl, ACTIVE_TASK_STATUSES } from '../model/SerpStandardTask.js';
 import { createStandardClient } from './serpStandardClient.js';
 import { readStandardConfig } from './config.js';
 import {

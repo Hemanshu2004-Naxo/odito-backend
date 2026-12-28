@@ -7,7 +7,7 @@ import mongoose from 'mongoose';
 dotenv.config();
 
 import { generateCampaign, CampaignGenerationError } from './campaignGenerationService.js';
-import { MockClaudeCampaignProvider, nashikCampaignFixture, thinCampaignFixture } from '../providers/mockClaudeCampaignProvider.js';
+import { MockClaudeCampaignProvider, nashikCampaignFixture, thinCampaignFixture } from '../testSupport/mockClaudeCampaignProvider.js';
 
 let mongoAvailable = false;
 

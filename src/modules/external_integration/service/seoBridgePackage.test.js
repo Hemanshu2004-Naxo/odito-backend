@@ -19,7 +19,7 @@ import {
 } from './seoBridgePackage.js';
 import { getSeoBridgeSourceDir, parsePluginHeaderVersion } from './seoBridgeVersion.js';
 import { PHP, skipWithoutPhp } from '../../../testing/localPhp.js';
-import { makeFakeBridgeSource, removeDir, withBridgeSourceDir } from './seoBridgeTestFixtures.js';
+import { makeFakeBridgeSource, removeDir, withBridgeSourceDir } from '../testSupport/seoBridgeTestFixtures.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../../../../../');

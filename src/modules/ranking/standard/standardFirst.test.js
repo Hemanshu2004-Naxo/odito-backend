@@ -2,7 +2,7 @@ import '../../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB 
 import { describe, test, before, after, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
-import SerpStandardTask, { SerpStandardControl } from './SerpStandardTask.js';
+import SerpStandardTask, { SerpStandardControl } from '../model/SerpStandardTask.js';
 import { createStandardService } from './serpStandardService.js';
 import { readStandardConfig } from './config.js';
 import { buildTaskPostItem, directPollDelayMs, nextStepDepth } from './serpStandardCore.js';

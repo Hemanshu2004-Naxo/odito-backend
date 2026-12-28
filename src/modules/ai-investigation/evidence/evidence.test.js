@@ -7,7 +7,7 @@ import { EvidenceLedger, clearLiveEvidenceCache } from './evidenceLedger.js';
 import { SafeFetchError, SSRF_ERROR } from '../net/ssrfGuard.js';
 import { decideRender } from './renderDecision.js';
 import { compareRawRendered } from './renderComparison.js';
-import { PAGE, SITE, PROJECT, page, jsonLd, breadcrumbLd, VISIBLE_CRUMBS, fakeFetcher, makeDeps, issue } from '../testKit.js';
+import { PAGE, SITE, PROJECT, page, jsonLd, breadcrumbLd, VISIBLE_CRUMBS, fakeFetcher, makeDeps, issue } from '../testSupport/testKit.js';
 
 test('inspectHtml: reads JSON-LD (valid + broken), visible breadcrumb, images without alt, nav and a11y signals', () => {
   const html = page({

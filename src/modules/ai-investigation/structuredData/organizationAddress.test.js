@@ -10,7 +10,7 @@ import { createApprovalService } from '../service/approvalService.js';
 import { InvestigationRunner } from '../service/investigationOrchestrator.js';
 import { validateConfirmedAddressInput } from '../../schema-evidence/organizationAddress.js';
 import { addressHashOf } from '../../schema-evidence/organizationAddressStore.js';
-import { SITE, PROJECT, ELIGIBLE, NOT_SUPPORTED, fakeFetcher, fakeLlm, makeDeps, goodAnswer, waitFor } from '../testKit.js';
+import { SITE, PROJECT, ELIGIBLE, NOT_SUPPORTED, fakeFetcher, fakeLlm, makeDeps, goodAnswer, waitFor } from '../testSupport/testKit.js';
 
 const HOME = `${SITE}/`;
 const ORG_ID = `${SITE}/#organization`;

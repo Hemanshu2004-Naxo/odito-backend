@@ -13,7 +13,7 @@ dotenv.config();
 import SeoProject from '../../app_user/model/SeoProject.js';
 import Recommendation from '../model/Recommendation.js';
 import Task from '../../tasks/model/Task.js';
-import SchemaBreadcrumbEvidence from '../../schema-evidence/SchemaBreadcrumbEvidence.js';
+import SchemaBreadcrumbEvidence from '../../schema-evidence/model/SchemaBreadcrumbEvidence.js';
 import claudeService from '../service/claudeService.js';
 import recommendationService from '../service/recommendationService.js';
 import { validateProjectAccess } from '../../../middleware/auth.middleware.js';

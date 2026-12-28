@@ -3,8 +3,8 @@
  * Nothing here touches the network, a database, or a real model.
  */
 
-import { createMemoryStore } from './service/investigationStore.js';
-import { clearLiveEvidenceCache } from './evidence/evidenceLedger.js';
+import { createMemoryStore } from '../service/investigationStore.js';
+import { clearLiveEvidenceCache } from '../evidence/evidenceLedger.js';
 
 export const SITE = 'https://www.sapphiredigitalagency.com';
 export const PAGE = `${SITE}/about-us`;

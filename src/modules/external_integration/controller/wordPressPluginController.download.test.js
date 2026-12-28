@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { downloadSeoBridgePlugin } from './wordPressPluginController.js';
 import { inspectSeoBridgePackage } from '../service/seoBridgePackage.js';
 import { getLatestBridgeVersion } from '../service/seoBridgeVersion.js';
-import { makeFakeBridgeSource, removeDir, withBridgeSourceDir } from '../service/seoBridgeTestFixtures.js';
+import { makeFakeBridgeSource, removeDir, withBridgeSourceDir } from '../testSupport/seoBridgeTestFixtures.js';
 
 function fakeRes() {
   const res = {

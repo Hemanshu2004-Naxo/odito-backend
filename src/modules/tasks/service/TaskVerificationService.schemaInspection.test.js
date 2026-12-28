@@ -8,7 +8,7 @@ dotenv.config();
 
 import taskVerificationService from './TaskVerificationService.js';
 import Task from '../model/Task.js';
-import SchemaBreadcrumbEvidence from '../../schema-evidence/SchemaBreadcrumbEvidence.js';
+import SchemaBreadcrumbEvidence from '../../schema-evidence/model/SchemaBreadcrumbEvidence.js';
 import { saveUserBreadcrumbEvidence } from '../../schema-evidence/breadcrumbEvidenceStore.js';
 import {
   ABOUT_CANONICAL, HOME, ORIGIN, aboutPageData, graphWithOrganization, organization,

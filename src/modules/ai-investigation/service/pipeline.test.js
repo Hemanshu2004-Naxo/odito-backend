@@ -7,7 +7,7 @@ import { SafeFetchError, SSRF_ERROR } from '../net/ssrfGuard.js';
 import {
   PAGE, SITE, PROJECT, ELIGIBLE, NOT_SUPPORTED, page, jsonLd, breadcrumbLd, VISIBLE_CRUMBS,
   fakeFetcher, fakeLlm, makeDeps, issue, goodAnswer, waitFor,
-} from '../testKit.js';
+} from '../testSupport/testKit.js';
 
 const OTHER_PROJECT = { ...PROJECT, id: '64b000000000000000000002', siteUrl: 'https://other-tenant.example/' };
 const USER = '64a000000000000000000001';

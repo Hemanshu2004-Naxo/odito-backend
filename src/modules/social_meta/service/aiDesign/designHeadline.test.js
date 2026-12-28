@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   chooseHeadline, boundedHeadline, ctaFromCaption, isCtaSentence, proseSentences, fitHeadline, buildDesignRequestFor,
-} from './designHeadlineTestKit.js';
+} from '../../testSupport/designHeadlineTestKit.js';
 import { briefFailureCode, designFailureFor, DESIGN_FAILURE_MESSAGES } from './socialDesignGenerationService.js';
 
 /**

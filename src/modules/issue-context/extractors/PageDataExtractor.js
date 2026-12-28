@@ -3,7 +3,7 @@ import {
   normalizeFrameworkString,
   normalizePageTypeString,
   detectPageType,
-} from '../../audit/services/PageTypeDetector.js';
+} from '../service/PageTypeDetector.js';
 
 const { ObjectId } = mongoose.Types;
 

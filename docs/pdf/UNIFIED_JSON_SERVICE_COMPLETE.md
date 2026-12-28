@@ -117,7 +117,7 @@ GET /api/pdf/unified/123/full-report?format=clean&sections=project,scores,ai,rec
 
 ### Basic Usage
 ```javascript
-import { UnifiedJsonService } from './service/unifiedJsonService.js';
+import { UnifiedJsonService } from '../../src/modules/pdf/service/unifiedJsonService.js';
 
 const result = await UnifiedJsonService.getFullReportJson('project123');
 if (result.success) {

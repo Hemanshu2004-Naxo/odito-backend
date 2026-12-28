@@ -5,7 +5,7 @@ import { resolveInvestigationPlan } from '../evidence/investigationPlans.js';
 import { validateModelOutput } from '../contract/investigationContract.js';
 import { assessFindings } from '../contract/evidenceBasis.js';
 import { inspectHtml } from '../evidence/pageInspector.js';
-import { PAGE, SITE, PROJECT, ELIGIBLE, NOT_SUPPORTED, jsonLd, breadcrumbLd, fakeFetcher, makeDeps, issue, goodAnswer } from '../testKit.js';
+import { PAGE, SITE, PROJECT, ELIGIBLE, NOT_SUPPORTED, jsonLd, breadcrumbLd, fakeFetcher, makeDeps, issue, goodAnswer } from '../testSupport/testKit.js';
 
 const html = ({ nav = '', body = '', head = '', title = 'About Us', h1 = title, canonical = PAGE } = {}) => `<!doctype html><html lang="en"><head><title>${title} | Sapphire</title><link rel="canonical" href="${canonical}">${head}</head><body><header><nav>${nav}</nav></header><main><h1>${h1}</h1>${body}</main></body></html>`;
 const FLAT_NAV = '<ul><li><a href="/">Home</a></li><li><a href="/about-us">About Us</a></li><li><a href="/services">Services</a></li></ul>';
