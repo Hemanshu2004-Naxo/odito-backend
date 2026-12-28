@@ -1,7 +1,7 @@
 import { resolveWordPressResourceByUrl } from './wordPressUrlResolver.js';
 import { wordPressHttp, privateHostsAllowed, SafeFetchError, SSRF_ERROR } from '../net/wordPressHttp.js';
 import WordPressConnection from '../model/WordPressConnection.js';
-import { validateUrl, normalizeUrl } from '../../../services/websiteExtractionService.js';
+import { validateUrl, normalizeUrl } from '../../../services/website/websiteExtractionService.js';
 import wordPressPluginService from './wordPressPluginService.js';
 import WordPressPluginInstallation from '../model/WordPressPluginInstallation.js';
 import { canApplyFixes, pluginConnection, pluginProblem, sendThroughPlugin } from './pluginTransport.js';

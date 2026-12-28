@@ -1,6 +1,6 @@
 /**
  * System Admin "AI Usage": read-only aggregations over the central Claude + DataForSEO usage log (`llm_calls`, written by
- * src/services/llm.js) joined with agent_runs, users and seoprojects.
+ * src/services/ai/llm.js) joined with agent_runs, users and seoprojects.
  *
  * Every endpoint takes a date range: default the last 7 days, at most 90 days. A date-only `to` (YYYY-MM-DD) means the
  * whole of that UTC day. Invalid input throws an AiUsageInputError (the controller answers 400).
@@ -55,7 +55,7 @@ function optionalId(value, name) {
 
 const tokensExpr = { $add: ['$usage.input_tokens', '$usage.output_tokens', '$usage.cache_read_input_tokens', '$usage.cache_creation_input_tokens'] };
 const costExpr = { $ifNull: ['$costUsd', 0] };
-// DataForSEO rows: purpose dataforseo:<endpoint>, model null (src/services/llm.js logDataForSeoCall)
+// DataForSEO rows: purpose dataforseo:<endpoint>, model null (src/services/ai/llm.js logDataForSeoCall)
 const isDfsExpr = { $eq: [{ $substrCP: [{ $ifNull: ['$purpose', ''] }, 0, 11] }, 'dataforseo:'] };
 const dfsCostExpr = { $cond: [isDfsExpr, costExpr, 0] };
 const aiCostExpr = { $cond: [isDfsExpr, 0, costExpr] };

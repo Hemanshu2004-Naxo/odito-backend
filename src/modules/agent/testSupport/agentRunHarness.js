@@ -7,7 +7,7 @@ import mongoose from 'mongoose';
 import { createAgentRunner } from '../service/agentRunner.js';
 import { createUsageCounterService } from '../service/usageCounterService.js';
 import { createAgentLlm } from '../llm/agentLlm.js';
-import { logClaudeCall } from '../../../services/llm.js';
+import { logClaudeCall } from '../../../services/ai/llm.js';
 import { agentRunConfig } from '../config.js';
 import { buildToolContext } from '../tools/context.js';
 import { createToolRegistry } from '../tools/registry.js';
@@ -106,7 +106,7 @@ export function createHarness(o = {}) {
       requests.push({ ...args, messages: JSON.parse(JSON.stringify(args.messages)), signalAborted: args.signal?.aborted ?? false, signal: args.signal });
       const step = script[i];
       if (!step) throw Object.assign(new Error('SCRIPT_EXHAUSTED'), { claudeErrorCode: 'CLAUDE_HTTP_400' });
-      // As the real client does (src/services/llm.js): one llm_calls row per attempt, $inc'ed onto the run.
+      // As the real client does (src/services/ai/llm.js): one llm_calls row per attempt, $inc'ed onto the run.
       let r;
       try { r = await step(args, i); } catch (e) {
         await logClaudeCall({ ctx: { ...args.llmContext, attempt: args.attempt }, model: args.model, usage: null, error: e?.claudeErrorCode || 'error' });

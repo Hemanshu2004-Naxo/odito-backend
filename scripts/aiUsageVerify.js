@@ -24,7 +24,7 @@ await connectDB();
 const { default: SeoProject } = await import('../src/modules/app_user/model/SeoProject.js');
 const { default: AgentRun } = await import('../src/modules/agent/model/AgentRun.js');
 const { getAgentRunner } = await import('../src/modules/agent/service/agentRunner.js');
-const { ensureLlmUsageIndexes } = await import('../src/services/llmUsageIndexes.js');
+const { ensureLlmUsageIndexes } = await import('../src/services/ai/llmUsageIndexes.js');
 
 console.log('indexes:', JSON.stringify(await ensureLlmUsageIndexes()));
 const project = await SeoProject.findById(projectId).select('user_id main_url').lean();

@@ -1,10 +1,10 @@
 /**
  * Cost function + central Claude client. No network, no database (rows are not written without a connection).
- * Run: node --test src/services/llm.test.js
+ * Run: node --test src/services/ai/llm.test.js
  */
 import { test, describe, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeCostUsd, priceFor } from '../config/modelPrices.js';
+import { computeCostUsd, priceFor } from '../../config/modelPrices.js';
 import { callClaude, streamClaude, cacheTtlOf, pickUsage, readStreamUsage, logClaudeCall, setLlmLogger, dataForSeoEndpoint, logDataForSeoCall } from './llm.js';
 
 const PRICES = { 'm-test': { input: 3, output: 15 }, 'm-cheap-read': { input: 2, output: 10, cacheRead: 0.1 }, 'm-null': { input: null, output: null } };

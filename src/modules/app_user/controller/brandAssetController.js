@@ -1,7 +1,7 @@
 import { ResponseUtil } from '../../../utils/ResponseUtil.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import SeoProject from '../model/SeoProject.js';
-import { resolveProjectBrandAssets } from '../../../services/brandAssetService.js';
+import { resolveProjectBrandAssets } from '../../../services/website/brandAssetService.js';
 
 /**
  * GET /projects/:projectId/brand-asset

@@ -19,7 +19,7 @@
     "migrate:encrypt-credentials": "node scripts/encryptPlaintextCredentials.js",
     "migrate:llm-usage-indexes": "node scripts/ensureLlmUsageIndexes.js",
     "migrate:query-indexes": "node migrations/20261216_add_query_indexes.js",
-    "check:llm-boundary": "node --test src/services/llm.boundary.test.js",
+    "check:llm-boundary": "node --test src/services/ai/llm.boundary.test.js",
     "report:project-profiles": "node src/modules/app_user/scripts/reportProjectProfileIssues.js",
     "inspect:social-indexes": "node src/modules/social_meta/scripts/inspectSocialAiIndexes.js",
     "inspect:my-competitor-indexes": "node src/modules/competitors/scripts/inspectMyCompetitorIndexes.js",

@@ -1,5 +1,5 @@
 /**
- * The two judgment calls the rule engine may make, both on Haiku 5.5 through services/llm.js and both
+ * The two judgment calls the rule engine may make, both on Haiku 5.5 through services/ai/llm.js and both
  * OFF unless AUTHOR_FIX_LLM_ENABLED=true. Code lists always decide first; a judgment is only asked
  * what code cannot settle, and its answer is never written to the site on its own:
  *   authorName   one-word author names no list decides ("Sam" vs "Seoteam") -> person | organization | placeholder
@@ -12,7 +12,7 @@
  * in-memory `dryRunLog` for tests). INTERNAL ONLY: it is never put in the engine output, a stored plan,
  * an API response or the dashboard. No request is sent and nothing is written to llm_calls.
  */
-import { callClaude } from '../../../services/llm.js';
+import { callClaude } from '../../../services/ai/llm.js';
 import { DEFAULT_MODELS, assertAllowedModel } from '../../../config/llmModels.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 

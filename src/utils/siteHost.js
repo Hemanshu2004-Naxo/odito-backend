@@ -9,7 +9,7 @@
  * urlVerificationService.normalizeForComparison() uses), plus what that one does not do: "www." is stripped and a trailing
  * slash is removed even when a query string follows. The query string itself is kept as is (two queries are two pages).
  */
-import { normalizeUrl } from '../services/websiteExtractionService.js';
+import { normalizeUrl } from '../services/website/websiteExtractionService.js';
 
 const HTTP_PROTOCOLS = new Set(['http:', 'https:']);
 

@@ -6,7 +6,7 @@ import { CoverPageService } from './coverPageService.js';
 import { PDFAggregationService } from './pdfAggregationService.js';
 import { Page08Service } from './page08Service.js';
 import { Page09Service } from './page09Service.js';
-import IssueAggregationService from '../../../services/issueAggregationService.js';
+import IssueAggregationService from '../../../services/issues/issueAggregationService.js';
 
 // Phase 0: a failed or unavailable data source must never be reported to the
 // PDF as a successful result with zero issues / zero scores.

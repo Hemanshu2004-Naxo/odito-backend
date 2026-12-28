@@ -1,7 +1,7 @@
 import { NotFoundError, AccessDeniedError, ValidationError } from '../../../utils/ErrorUtil.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import mongoose from 'mongoose';
-import { IssueAggregationService } from '../../../services/issueAggregationService.js';
+import { IssueAggregationService } from '../../../services/issues/issueAggregationService.js';
 
 /**
  * Project Issues Service

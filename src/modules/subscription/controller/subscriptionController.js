@@ -5,7 +5,7 @@ import {
   createBillingPortalSession as createStripeBillingPortalSession,
   updateSubscriptionPrice,
   verifyWebhookSignature,
-} from '../../../services/stripeService.js';
+} from '../../../services/payments/stripeService.js';
 import { processStripeEvent } from '../service/subscriptionWebhookService.js';
 import { canChangePlan } from '../service/subscriptionLifecycle.js';
 import { submitCustomPlanRequest, getLatestCustomPlanRequest } from '../service/customPlanRequestService.js';

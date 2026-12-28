@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { getSummary, listUsers, listRuns, listCalls, getFilterOptions, getRunDetail, parseRange, AiUsageInputError } from './systemAdminAiUsageService.js';
-import { recordLlmCall } from '../../../services/llm.js';
+import { recordLlmCall } from '../../../services/ai/llm.js';
 
 const DB_NAME = `odito_aiusage_test_${crypto.randomBytes(4).toString('hex')}`;
 // Never MONGO_URI (it names odito_dev): a local server, with a forced throwaway dbName below.

@@ -10,7 +10,7 @@ import {
 
 import { buildStepDownPlan, formatLocationCoordinate, resolveKeywordDepth, runStepDown, toScanParams } from './serpStepDown.js';
 import mongoose from 'mongoose';
-import { logDataForSeoCall } from '../../../services/llm.js';
+import { logDataForSeoCall } from '../../../services/ai/llm.js';
 import { isStandardWorkerActive } from '../standard/serpStandardWorker.js';
 
 import { providerFor, fallbackToLive } from '../standard/config.js';
@@ -139,7 +139,7 @@ async function postOnce(url, payload, { timeoutMs = 60_000, acceptTaskCodes = nu
 
   let data;
   try { data = parseEnvelope(response.data); } catch (error) { logDataForSeoCall({ url, error }); throw error; }
-  // Central usage log (src/services/llm.js): one llm_calls row per request, costUsd = the envelope's `cost`.
+  // Central usage log (src/services/ai/llm.js): one llm_calls row per request, costUsd = the envelope's `cost`.
   // A failed task inside an OK envelope (e.g. 40101) is logged with its task code too, so the usage row shows the error.
   const loggedTaskCode = data?.tasks?.[0]?.status_code;
   const loggedTaskFailed = loggedTaskCode != null && loggedTaskCode !== DFS_TASK_CODES.OK && !acceptTaskCodes?.has(loggedTaskCode);

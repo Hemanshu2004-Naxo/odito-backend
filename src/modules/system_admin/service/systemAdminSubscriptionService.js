@@ -4,7 +4,7 @@ import PagePurchase from '../../page_purchase/model/PagePurchase.js';
 import CreditPurchase from '../../credit_purchase/model/CreditPurchase.js';
 import { getPlan, getActivePlans } from '../../../config/plans.js';
 import { summarizeQuota } from '../../subscription/service/creditService.js';
-import { fetchSubscriptionRenewalInfo } from '../../../services/stripeService.js';
+import { fetchSubscriptionRenewalInfo } from '../../../services/payments/stripeService.js';
 import { literalSearchPattern } from '../../../utils/regexSearch.js';
 
 // Kept in sync with User.js's subscription.status enum by hand — same

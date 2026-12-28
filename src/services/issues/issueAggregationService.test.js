@@ -1,4 +1,4 @@
-import '../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
+import '../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 import { describe, test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import dotenv from 'dotenv';
@@ -7,10 +7,10 @@ import mongoose from 'mongoose';
 dotenv.config();
 
 import { IssueAggregationService } from './issueAggregationService.js';
-import { IssueCountsService } from '../modules/app_user/service/issueCounts.service.js';
-import { ProjectIssuesService } from '../modules/app_user/service/projectIssues.service.js';
+import { IssueCountsService } from '../../modules/app_user/service/issueCounts.service.js';
+import { ProjectIssuesService } from '../../modules/app_user/service/projectIssues.service.js';
 import { getOnPageIssues } from './onPageIssuesService.js';
-import { getAccessibilityIssues } from '../modules/accessibility/service/accessibilityIssuesService.js';
+import { getAccessibilityIssues } from '../../modules/accessibility/service/accessibilityIssuesService.js';
 
 // Regression coverage for the "different Total Issues on every tab" bug:
 // four independent Node aggregations over `seo_page_issues` (onPageIssuesService,

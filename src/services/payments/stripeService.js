@@ -1,5 +1,5 @@
 import Stripe from 'stripe';
-import { LoggerUtil } from '../utils/LoggerUtil.js';
+import { LoggerUtil } from '../../utils/LoggerUtil.js';
 
 /**
  * Centralized Stripe integration. This is the ONLY file in the backend

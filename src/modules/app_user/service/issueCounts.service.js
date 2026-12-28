@@ -17,7 +17,7 @@
  */
 
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
-import { IssueAggregationService } from '../../../services/issueAggregationService.js';
+import { IssueAggregationService } from '../../../services/issues/issueAggregationService.js';
 import { ServiceUnavailableError } from '../../../utils/ErrorUtil.js';
 
 export class IssueCountsService {

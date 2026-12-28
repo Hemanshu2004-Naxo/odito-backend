@@ -9,7 +9,7 @@ import PageVerificationRun from '../model/PageVerificationRun.js';
 import VerificationBatch from '../model/VerificationBatch.js';
 import { BATCH_STATUS } from '../constants/batchStatus.js';
 import { collectPageMetricSnapshot } from './pageMetricSnapshot.js';
-import { validateUrl, normalizeUrl } from '../../../services/websiteExtractionService.js';
+import { validateUrl, normalizeUrl } from '../../../services/website/websiteExtractionService.js';
 import { isProjectWideAuditInProgress } from '../../app_user/service/projectAuditService.js';
 
 const jobService = new JobService();

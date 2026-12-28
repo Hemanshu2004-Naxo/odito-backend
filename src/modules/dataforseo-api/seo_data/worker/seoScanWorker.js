@@ -4,7 +4,7 @@ import { mongoRunStore } from '../service/scanRunStore.js';
 import { executeRun } from '../service/seoScanService.js';
 import { SCAN_LEASE_MS, SCAN_MAX_ATTEMPTS, WORKER } from '../config.js';
 import { LoggerUtil } from '../../../../utils/LoggerUtil.js';
-import { withLlmContext } from '../../../../services/llm.js';
+import { withLlmContext } from '../../../../services/ai/llm.js';
 
 /**
  * The SEO scan worker: claims queued scans from MongoDB and runs them, apart from the web request that queued them.

@@ -17,7 +17,7 @@ import SeoProject        from '../../app_user/model/SeoProject.js';
 import { COUNTRY_TO_LOCATION_CODE } from '../../../services/ranking/dataforseoLocationService.js';
 import { resolveLocalLocationCode } from '../../../services/ranking/localLocationResolver.js';
 import { ValidationError } from '../../../utils/ErrorUtil.js';
-import { withLlmContext } from '../../../services/llm.js';
+import { withLlmContext } from '../../../services/ai/llm.js';
 
 class KeywordRankingService {
   /**

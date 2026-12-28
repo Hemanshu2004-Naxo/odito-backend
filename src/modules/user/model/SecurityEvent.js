@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 
 /**
  * Security event log (security hardening step 5): sign-ins, password and account changes, admin actions, refused plugin keys,
- * rate-limit blocks. Written only by src/services/securityEvents.js, which strips passwords, tokens, codes and keys first.
+ * rate-limit blocks. Written only by src/services/security/securityEvents.js, which strips passwords, tokens, codes and keys first.
  * Records delete themselves after a year (TTL index on `at`).
  */
 export const SECURITY_EVENT_TTL_S = 365 * 24 * 60 * 60;

@@ -1,5 +1,5 @@
 /**
- * Indexes for the AI usage log (src/services/llm.js) and the System Admin "AI Usage" page.
+ * Indexes for the AI usage log (src/services/ai/llm.js) and the System Admin "AI Usage" page.
  * Run at server startup (not awaited, failures are logged) and by `npm run migrate:llm-usage-indexes`.
  * createIndex is idempotent: an index that already exists with the same keys is left alone.
  */

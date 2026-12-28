@@ -19,7 +19,7 @@ import { buildBusinessProfile, deriveDomainAliases } from '../../shared/services
 import { findMentions, normalizeForMatching, assessNameReliability } from '../../shared/services/brandMatchingService.js';
 import { normalizeHost } from '../../shared/services/citationNormalizationService.js';
 import { containsUrlLike } from '../../shared/utils/text.js';
-import { withLlmContext } from '../../../../services/llm.js';
+import { withLlmContext } from '../../../../services/ai/llm.js';
 
 /**
  * Executes ONE Google AI Overview run to a terminal state, durably and independently of the SEO audit pipeline.

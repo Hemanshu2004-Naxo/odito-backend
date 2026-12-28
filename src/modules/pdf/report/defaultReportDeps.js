@@ -17,8 +17,8 @@ import SearchConsoleData from '../../app_user/model/SearchConsoleData.js';
 import AuditRun from '../../audit_history/model/AuditRun.js';
 import Task from '../../tasks/model/Task.js';
 
-import IssueAggregationService from '../../../services/issueAggregationService.js';
-import { getOnPageIssues, getIssueUrls } from '../../../services/onPageIssuesService.js';
+import IssueAggregationService from '../../../services/issues/issueAggregationService.js';
+import { getOnPageIssues, getIssueUrls } from '../../../services/issues/onPageIssuesService.js';
 import { getAccessibilityIssues } from '../../accessibility/service/accessibilityIssuesService.js';
 import { deriveHistoricalRanksForProject } from '../../../services/ranking/rankingHistoryService.js';
 import { ProjectPerformanceService } from '../../app_user/service/projectPerformance.service.js';

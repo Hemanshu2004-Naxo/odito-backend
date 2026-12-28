@@ -12,7 +12,7 @@ import { scanDeviceStandardFirst } from '../standard/standardFirstScan.js';
 import { RankingParserService } from './RankingParserService.js';
 import { isMobileRankingEnabled } from './serpDevices.js';
 import { ORGANIC_OUTCOMES } from './serpResponseOutcome.js';
-import { withLlmContext } from '../../../services/llm.js';
+import { withLlmContext } from '../../../services/ai/llm.js';
 
 /**
  * Request one device's organic SERP. Never throws: a provider failure is

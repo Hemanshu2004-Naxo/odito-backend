@@ -227,7 +227,7 @@ export class AuthMiddleware {
 
       req.userId = userId;
       req.userRole = roleId;
-      req.adminAction = true; // the security event log records admin changes (src/services/securityEvents.js)
+      req.adminAction = true; // the security event log records admin changes (src/services/security/securityEvents.js)
       next();
     };
   }
@@ -266,7 +266,7 @@ export class AuthMiddleware {
 
       req.userId = userId;
       req.userRole = roleId;
-      req.adminAction = true; // the security event log records admin changes (src/services/securityEvents.js)
+      req.adminAction = true; // the security event log records admin changes (src/services/security/securityEvents.js)
       next();
     };
   }

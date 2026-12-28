@@ -18,11 +18,11 @@
  * ctx = { runId, userId, projectId, purpose, step, attempt }. userId / projectId fall back to the HTTP request that
  * started the work (llmRequestContext middleware), so a call made while serving a signed-in user is attributed to them.
  *
- * Nothing else may call api.anthropic.com: src/services/llm.boundary.test.js fails if another file does.
+ * Nothing else may call api.anthropic.com: src/services/ai/llm.boundary.test.js fails if another file does.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import mongoose from 'mongoose';
-import { computeCostUsd, priceFor } from '../config/modelPrices.js';
+import { computeCostUsd, priceFor } from '../../config/modelPrices.js';
 
 export const ANTHROPIC_MESSAGES_URL = 'https://api.anthropic.com/v1/messages';
 export const LLM_CALLS_COLLECTION = 'llm_calls';

@@ -12,7 +12,7 @@ import { PreAuditService } from '../service/preAudit.service.js';
 import GoogleConnection from '../model/GoogleConnection.js';
 import mongoose from 'mongoose';
 import User from '../../user/model/User.js';
-import { getOnPageIssues as getOnPageIssuesService, getIssueUrls as getIssueUrlsService } from '../../../services/onPageIssuesService.js';
+import { getOnPageIssues as getOnPageIssuesService, getIssueUrls as getIssueUrlsService } from '../../../services/issues/onPageIssuesService.js';
 
 // Get project links data
 // REFACTORED: Now uses service layer - Phase 2 Refactoring

@@ -6,7 +6,7 @@
  */
 
 import axios from 'axios';
-import { logDataForSeoCall } from '../llm.js';
+import { logDataForSeoCall } from '../ai/llm.js';
 
 // DataForSEO Locations API
 const DATASEO_LOCATIONS_API = 'https://api.dataforseo.com/v3/serp/google/locations';

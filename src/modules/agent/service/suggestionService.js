@@ -119,9 +119,9 @@ export function regeneratePrompt({ suggestion, page }) {
   return { system, user };
 }
 
-/** One small Sonnet call (services/llm.js: the only Anthropic caller, logged in llm_calls). Returns { value, reason }. */
+/** One small Sonnet call (services/ai/llm.js: the only Anthropic caller, logged in llm_calls). Returns { value, reason }. */
 async function defaultGenerate({ suggestion, page, userId }) {
-  const [{ callClaude }] = await Promise.all([import('../../../services/llm.js')]);
+  const [{ callClaude }] = await Promise.all([import('../../../services/ai/llm.js')]);
   const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
   if (!apiKey) throw new SuggestionError('LLM_NOT_CONFIGURED', 503, 'The AI agent is not set up on this server yet.');
   const model = agentStandard();

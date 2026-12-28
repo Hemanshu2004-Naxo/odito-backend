@@ -1,5 +1,5 @@
 /**
- * Claude prices for the central usage log (src/services/llm.js, the `llm_calls` collection and agent_runs.costEstimate).
+ * Claude prices for the central usage log (src/services/ai/llm.js, the `llm_calls` collection and agent_runs.costEstimate).
  *
  * USD per 1M tokens. `input` / `output` are required; `cacheRead` is optional (default input x 0.1).
  * Cache writes are priced from `input`: x1.25 for the 5-minute TTL, x2 for the 1-hour TTL.

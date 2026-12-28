@@ -22,7 +22,7 @@
  */
 
 import { setGlobalDispatcher, Agent } from 'undici';
-import { callClaude } from '../../../services/llm.js';
+import { callClaude } from '../../../services/ai/llm.js';
 import { ANTHROPIC_VERSION } from '../constants/generationConfig.js';
 import {
   CLAUDE_EDIT_MODEL,
@@ -143,7 +143,7 @@ export class ClaudeCampaignEditProvider {
     });
 
     try {
-      // Central usage log (src/services/llm.js): one llm_calls row per attempt.
+      // Central usage log (src/services/ai/llm.js): one llm_calls row per attempt.
       const res = await callClaude(body, { purpose: 'campaign:edit', attempt }, {
         headers: {
           'content-type': 'application/json',

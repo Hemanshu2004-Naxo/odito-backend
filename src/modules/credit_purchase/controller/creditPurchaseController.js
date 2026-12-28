@@ -1,4 +1,4 @@
-import { createOneTimePaymentSession } from '../../../services/stripeService.js';
+import { createOneTimePaymentSession } from '../../../services/payments/stripeService.js';
 import {
   calculateCreditPackPriceCents,
   isValidCreditCount,
@@ -31,7 +31,7 @@ function isSafeReturnPath(path) {
  * project-credit top-up. This is NOT a subscription change — plan/status/
  * pages are never read or written here. Exact structural mirror of
  * pagePurchaseController.js's createPagePurchaseCheckout — reuses the
- * SAME createOneTimePaymentSession() from services/stripeService.js
+ * SAME createOneTimePaymentSession() from services/payments/stripeService.js
  * (nothing new added there), just with credits' own pricing config and
  * model.
  *

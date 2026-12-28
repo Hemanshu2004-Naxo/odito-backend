@@ -8,7 +8,7 @@
  * Docs: https://developers.cloudflare.com/turnstile/get-started/server-side-validation/
  */
 import { randomUUID } from 'node:crypto';
-import { recordSecurityEvent } from '../services/securityEvents.js';
+import { recordSecurityEvent } from '../services/security/securityEvents.js';
 
 export const TURNSTILE_HEADER = 'x-turnstile-token';
 const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';

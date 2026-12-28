@@ -1,7 +1,7 @@
 import PagePurchase from '../model/PagePurchase.js';
 import User from '../../user/model/User.js';
 import { addPages } from '../../subscription/service/creditService.js';
-import { fetchInvoiceUrls } from '../../../services/stripeService.js';
+import { fetchInvoiceUrls } from '../../../services/payments/stripeService.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import { sendMail } from '../../mail/services/mailService.js';
 import { MAIL_TYPES } from '../../mail/constants/emailTypes.js';

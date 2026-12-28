@@ -356,7 +356,7 @@ export function createAgentRunner({
       const estimate = estimateCostUsd(claimed.model, usage);
       const set = {
         status, stopReason: reason, finishedAt: at, expiresAt: runExpiry(at), lease: { holder: null, until: null },
-        // Token counters and costEstimate.usd are $inc'ed per call by src/services/llm.js; only these two are set here.
+        // Token counters and costEstimate.usd are $inc'ed per call by src/services/ai/llm.js; only these two are set here.
         'counters.steps': steps, 'counters.toolCalls': toolCalls,
         ...(plan && visionUsage.images ? { 'costPlan.vision': { ...visionUsage } } : {}),
         ...(extra.finalSummary !== undefined ? { finalSummary: trim(extra.finalSummary, 8000) } : {}),
@@ -471,7 +471,7 @@ export function createAgentRunner({
             maxTokens: limits.maxOutputTokens || config.maxOutputTokens, signal: controller.signal, deadline,
             requestId: `agent-${runId.slice(-8)}-${steps + 1}`,
             // Central usage log: every attempt of this step is an llm_calls row, and its tokens / cost are $inc'ed
-            // onto this run by src/services/llm.js (the run's totals are the sum of its rows).
+            // onto this run by src/services/ai/llm.js (the run's totals are the sum of its rows).
             llmContext: { runId, userId, projectId, purpose: 'agent:step', step: steps + 1 },
           });
         } catch (error) {

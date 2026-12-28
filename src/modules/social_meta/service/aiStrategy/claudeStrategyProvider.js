@@ -23,7 +23,7 @@
  */
 import { ClaudeCampaignProvider } from '../../../aiCampaign/providers/claudeCampaignProvider.js';
 import { ANTHROPIC_VERSION } from '../../../aiCampaign/constants/generationConfig.js';
-import { streamClaude } from '../../../../services/llm.js';
+import { streamClaude } from '../../../../services/ai/llm.js';
 import { STRATEGY_MODEL, STRATEGY_TIMEOUT_MS, STRATEGY_MAX_OUTPUT_TOKENS, STRATEGY_PROVIDER_RETRIES, STREAM_ENABLED, STREAM_IDLE_TIMEOUT_MS } from './strategyConfig.js';
 import { STRATEGY_TOOL_NAME, buildStrategyToolSchema } from './strategyOutputSchema.js';
 import { CALENDAR_MODEL, CALENDAR_MAX_OUTPUT_TOKENS, CALENDAR_TIMEOUT_MS, CALENDAR_PROVIDER_RETRIES } from '../calendar/calendarConfig.js';
@@ -135,7 +135,7 @@ export class ClaudeStrategyProvider extends ClaudeCampaignProvider {
     const done = () => { clearTimeout(totalTimer); clearTimeout(idleTimer); };
     try {
       armIdle();
-      // Central usage log (src/services/llm.js): the row is written when the stream ends, with its final usage.
+      // Central usage log (src/services/ai/llm.js): the row is written when the stream ends, with its final usage.
       const res = await streamClaude({
         model,
         max_tokens: maxTokens,

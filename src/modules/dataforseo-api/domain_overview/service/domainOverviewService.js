@@ -22,7 +22,7 @@ import {
   HEAD_TO_HEAD, DOMAIN_PAGES_QUERY, TOP_PAGES_FIX_FIRST, TOP_PAGES_TRAFFIC, TP_PROFILE_BUDGET, RD_LAST_30, PEEKABLE_SECTIONS,
 } from '../config.js';
 import { LoggerUtil } from '../../../../utils/LoggerUtil.js';
-import { withLlmContext } from '../../../../services/llm.js';
+import { withLlmContext } from '../../../../services/ai/llm.js';
 
 /**
  * One Domain Overview section for a project. The target and the market come from the project, never from the request.

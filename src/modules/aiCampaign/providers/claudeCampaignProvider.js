@@ -24,7 +24,7 @@
  */
 
 import { setGlobalDispatcher, Agent } from 'undici';
-import { callClaude } from '../../../services/llm.js';
+import { callClaude } from '../../../services/ai/llm.js';
 import {
   ANTHROPIC_VERSION,
   CLAUDE_CAMPAIGN_MODEL,
@@ -155,7 +155,7 @@ export class ClaudeCampaignProvider {
     });
 
     try {
-      // Central usage log (src/services/llm.js): one llm_calls row per attempt.
+      // Central usage log (src/services/ai/llm.js): one llm_calls row per attempt.
       const res = await callClaude(body, { purpose: 'campaign:generate', attempt }, {
         headers: {
           'content-type': 'application/json',

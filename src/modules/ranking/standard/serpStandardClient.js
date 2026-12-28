@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { logDataForSeoCall } from '../../../services/llm.js';
+import { logDataForSeoCall } from '../../../services/ai/llm.js';
 import { parseEnvelope } from '../services/dataForSeoRetry.js';
 
 /**

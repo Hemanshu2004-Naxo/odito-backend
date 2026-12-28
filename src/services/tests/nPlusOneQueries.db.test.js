@@ -1,27 +1,27 @@
-import '../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
+import '../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 /**
  * N+1 regression guard (2026-12-16): each batched path below must issue a FIXED number of MongoDB commands, whatever
  * the number of items, and return what the old one-query-per-item code returned.
  * MongoDB: a throwaway database on MONGO_URI's server (default localhost), dropped afterwards.
- *   MONGO_URI=mongodb://127.0.0.1:27017 node --test src/services/nPlusOneQueries.db.test.js
+ *   MONGO_URI=mongodb://127.0.0.1:27017 node --test src/services/tests/nPlusOneQueries.db.test.js
  */
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
-import GoogleAdsCampaign from '../modules/app_user/model/GoogleAdsCampaign.js';
-import GoogleAdsCampaignMetrics from '../modules/app_user/model/GoogleAdsCampaignMetrics.js';
-import { computeAllCampaignHealth, computeCampaignHealth } from './google/ads/googleAdsHealthService.js';
-import { getCampaignBudgetHealth, generateBudgetAlerts } from './google/ads/googleAdsBudgetService.js';
-import SocialContentCalendar from '../modules/social_meta/model/SocialContentCalendar.js';
-import SocialContentCalendarItem from '../modules/social_meta/model/SocialContentCalendarItem.js';
-import SocialAIUsage from '../modules/social_meta/model/SocialAIUsage.js';
-import { reconcileQuotaReservations } from '../modules/social_meta/service/calendar/calendarQuotaService.js';
-import { pruneHistory } from '../modules/social_meta/service/calendar/calendarGenerationRunner.js';
-import WeeklyTaskSettings, { settingsFor, settingsForMany } from '../modules/weekly_tasks/model/WeeklyTaskSettings.js';
-import { runOnce } from '../modules/weekly_tasks/scheduler/weeklyPlanScheduler.js';
-import '../modules/ranking/standard/standardFirstScan.js'; // load order: registers the delivery handler before the delivery module is used
-import { deliverStandardTask } from '../modules/ranking/standard/serpStandardDelivery.js';
-import SeoRankingCurrent from '../modules/app_user/model/SeoRankingCurrent.js';
+import GoogleAdsCampaign from '../../modules/app_user/model/GoogleAdsCampaign.js';
+import GoogleAdsCampaignMetrics from '../../modules/app_user/model/GoogleAdsCampaignMetrics.js';
+import { computeAllCampaignHealth, computeCampaignHealth } from '../google/ads/googleAdsHealthService.js';
+import { getCampaignBudgetHealth, generateBudgetAlerts } from '../google/ads/googleAdsBudgetService.js';
+import SocialContentCalendar from '../../modules/social_meta/model/SocialContentCalendar.js';
+import SocialContentCalendarItem from '../../modules/social_meta/model/SocialContentCalendarItem.js';
+import SocialAIUsage from '../../modules/social_meta/model/SocialAIUsage.js';
+import { reconcileQuotaReservations } from '../../modules/social_meta/service/calendar/calendarQuotaService.js';
+import { pruneHistory } from '../../modules/social_meta/service/calendar/calendarGenerationRunner.js';
+import WeeklyTaskSettings, { settingsFor, settingsForMany } from '../../modules/weekly_tasks/model/WeeklyTaskSettings.js';
+import { runOnce } from '../../modules/weekly_tasks/scheduler/weeklyPlanScheduler.js';
+import '../../modules/ranking/standard/standardFirstScan.js'; // load order: registers the delivery handler before the delivery module is used
+import { deliverStandardTask } from '../../modules/ranking/standard/serpStandardDelivery.js';
+import SeoRankingCurrent from '../../modules/app_user/model/SeoRankingCurrent.js';
 
 const DB = `odito_test_n_plus_one_${process.pid}_${Date.now()}`;
 const CRUD = new Set(['find', 'aggregate', 'insert', 'update', 'delete', 'findAndModify', 'count', 'distinct', 'getMore']);

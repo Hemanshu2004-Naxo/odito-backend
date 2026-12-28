@@ -17,7 +17,7 @@
  */
 
 import axios from 'axios';
-import { logDataForSeoCall } from '../../../services/llm.js';
+import { logDataForSeoCall } from '../../../services/ai/llm.js';
 import { SeedExpansionService }        from './SeedExpansionService.js';
 import { KeywordDeduplicationService } from './KeywordDeduplicationService.js';
 import { KeywordNoiseFilterService }   from './KeywordNoiseFilterService.js';

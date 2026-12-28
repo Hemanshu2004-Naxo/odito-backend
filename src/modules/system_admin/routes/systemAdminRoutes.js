@@ -181,7 +181,7 @@ router.get('/system-admin/jobs', auth, requireSystemAdmin(), listJobs);
 
 /**
  * @route   GET /api/system-admin/ai-usage/summary | /users | /runs | /runs/:runId | /calls | /filters
- * @desc    AI cost tracking (Claude calls logged in llm_calls by src/services/llm.js): totals, per-user, per-run and
+ * @desc    AI cost tracking (Claude calls logged in llm_calls by src/services/ai/llm.js): totals, per-user, per-run and
  *          per-call views. Query: from, to (default last 7 days, max 90); users: sort, dir, page, limit, search;
  *          runs: userId, projectId, model, status, page, limit.
  * @access  Private (roleId === 1 only)

@@ -22,7 +22,7 @@ const num = (v, dflt) => {
 // CLAUDE_CAMPAIGN_MODEL -> CLAUDE_MODEL -> claude-haiku-5-5 (resolved in config/llmModels.js)
 export const CLAUDE_CAMPAIGN_MODEL = campaignGenerate();
 
-// The Anthropic URL lives only in src/services/llm.js (the central client and usage log).
+// The Anthropic URL lives only in src/services/ai/llm.js (the central client and usage log).
 export const ANTHROPIC_VERSION = '2023-06-01';
 
 // A single generation is one Claude call. 90s matches the existing

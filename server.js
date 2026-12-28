@@ -107,13 +107,13 @@ import { handleStripeWebhook } from './src/modules/subscription/controller/subsc
 import auth from './src/modules/user/middleware/auth.js';
 import { requireAdmin } from './src/middleware/auth.middleware.js';
 import healthRoutes, { markStartupComplete } from './src/monitoring/healthRoutes.js';
-import { llmRequestContext } from './src/services/llm.js';
-import { ensureLlmUsageIndexes } from './src/services/llmUsageIndexes.js';
+import { llmRequestContext } from './src/services/ai/llm.js';
+import { ensureLlmUsageIndexes } from './src/services/ai/llmUsageIndexes.js';
 import hideInternalErrors from './src/middleware/hideInternalErrors.js';
 import requireWorkerAuth, { WORKER_SECRET_HEADER } from './src/middleware/workerAuth.js';
 import { apiPrivateByDefault } from './src/middleware/httpCache.js';
 import { requireLoginUnlessPublic } from './src/middleware/publicApi.js';
-import { securityEventRecorder } from './src/services/securityEvents.js';
+import { securityEventRecorder } from './src/services/security/securityEvents.js';
 import { mountPublicStorage, mountSignedVideos } from './src/middleware/fileRoutes.js';
 
 
@@ -482,7 +482,7 @@ const startServer = async () => {
   app.use(llmRequestContext);
   // private, no-cache on every /api response unless the handler sets its own (src/middleware/httpCache.js).
   app.use('/api', apiPrivateByDefault);
-  // Security event log: sign-ins, password/account changes and admin changes, written after the response (src/services/securityEvents.js).
+  // Security event log: sign-ins, password/account changes and admin changes, written after the response (src/services/security/securityEvents.js).
   app.use('/api', securityEventRecorder);
 
   // Deny by default: every /api route below needs a login unless it is on the public list (src/middleware/publicApi.js).

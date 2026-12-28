@@ -2,7 +2,7 @@ import SeoProject from '../../app_user/model/SeoProject.js';
 import GoogleConnection from '../../app_user/model/GoogleConnection.js';
 import BusinessProfileMetadata from '../../app_user/model/BusinessProfileMetadata.js';
 import BusinessProfileMedia from '../../app_user/model/BusinessProfileMedia.js';
-import { resolveProjectBrandAssets } from '../../../services/brandAssetService.js';
+import { resolveProjectBrandAssets } from '../../../services/website/brandAssetService.js';
 import { getActiveFacebookAccount, getActiveInstagramAccount } from './facebookAccountService.js';
 import { findProfile, toEditableProfile } from './socialBusinessProfileService.js';
 import { listActiveProducts } from './socialProductService.js';

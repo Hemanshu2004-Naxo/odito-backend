@@ -9,7 +9,7 @@ import { sendMail } from '../../mail/services/mailService.js';
 import { MAIL_TYPES } from '../../mail/constants/emailTypes.js';
 import { handlePagePurchaseCompleted } from '../../page_purchase/service/pagePurchaseWebhookService.js';
 import { handleCreditPurchaseCompleted } from '../../credit_purchase/service/creditPurchaseWebhookService.js';
-import { fetchInvoiceUrls } from '../../../services/stripeService.js';
+import { fetchInvoiceUrls } from '../../../services/payments/stripeService.js';
 
 // Same idiom already used for the frontend base URL elsewhere in this
 // codebase (homepageAuditPuppeteerService.js, puppeteerPdfService.js,

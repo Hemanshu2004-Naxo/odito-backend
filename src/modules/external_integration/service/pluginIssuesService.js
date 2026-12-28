@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import SeoProject from '../../app_user/model/SeoProject.js';
 import WordPressConnection from '../model/WordPressConnection.js';
-import { getOnPageIssues, resolveIssueTitle } from '../../../services/onPageIssuesService.js';
+import { getOnPageIssues, resolveIssueTitle } from '../../../services/issues/onPageIssuesService.js';
 import { resolveIssueDifficulty, resolveIssueRecommendation } from '../../../config/issueMetadata.js';
 import { normalizeSiteHost, pageUrlKey, pageUrlVariants } from '../../../utils/siteHost.js';
 import { capabilitiesForProject } from '../../agent/service/capabilityConditions.js';

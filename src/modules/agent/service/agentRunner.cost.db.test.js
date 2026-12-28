@@ -210,7 +210,7 @@ describe('cost tracking and the daily budget', () => {
     const run = await finished(h, (await h.start(altTask)).runId);
     assert.deepEqual({ ...run.counters, _id: undefined }, { _id: undefined, steps: 1, toolCalls: 0, inputTokens: 2000, outputTokens: 100, cacheReadTokens: 1000, cacheWriteTokens: 500, suggestions: 0 });
     // Haiku 5.5: input 0.1, output 0.5, cache read 0.01 (0.1x), cache write 0.125 (1.25x) USD per 1M tokens.
-    // costEstimate.usd is the $inc'ed sum of the run's llm_calls rows (src/services/llm.js), rounded to 8 decimals per call.
+    // costEstimate.usd is the $inc'ed sum of the run's llm_calls rows (src/services/ai/llm.js), rounded to 8 decimals per call.
     assert.ok(Math.abs(run.costEstimate.usd - (2000 * 0.1 + 100 * 0.5 + 1000 * 0.01 + 500 * 0.125) / 1e6) < 1e-9);
     const rows = await mongoose.connection.db.collection('llm_calls').find({ runId: run._id }).toArray();
     assert.equal(rows.length, 1);

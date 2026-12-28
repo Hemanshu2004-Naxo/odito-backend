@@ -5,7 +5,7 @@
 
 import mongoose from 'mongoose';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
-import IssueAggregationService from '../../../services/issueAggregationService.js';
+import IssueAggregationService from '../../../services/issues/issueAggregationService.js';
 
 export class PDFAggregationService {
   

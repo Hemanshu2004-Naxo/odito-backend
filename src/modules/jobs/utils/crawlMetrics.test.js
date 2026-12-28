@@ -7,7 +7,7 @@ import mongoose from 'mongoose';
 dotenv.config();
 
 import { computeCrawlMetrics, msToSeconds, describeDurationMs, resolveSnapshotIssueTotal } from './crawlMetrics.js';
-import IssueAggregationService from '../../../services/issueAggregationService.js';
+import IssueAggregationService from '../../../services/issues/issueAggregationService.js';
 
 describe('crawl success rate vs discovery coverage', () => {
   test('the observed crawl: 20/20 succeeded, 20 of 35 internal URLs reached -> 100% success, 57% coverage (not 53%)', () => {

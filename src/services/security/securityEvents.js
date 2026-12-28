@@ -8,7 +8,7 @@
  * request (fire and forget, errors swallowed); writes nothing when the database is not connected (unit tests).
  */
 import mongoose from 'mongoose';
-import SecurityEvent from '../modules/user/model/SecurityEvent.js';
+import SecurityEvent from '../../modules/user/model/SecurityEvent.js';
 
 /** [method, path under /api, event]. Only these account routes are recorded; GET requests never are. */
 export const ACCOUNT_EVENTS = Object.freeze([

@@ -1,6 +1,6 @@
 import axios from 'axios';
-import { workerAuthHeaders } from '../middleware/workerAuth.js';
-import { checkPublicWebsiteUrl } from '../utils/publicWebsiteUrl.js';
+import { workerAuthHeaders } from '../../middleware/workerAuth.js';
+import { checkPublicWebsiteUrl } from '../../utils/publicWebsiteUrl.js';
 
 /**
  * Website Extraction Service

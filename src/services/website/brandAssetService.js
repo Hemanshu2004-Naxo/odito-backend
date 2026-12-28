@@ -1,8 +1,8 @@
-import { safeFetch } from '../utils/ssrfGuard.js';
+import { safeFetch } from '../../utils/ssrfGuard.js';
 import * as cheerio from 'cheerio';
-import SeoProject from '../modules/app_user/model/SeoProject.js';
-import GoogleConnection from '../modules/app_user/model/GoogleConnection.js';
-import BusinessProfileMedia from '../modules/app_user/model/BusinessProfileMedia.js';
+import SeoProject from '../../modules/app_user/model/SeoProject.js';
+import GoogleConnection from '../../modules/app_user/model/GoogleConnection.js';
+import BusinessProfileMedia from '../../modules/app_user/model/BusinessProfileMedia.js';
 
 /**
  * Brand Asset Resolution Service

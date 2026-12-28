@@ -62,7 +62,7 @@ export function createAgentLlm({
   callApi = (args) => claudeService._callAPI(null, args.maxTokens, args.requestId, {
     system: args.system, messages: args.messages, tools: args.tools, model: args.model, signal: args.signal, timeoutMs: args.timeoutMs,
     thinking: args.thinking, outputConfig: args.outputConfig,
-    // Central usage log (src/services/llm.js): the run's ids + step, and which attempt this is (1, 2, ...).
+    // Central usage log (src/services/ai/llm.js): the run's ids + step, and which attempt this is (1, 2, ...).
     llmContext: { purpose: 'agent:step', ...(args.llmContext || {}), attempt: args.attempt },
   }),
   retryDelayFor = (error, attempt) => claudeService.retryDelayFor(error, attempt),

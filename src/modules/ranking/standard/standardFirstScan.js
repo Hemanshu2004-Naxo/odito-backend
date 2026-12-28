@@ -4,7 +4,7 @@ import { resolveSerpDepth } from '../services/serpDevices.js';
 import { resolveKeywordDepth } from '../services/serpStepDown.js';
 import { registerStandardDelivery, deviceScanFromTask } from './serpStandardDelivery.js';
 import { ORGANIC_OUTCOMES } from '../services/serpResponseOutcome.js';
-import { withLlmContext } from '../../../services/llm.js';
+import { withLlmContext } from '../../../services/ai/llm.js';
 
 /**
  * Standard-first organic scan of ONE device for a saved keyword (Rescan, Add keyword, background).

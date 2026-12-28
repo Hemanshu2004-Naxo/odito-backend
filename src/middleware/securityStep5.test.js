@@ -6,7 +6,7 @@ import express from 'express';
 
 process.env.JWT_SECRET ||= 'a'.repeat(64);
 const { requireTurnstile, TURNSTILE_HEADER } = await import('./turnstile.js');
-const { sanitizeDetails, securityEventRecorder, ACCOUNT_EVENTS } = await import('../services/securityEvents.js');
+const { sanitizeDetails, securityEventRecorder, ACCOUNT_EVENTS } = await import('../services/security/securityEvents.js');
 const { normalizeCspReports } = await import('./cspReport.js');
 const { PUBLIC_API } = await import('./publicApi.js');
 

@@ -3,8 +3,8 @@ import {
   CANONICAL_ISSUE_TITLES,
   AI_CONFIDENCE_FALLBACK,
   resolveIssueDifficulty,
-} from '../config/issueMetadata.js';
-import { buildRulesNotice, REQUIRED_SIGNALS_VERSION } from '../config/seoRulesVersions.js';
+} from '../../config/issueMetadata.js';
+import { buildRulesNotice, REQUIRED_SIGNALS_VERSION } from '../../config/seoRulesVersions.js';
 
 const { ObjectId } = mongoose.Types;
 

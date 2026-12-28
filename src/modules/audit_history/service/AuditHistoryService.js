@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import AuditRun from '../model/AuditRun.js';
-import IssueAggregationService from '../../../services/issueAggregationService.js';
+import IssueAggregationService from '../../../services/issues/issueAggregationService.js';
 import { resolveSnapshotIssueTotal } from '../../jobs/utils/crawlMetrics.js';
 import SeoProject from '../../app_user/model/SeoProject.js';
 import Job from '../../jobs/model/Job.js';

@@ -1,4 +1,4 @@
-import { createOneTimePaymentSession } from '../../../services/stripeService.js';
+import { createOneTimePaymentSession } from '../../../services/payments/stripeService.js';
 import {
   calculatePagePackPriceCents,
   isValidPageCount,

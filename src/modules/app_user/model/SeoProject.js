@@ -503,7 +503,7 @@ const seoProjectSchema = new mongoose.Schema({
     extracted_at: { type: Date, default: null }
   },
 
-  // 🎨 Brand Asset Resolution cache (see services/brandAssetService.js).
+  // 🎨 Brand Asset Resolution cache (see services/website/brandAssetService.js).
   // Website logo/favicon are resolved via a lightweight on-demand fetch of
   // main_url (cheerio, same pattern as businessDiscoveryService.js) and
   // cached here so the resolver doesn't re-fetch the site on every request -

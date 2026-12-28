@@ -12,7 +12,7 @@ const router = express.Router();
  * Resolves the best available branding for a project, in priority order:
  * Google Business Profile logo -> website logo -> website favicon ->
  * (caller falls back to generated initials). See
- * services/brandAssetService.js for the full resolution logic.
+ * services/website/brandAssetService.js for the full resolution logic.
  *
  * Query Parameters:
  * - force: 'true' to bypass the cached website logo/favicon and re-resolve

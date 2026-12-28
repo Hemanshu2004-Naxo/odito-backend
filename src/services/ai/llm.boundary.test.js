@@ -1,6 +1,6 @@
 /**
- * CI guard: nothing but src/services/llm.js may call the Anthropic API (no raw URL, no SDK import), so every Claude call
- * is logged in llm_calls. Run: node --test src/services/llm.boundary.test.js  (also: npm run check:llm-boundary)
+ * CI guard: nothing but src/services/ai/llm.js may call the Anthropic API (no raw URL, no SDK import), so every Claude call
+ * is logged in llm_calls. Run: node --test src/services/ai/llm.boundary.test.js  (also: npm run check:llm-boundary)
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,9 +8,9 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const SCAN = ['src', 'scripts', 'server.js'];
-const ALLOWED = new Set(['src/services/llm.js']);
+const ALLOWED = new Set(['src/services/ai/llm.js']);
 const FORBIDDEN = [/api\.anthropic\.com/, /from\s+['"]@anthropic-ai\//, /require\(\s*['"]@anthropic-ai\//];
 
 function* files(path) {
@@ -22,7 +22,7 @@ function* files(path) {
   }
 }
 
-test('only src/services/llm.js calls the Anthropic API', () => {
+test('only src/services/ai/llm.js calls the Anthropic API', () => {
   const offenders = [];
   for (const top of SCAN) {
     let it;
@@ -36,5 +36,5 @@ test('only src/services/llm.js calls the Anthropic API', () => {
       if (FORBIDDEN.some((rx) => rx.test(code))) offenders.push(rel);
     }
   }
-  assert.deepEqual(offenders, [], `call Claude through src/services/llm.js (callClaude / streamClaude) instead: ${offenders.join(', ')}`);
+  assert.deepEqual(offenders, [], `call Claude through src/services/ai/llm.js (callClaude / streamClaude) instead: ${offenders.join(', ')}`);
 });

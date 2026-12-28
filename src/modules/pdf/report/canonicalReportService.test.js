@@ -414,7 +414,7 @@ describe('dashboard parity and ownership (requires local MongoDB)', () => {
   test('report issue counts equal the dashboard IssueCountsService for resolved issues and mixed categories (duplicate dedup_keys cannot exist: unique index)', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
     const { IssueCountsService } = await import('../../app_user/service/issueCounts.service.js');
-    const { default: IssueAggregationService } = await import('../../../services/issueAggregationService.js');
+    const { default: IssueAggregationService } = await import('../../../services/issues/issueAggregationService.js');
     const { PDFAggregationService } = await import('../service/pdfAggregationService.js');
 
     const pid = new mongoose.Types.ObjectId();

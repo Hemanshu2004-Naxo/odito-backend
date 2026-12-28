@@ -19,7 +19,7 @@
  */
 
 import { setGlobalDispatcher, Agent } from 'undici';
-import { callClaude } from '../../../services/llm.js';
+import { callClaude } from '../../../services/ai/llm.js';
 import { ANTHROPIC_VERSION } from '../constants/generationConfig.js';
 import {
   CLAUDE_OPTIMIZATION_MODEL, OPTIMIZATION_TIMEOUT_MS, OPTIMIZATION_MAX_OUTPUT_TOKENS,
@@ -129,7 +129,7 @@ export class ClaudeCampaignOptimizationProvider {
     });
 
     try {
-      // Central usage log (src/services/llm.js): one llm_calls row per attempt.
+      // Central usage log (src/services/ai/llm.js): one llm_calls row per attempt.
       const res = await callClaude(body, { purpose: 'campaign:optimize', attempt }, {
         headers: {
           'content-type': 'application/json',

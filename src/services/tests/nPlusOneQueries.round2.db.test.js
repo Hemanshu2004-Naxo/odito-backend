@@ -1,24 +1,24 @@
-import '../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
+import '../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 /**
  * N+1 regression guard, round 2 (2026-12-16): agent author-fix overview, Google Ads account snapshots, WordPress form
  * sync, agent change counts and the batched author-fix plan GET. Each must issue a FIXED number of MongoDB commands and
  * answer exactly what the old one-query-per-item code answers (the old code paths are used as the oracle).
- *   MONGO_URI=mongodb://127.0.0.1:27017 node --test src/services/nPlusOneQueries.round2.db.test.js
+ *   MONGO_URI=mongodb://127.0.0.1:27017 node --test src/services/tests/nPlusOneQueries.round2.db.test.js
  */
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
-import Task from '../modules/tasks/model/Task.js';
-import AuthorSchemaFixPlan from '../modules/author_schema_fix/model/AuthorSchemaFixPlan.js';
-import { latestPlan, latestPlans, latestPageStatuses } from '../modules/author_schema_fix/service/fixPlanService.js';
-import { createAuthorFixTools } from '../modules/agent/tools/definitions/authorFixTools.js';
-import GoogleAdsCampaignMetrics from '../modules/app_user/model/GoogleAdsCampaignMetrics.js';
-import WordPressForm from '../modules/external_integration/model/WordPressForm.js';
-import wordPressFormService from '../modules/external_integration/service/wordPressFormService.js';
-import AgentChange, { CHANGE_STATUSES } from '../modules/agent/model/AgentChange.js';
-import { countChanges } from '../modules/agent/controller/agentChangeController.js';
-import { getAuthorSchemaFix, getAuthorSchemaFixes } from '../modules/tasks/controller/taskAuthorSchemaFix.js';
-import SeoProject from '../modules/app_user/model/SeoProject.js';
+import Task from '../../modules/tasks/model/Task.js';
+import AuthorSchemaFixPlan from '../../modules/author_schema_fix/model/AuthorSchemaFixPlan.js';
+import { latestPlan, latestPlans, latestPageStatuses } from '../../modules/author_schema_fix/service/fixPlanService.js';
+import { createAuthorFixTools } from '../../modules/agent/tools/definitions/authorFixTools.js';
+import GoogleAdsCampaignMetrics from '../../modules/app_user/model/GoogleAdsCampaignMetrics.js';
+import WordPressForm from '../../modules/external_integration/model/WordPressForm.js';
+import wordPressFormService from '../../modules/external_integration/service/wordPressFormService.js';
+import AgentChange, { CHANGE_STATUSES } from '../../modules/agent/model/AgentChange.js';
+import { countChanges } from '../../modules/agent/controller/agentChangeController.js';
+import { getAuthorSchemaFix, getAuthorSchemaFixes } from '../../modules/tasks/controller/taskAuthorSchemaFix.js';
+import SeoProject from '../../modules/app_user/model/SeoProject.js';
 
 const DB = `odito_test_n_plus_one_r2_${process.pid}_${Date.now()}`;
 const CRUD = new Set(['find', 'aggregate', 'insert', 'update', 'delete', 'findAndModify', 'count', 'distinct', 'getMore']);

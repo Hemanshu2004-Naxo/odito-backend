@@ -21,7 +21,7 @@ import PromptBuilder from '../prompts/PromptBuilder.js';
 import { setGlobalDispatcher, Agent } from 'undici';
 import { wrapUntrusted, UNTRUSTED_TEXT_INSTRUCTION } from '../../../utils/untrustedText.js';
 import { recommendations as recommendationsModel, assertAllowedModel } from '../../../config/llmModels.js';
-import { callClaude } from '../../../services/llm.js';
+import { callClaude } from '../../../services/ai/llm.js';
 
 // ── TCP keep-alive for all outbound fetch() calls ──────────────────────────────
 // Without this, NAT/firewall devices silently drop TCP connections that carry
@@ -394,7 +394,7 @@ Respond with JSON only:`;
     );
 
     try {
-      // Central usage log (src/services/llm.js): one llm_calls row per request. options.llmContext names the caller
+      // Central usage log (src/services/ai/llm.js): one llm_calls row per request. options.llmContext names the caller
       // ({ purpose, runId, userId, projectId, step, attempt }); legacy callers pass options.purpose or nothing.
       const llmCtx = { purpose: options.purpose || 'claude:unspecified', ...(options.llmContext || {}) };
       const response = await callClaude(payload, llmCtx, {
