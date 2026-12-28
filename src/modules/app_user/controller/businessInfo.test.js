@@ -5,7 +5,7 @@ import http from 'node:http';
 import express from 'express';
 import mongoose from 'mongoose';
 import { parseIdentity, parseLocation, buildVerifiedBusiness, toBusinessInfoDto } from './businessInfoController.js';
-import { autocompletePlaces, classifyPlacesError, getPlaceForLocation, normalizeLocationPlace, PlacesError, PLACES_ERROR } from '../../../services/googlePlacesService.js';
+import { autocompletePlaces, classifyPlacesError, getPlaceForLocation, normalizeLocationPlace, PlacesError, PLACES_ERROR } from '../../../services/google/places/googlePlacesService.js';
 
 /**
  * Business Information: pure rules, the Places calls with a fake HTTP client (no network, no money), and - when COMPETITORS_TEST_MONGO_URI

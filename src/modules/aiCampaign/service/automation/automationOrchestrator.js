@@ -46,7 +46,7 @@ import { computeEffectiveLimits, checkGuardrails } from './automationGuardrails.
 import * as automationRunService from './automationRunService.js';
 import { computeNextRunAt } from './automationScheduleCalculator.js';
 import { OPERATION_TARGET, OPERATION_RISK } from '../../constants/automationEnums.js';
-import { resolveGoogleAdsDateRange } from '../../../../utils/googleAdsDateRange.js';
+import { resolveGoogleAdsDateRange } from '../../../../services/google/ads/googleAdsDateRange.js';
 
 const CONFIDENCE_RANK = { insufficient_data: 0, low_confidence: 1, moderate_confidence: 2, high_confidence: 3 };
 const OPERATOR_LABEL = { lt: 'is below', lte: 'is at or below', gt: 'is above', gte: 'is at or above', eq: 'equals' };

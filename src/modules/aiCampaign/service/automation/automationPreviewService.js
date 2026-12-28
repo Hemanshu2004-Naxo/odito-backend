@@ -17,7 +17,7 @@ import { planCandidate } from './automationOrchestrator.js';
 import automationPolicyService from './automationPolicyService.js';
 import AiCampaignOptimizationRecommendation from '../../model/AiCampaignOptimizationRecommendation.js';
 import AiCampaignOptimizationExecution from '../../model/AiCampaignOptimizationExecution.js';
-import { resolveGoogleAdsDateRange } from '../../../../utils/googleAdsDateRange.js';
+import { resolveGoogleAdsDateRange } from '../../../../services/google/ads/googleAdsDateRange.js';
 
 async function resolvePolicyDateRange(preset) {
   return resolveGoogleAdsDateRange({ query: { range: preset || '30d' } }, {});

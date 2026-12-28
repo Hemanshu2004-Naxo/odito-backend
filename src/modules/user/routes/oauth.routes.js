@@ -18,10 +18,10 @@ import {
   disconnectAccountGoogleConnections,
   getProjectGoogleServiceConnections,
   disconnectProjectGoogleConnection,
-} from "../../app_user/service/googleAccountConnectionService.js";
-import { clearCacheForConnection } from "../../../services/businessProfileService.js";
-import { clearAnalyticsCacheForConnection } from "../../../services/analyticsService.js";
-import { clearCacheForGoogleAdsConnection } from "../../../services/googleAdsService.js";
+} from "../../../services/google/shared/googleAccountConnectionService.js";
+import { clearCacheForConnection } from "../../../services/google/business_profile/businessProfileService.js";
+import { clearAnalyticsCacheForConnection } from "../../../services/google/analytics/analyticsService.js";
+import { clearCacheForGoogleAdsConnection } from "../../../services/google/ads/googleAdsService.js";
 
 const router = express.Router();
 

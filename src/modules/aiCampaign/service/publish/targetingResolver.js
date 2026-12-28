@@ -24,7 +24,7 @@
  * in targetingResolver.test.js.
  */
 
-import { withGoogleAdsRetry, wrapGoogleAdsError } from '../../../../services/googleAdsService.js';
+import { withGoogleAdsRetry, wrapGoogleAdsError } from '../../../../services/google/ads/googleAdsService.js';
 
 export class TargetingResolutionError extends Error {
   constructor(message, details = null) {

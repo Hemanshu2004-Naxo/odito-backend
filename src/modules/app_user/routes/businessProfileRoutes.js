@@ -26,7 +26,7 @@ import {
   uploadBusinessProfilePostMediaController,
   deleteBusinessProfilePostMediaController
 } from '../controller/businessProfilePostController.js';
-import { handlePostImageUpload } from '../../../services/businessProfilePostMediaService.js';
+import { handlePostImageUpload } from '../../../services/google/business_profile/businessProfilePostMediaService.js';
 import auth from '../../user/middleware/auth.js';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 

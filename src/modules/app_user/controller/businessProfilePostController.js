@@ -10,12 +10,12 @@ import {
   updateLocalPost,
   deleteLocalPost,
   LocalPostError
-} from '../../../services/businessProfilePostService.js';
+} from '../../../services/google/business_profile/businessProfilePostService.js';
 import {
   validatePostImage,
   uploadPostImage,
   deletePostImageByUrl
-} from '../../../services/businessProfilePostMediaService.js';
+} from '../../../services/google/business_profile/businessProfilePostMediaService.js';
 
 const VALID_TOPIC_TYPES = ['STANDARD', 'EVENT', 'OFFER', 'ALERT'];
 const VALID_CTA_TYPES = ['ACTION_TYPE_UNSPECIFIED', 'BOOK', 'ORDER', 'SHOP', 'LEARN_MORE', 'SIGN_UP', 'CALL'];

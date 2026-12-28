@@ -10,7 +10,7 @@
  * mutate anything and never depends on Google's API being reachable.
  *
  * A live re-check against the real Google Ads API already exists —
- * `services/googleAdsService.js`'s `validateGoogleAdsAccountAccess` — and
+ * `services/google/ads/googleAdsService.js`'s `validateGoogleAdsAccountAccess` — and
  * is reachable through the existing POST .../google-ads/validate endpoint
  * if a user wants to double-check connectivity. Phase 5 deliberately does
  * NOT call it here: a pre-publish validation run must stay fast,

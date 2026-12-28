@@ -114,7 +114,7 @@ describe('draft_review_reply', () => {
   });
 
   test('validateReplyText matches the human route; MAX_REPLY_BYTES equals the review service\'s', async () => {
-    const { MAX_REPLY_BYTES: serviceMax } = await import('../../../../services/businessProfileReviewService.js');
+    const { MAX_REPLY_BYTES: serviceMax } = await import('../../../../services/google/business_profile/businessProfileReviewService.js');
     assert.equal(MAX_REPLY_BYTES, serviceMax);
     assert.deepEqual(validateReplyText('a'.repeat(4096)), { text: 'a'.repeat(4096) });
     assert.ok(validateReplyText('a'.repeat(4097)).error);
@@ -142,14 +142,14 @@ describe('the draft tool can never post', () => {
 
   test('the walker finds what it should (positive control: the reply controller reaches the posting service)', () => {
     const files = reachable(path.join(SRC, 'modules/app_user/controller/businessProfileController.js'));
-    assert.ok(files.includes('services/businessProfileReviewService.js'));
+    assert.ok(files.includes('services/google/business_profile/businessProfileReviewService.js'));
   });
 
   test('businessProfileReviewService and the reply controller are not in draftTools.js\'s import graph', () => {
     const files = reachable(path.join(here, 'draftTools.js'));
     assert.ok(files.includes('modules/agent/tools/definitions/draftTools.js'));
     assert.ok(files.includes('modules/agent/model/ReviewReplyDraft.js'), 'the walker follows dynamic imports');
-    for (const forbidden of ['services/businessProfileReviewService.js', 'modules/app_user/controller/businessProfileController.js']) {
+    for (const forbidden of ['services/google/business_profile/businessProfileReviewService.js', 'modules/app_user/controller/businessProfileController.js']) {
       assert.ok(!files.includes(forbidden), `${forbidden} must not be reachable`);
     }
     assert.ok(!files.some((f) => /replyToReview/i.test(fs.readFileSync(path.join(SRC, f), 'utf8'))), 'no reachable file even mentions replyToReview');

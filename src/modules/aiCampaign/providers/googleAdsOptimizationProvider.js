@@ -5,7 +5,7 @@
  * budget). Sibling of Phase 6's providers/googleAdsPublishProvider.js — the
  * same reuse of the existing client/auth/retry/error infrastructure
  * (`buildCustomer`/`withGoogleAdsRetry`/`wrapGoogleAdsError`/
- * `classifyGoogleAdsError`, all from services/googleAdsService.js), the
+ * `classifyGoogleAdsError`, all from services/google/ads/googleAdsService.js), the
  * same "one file owns this kind of mutation" boundary.
  *
  * Keyword/ad resource names are built DETERMINISTICALLY from the customer
@@ -23,7 +23,7 @@
 import { enums, ResourceNames } from 'google-ads-api';
 import {
   buildCustomer, ensureConnectionAlive, withGoogleAdsRetry, wrapGoogleAdsError,
-} from '../../../services/googleAdsService.js';
+} from '../../../services/google/ads/googleAdsService.js';
 
 export async function buildOptimizationCustomer(googleConnection, { customerId, loginCustomerId }) {
   await ensureConnectionAlive(googleConnection);

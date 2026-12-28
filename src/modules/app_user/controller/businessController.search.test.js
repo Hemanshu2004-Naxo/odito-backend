@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import axios from 'axios';
 
 import { searchBusiness } from './businessController.js';
-import { clearPlacesCache } from '../../../services/googlePlacesService.js';
+import { clearPlacesCache } from '../../../services/google/places/googlePlacesService.js';
 
 /**
  * POST /api/app_user/business/search - the endpoint behind the onboarding chat.

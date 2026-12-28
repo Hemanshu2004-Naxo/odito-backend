@@ -21,22 +21,22 @@ import { JobService } from '../../jobs/service/jobService.js';
 import {
   getGoogleAdsAccessibleAccounts,
   validateGoogleAdsAccountAccess
-} from '../../../services/googleAdsService.js';
+} from '../../../services/google/ads/googleAdsService.js';
 import {
   runGoogleAdsSync,
   runGoogleAdsKeywordSync,
   runGoogleAdsRecommendationSync
-} from '../../../services/googleAdsSyncService.js';
-import { computeAllCampaignHealth, computeCampaignHealthForIds, computeAccountHealthSummary, tierForScore } from '../../../services/googleAdsHealthService.js';
-import { getBudgetOverview, getBudgetForecast, getCampaignBudgetHealth } from '../../../services/googleAdsBudgetService.js';
-import { getCapabilities } from '../../../services/googleAdsCapabilityService.js';
-import { getGoogleAdsActivityFeed } from '../../../services/googleAdsActivityService.js';
+} from '../../../services/google/ads/googleAdsSyncService.js';
+import { computeAllCampaignHealth, computeCampaignHealthForIds, computeAccountHealthSummary, tierForScore } from '../../../services/google/ads/googleAdsHealthService.js';
+import { getBudgetOverview, getBudgetForecast, getCampaignBudgetHealth } from '../../../services/google/ads/googleAdsBudgetService.js';
+import { getCapabilities } from '../../../services/google/ads/googleAdsCapabilityService.js';
+import { getGoogleAdsActivityFeed } from '../../../services/google/ads/googleAdsActivityService.js';
 import {
   getCacheKey,
   getCachedData,
   setCachedData
-} from '../../../services/businessProfileService.js';
-import { resolveGoogleAdsDateRange } from '../../../utils/googleAdsDateRange.js';
+} from '../../../services/google/business_profile/businessProfileService.js';
+import { resolveGoogleAdsDateRange } from '../../../services/google/ads/googleAdsDateRange.js';
 
 /**
  * Google Ads Controller

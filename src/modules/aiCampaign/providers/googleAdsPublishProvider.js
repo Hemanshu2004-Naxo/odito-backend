@@ -6,7 +6,7 @@
  *
  * Reuses the EXISTING Google Ads client/auth/error infrastructure exactly —
  * `buildCustomer`/`withGoogleAdsRetry`/`wrapGoogleAdsError`/
- * `classifyGoogleAdsError` all come from services/googleAdsService.js
+ * `classifyGoogleAdsError` all come from services/google/ads/googleAdsService.js
  * (exported for this reuse in Phase 6; see that file's header). No second
  * Google Ads client, no second OAuth flow, no second retry/backoff.
  *
@@ -32,7 +32,7 @@ import {
   withGoogleAdsRetry,
   wrapGoogleAdsError,
   classifyGoogleAdsError,
-} from '../../../services/googleAdsService.js';
+} from '../../../services/google/ads/googleAdsService.js';
 import { escapeGaqlStringLiteral } from '../service/publish/targetingResolver.js';
 
 /** Build the Customer handle this whole publish attempt will use. Thin wrapper kept here so campaignPublishService never imports googleAdsService directly for mutation purposes. */

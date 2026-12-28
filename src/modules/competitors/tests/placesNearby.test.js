@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeNearbyPlace, searchPlacesAround, PLACES_MAX_RADIUS_M, PlacesError, PLACES_ERROR } from '../../../services/googlePlacesService.js';
+import { normalizeNearbyPlace, searchPlacesAround, PLACES_MAX_RADIUS_M, PlacesError, PLACES_ERROR } from '../../../services/google/places/googlePlacesService.js';
 
 /** A fake HTTP client: records every request and answers from a queue. Nothing here reaches Google. */
 const fakeClient = (...answers) => {

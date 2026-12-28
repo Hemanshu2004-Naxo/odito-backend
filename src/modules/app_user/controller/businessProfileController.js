@@ -7,7 +7,7 @@ import BusinessProfileMetadata from '../model/BusinessProfileMetadata.js';
 import BusinessProfileReview from '../model/BusinessProfileReview.js';
 import BusinessProfileMedia from '../model/BusinessProfileMedia.js';
 import SeoProject from '../model/SeoProject.js';
-import { NOT_SYNCED, readReport, saveReports } from '../../../services/googleSavedReports.js';
+import { NOT_SYNCED, readReport, saveReports } from '../../../services/google/shared/googleSavedReports.js';
 import {
   getProjectBusinessProfileData,
   getBusinessProfileAccounts,
@@ -16,7 +16,7 @@ import {
   getBusinessProfileLocationDetails,
   getBusinessProfileDailyMetricsTimeSeries,
   geocodeAddress
-} from '../../../services/businessProfileService.js';
+} from '../../../services/google/business_profile/businessProfileService.js';
 import {
   checkReviewsCapability,
   fetchBusinessMetadata,
@@ -24,20 +24,20 @@ import {
   replyToReview,
   ReviewReplyError,
   MAX_REPLY_BYTES
-} from '../../../services/businessProfileReviewService.js';
-import { getReviewAnalytics, DEFAULT_RANGE, RANGE_PRESETS } from '../../../services/businessProfileReviewAnalyticsService.js';
-import { isValidTimezone } from '../../../services/businessProfileReviewMetrics.js';
-import { captureReviewSnapshot, resolveSnapshotTimezone } from '../../../services/businessProfileReviewSnapshotService.js';
+} from '../../../services/google/business_profile/businessProfileReviewService.js';
+import { getReviewAnalytics, DEFAULT_RANGE, RANGE_PRESETS } from '../../../services/google/business_profile/businessProfileReviewAnalyticsService.js';
+import { isValidTimezone } from '../../../services/google/business_profile/businessProfileReviewMetrics.js';
+import { captureReviewSnapshot, resolveSnapshotTimezone } from '../../../services/google/business_profile/businessProfileReviewSnapshotService.js';
 import User from '../../user/model/User.js';
 import {
   checkMediaCapability,
   fetchAllMedia
-} from '../../../services/businessProfileMediaService.js';
+} from '../../../services/google/business_profile/businessProfileMediaService.js';
 import BusinessProfilePost from '../model/BusinessProfilePost.js';
 import {
   checkPostsCapability,
   fetchAllPosts
-} from '../../../services/businessProfilePostService.js';
+} from '../../../services/google/business_profile/businessProfilePostService.js';
 
 /**
  * Business Profile Sync Controller

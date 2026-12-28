@@ -2,7 +2,7 @@ import { validationResult } from 'express-validator';
 import { ResponseUtil } from '../../../utils/ResponseUtil.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import { AuthUtil } from '../../../utils/AuthUtil.js';
-import { resolveGoogleAdsDateRange } from '../../../utils/googleAdsDateRange.js';
+import { resolveGoogleAdsDateRange } from '../../../services/google/ads/googleAdsDateRange.js';
 import GoogleAdsCampaignMetrics from '../../app_user/model/GoogleAdsCampaignMetrics.js';
 import campaignDraftService from '../service/campaignDraftService.js';
 import campaignOptimizationService from '../service/campaignOptimizationService.js';

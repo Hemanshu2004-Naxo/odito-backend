@@ -1,7 +1,7 @@
 import { workerAuthHeaders } from '../../../middleware/workerAuth.js';
 import axios from 'axios';
 import { getEnvVar } from '../../../config/env.js';
-import { searchBusinesses, getPlaceDetails } from '../../../services/googlePlacesService.js';
+import { searchBusinesses, getPlaceDetails } from '../../../services/google/places/googlePlacesService.js';
 import { getGrade } from '../../homepageAuditPdf/constants/homepageAuditConstants.js';
 import { quickAuditKey } from '../../../utils/signedAccess.js';
 

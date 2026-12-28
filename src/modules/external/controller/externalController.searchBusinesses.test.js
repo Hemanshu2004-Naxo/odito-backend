@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import axios from 'axios';
 
 import { searchBusinessCandidatesController, toBusinessCandidate } from './externalController.js';
-import { clearPlacesCache } from '../../../services/googlePlacesService.js';
+import { clearPlacesCache } from '../../../services/google/places/googlePlacesService.js';
 
 /**
  * POST /external/search-businesses contract: validation, the stable response

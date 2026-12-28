@@ -96,7 +96,7 @@ import { startAgentRunRecoveryScheduler } from './src/modules/agent/service/agen
 import { startPluginFixNoticeScheduler } from './src/modules/external_integration/service/pluginFixNotices.js';
 import { startWeeklyPlanScheduler } from './src/modules/weekly_tasks/scheduler/weeklyPlanScheduler.js';
 import { startGoogleAioVisibilityScheduler } from './src/modules/ai_visibility/google_aio_visibility/workers/recoveryScheduler.js';
-import { startReviewSnapshotScheduler } from './src/services/businessProfileReviewSnapshotScheduler.js';
+import { startReviewSnapshotScheduler } from './src/services/google/business_profile/businessProfileReviewSnapshotScheduler.js';
 import { startSeoScanWorker } from './src/modules/dataforseo-api/seo_data/worker/seoScanWorker.js';
 import { startStandardSerpWorker } from './src/modules/ranking/standard/serpStandardWorker.js';
 import serpStandardRoutes from './src/modules/ranking/standard/serpStandardRoutes.js';

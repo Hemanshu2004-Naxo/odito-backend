@@ -41,7 +41,7 @@ import { EDITABLE_DRAFT_STATUSES } from '../constants/editableStatuses.js';
 import { RETRYABLE_ATTEMPT_STATUSES, PUBLISH_LOCK_STALE_MS } from '../constants/publishEnums.js';
 
 import GoogleConnection from '../../app_user/model/GoogleConnection.js';
-import googleAdsService from '../../../services/googleAdsService.js';
+import googleAdsService from '../../../services/google/ads/googleAdsService.js';
 
 import * as publishAttemptService from './publish/publishAttemptService.js';
 import { resolveTargeting, TargetingResolutionError } from './publish/targetingResolver.js';

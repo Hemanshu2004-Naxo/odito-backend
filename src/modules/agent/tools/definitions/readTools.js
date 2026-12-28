@@ -129,7 +129,7 @@ export const defaultReadDeps = Object.freeze({
     return GoogleConnection.findActiveConnection(userId, projectId, 'search_console');
   },
   async searchConsole() {
-    return import('../../../../services/searchConsoleService.js');
+    return import('../../../../services/google/search_console/searchConsoleService.js');
   },
   searchConsoleCache: Object.freeze({
     async get(projectId, key) {

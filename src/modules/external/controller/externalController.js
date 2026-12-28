@@ -5,7 +5,7 @@ import HomepageAuditVideoService from '../service/homepageAuditVideo.service.js'
 import { ensureHomepageAuditKeywords } from '../service/homepageAuditKeywords.service.js';
 import { discoverBusinessFromUrl } from '../service/businessDiscoveryService.js';
 import { randomUUID } from 'node:crypto';
-import { searchBusinesses, PlacesError, PLACES_ERROR } from '../../../services/googlePlacesService.js';
+import { searchBusinesses, PlacesError, PLACES_ERROR } from '../../../services/google/places/googlePlacesService.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 
 const externalService = new ExternalService();

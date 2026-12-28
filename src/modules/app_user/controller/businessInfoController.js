@@ -4,7 +4,7 @@ import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import { ValidationFailure } from '../../dataforseo-api/shared/targetDomain.js';
 import { isIndustryValue } from '../../../config/industries.js';
 import { syncTrackedLocation } from '../../keyword_research/service/trackedLocationSync.js';
-import { PLACES_ERROR, PlacesError, autocompletePlaces, getPlaceForLocation } from '../../../services/googlePlacesService.js';
+import { PLACES_ERROR, PlacesError, autocompletePlaces, getPlaceForLocation } from '../../../services/google/places/googlePlacesService.js';
 
 /**
  * Project Settings → Business Information. Runs AFTER auth + validateProjectAccess(): `req.project` is a project the user owns, and the

@@ -21,8 +21,8 @@ import { OAuth2Client } from 'google-auth-library';
 const { default: GoogleConnection } = await import('../model/GoogleConnection.js');
 const { default: BusinessProfileReview } = await import('../model/BusinessProfileReview.js');
 const { default: BusinessProfileMetadata } = await import('../model/BusinessProfileMetadata.js');
-const { fetchAllReviews } = await import('../../../services/businessProfileReviewService.js');
-const { reconcileReviewIds } = await import('../../../services/businessProfileReviewReconcile.js');
+const { fetchAllReviews } = await import('../../../services/google/business_profile/businessProfileReviewService.js');
+const { reconcileReviewIds } = await import('../../../services/google/business_profile/businessProfileReviewReconcile.js');
 
 const projectId = process.argv[2];
 if (!projectId || !mongoose.isValidObjectId(projectId)) {

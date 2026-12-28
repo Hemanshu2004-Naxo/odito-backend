@@ -2,7 +2,7 @@ import ProjectCompetitor from '../model/ProjectCompetitor.js';
 import CompetitorLocalUsage from '../model/CompetitorLocalUsage.js';
 import { normalizeDomainInput } from '../../dataforseo-api/shared/targetDomain.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
-import { PLACES_ERROR, PlacesError, searchBusinesses, searchPlacesAround } from '../../../services/googlePlacesService.js';
+import { PLACES_ERROR, PlacesError, searchBusinesses, searchPlacesAround } from '../../../services/google/places/googlePlacesService.js';
 import { DEFAULT_RADIUS_KM, RADII_KM, getLocalConfig } from '../config/localConfig.js';
 import { ALLOWED_TYPES, applyCorrection, classifyPlace, suggestCategories } from '../config/localCategories.js';
 import { distanceMeters } from './competitorIdentity.js';

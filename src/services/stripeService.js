@@ -12,7 +12,7 @@ import { LoggerUtil } from '../utils/LoggerUtil.js';
  * something actually tries to use Stripe (getStripeClient()/
  * createCheckoutSession()) without it configured — matching this
  * codebase's existing convention for feature-specific API keys (see
- * services/googlePlacesService.js) rather than crashing the entire server
+ * services/google/places/googlePlacesService.js) rather than crashing the entire server
  * at boot for a feature most of the app doesn't depend on yet.
  */
 

@@ -15,8 +15,8 @@ import {
   getAnalyticsRealtimeData,
   getAnalyticsActivityData,
   clearAnalyticsCacheForConnection
-} from '../../../services/analyticsService.js';
-import { NOT_SYNCED, REPORT_RANGES, readReport, saveReports } from '../../../services/googleSavedReports.js';
+} from '../../../services/google/analytics/analyticsService.js';
+import { NOT_SYNCED, REPORT_RANGES, readReport, saveReports } from '../../../services/google/shared/googleSavedReports.js';
 import { AnalyticsMapper } from '../mapper/analyticsMapper.js';
 
 // See searchConsoleController.js for the identical backfill/incremental

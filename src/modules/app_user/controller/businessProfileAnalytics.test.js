@@ -9,7 +9,7 @@ import GoogleConnection from '../model/GoogleConnection.js';
 import BusinessProfileReview from '../model/BusinessProfileReview.js';
 import BusinessProfileMetadata from '../model/BusinessProfileMetadata.js';
 import { getBusinessProfileReviewAnalyticsController } from './businessProfileController.js';
-import { clearTextInsightsCache } from '../../../services/businessProfileReviewTextInsightsService.js';
+import { clearTextInsightsCache } from '../../../services/google/business_profile/businessProfileReviewTextInsightsService.js';
 import User from '../../user/model/User.js';
 import BusinessProfileReviewSnapshot from '../model/BusinessProfileReviewSnapshot.js';
 

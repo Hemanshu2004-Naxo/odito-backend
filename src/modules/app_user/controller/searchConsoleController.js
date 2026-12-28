@@ -5,7 +5,7 @@ import SearchConsoleData from '../model/SearchConsoleData.js';
 import SearchConsoleTrend from '../model/SearchConsoleTrend.js';
 import SearchConsoleBreakdown from '../model/SearchConsoleBreakdown.js';
 import SeoProject from '../model/SeoProject.js';
-import { readReport, saveReports } from '../../../services/googleSavedReports.js';
+import { readReport, saveReports } from '../../../services/google/shared/googleSavedReports.js';
 import {
   getProjectSearchConsoleData,
   getProjectSearchConsoleTrends,
@@ -15,7 +15,7 @@ import {
   inspectSearchConsoleUrl,
   validateSearchConsoleSiteAccess,
   BREAKDOWN_DIMENSIONS
-} from '../../../services/searchConsoleService.js';
+} from '../../../services/google/search_console/searchConsoleService.js';
 
 // Initial sync pulls a larger historical window (bounded well within
 // Search Console's 16-month API ceiling and its 25,000-row-per-request

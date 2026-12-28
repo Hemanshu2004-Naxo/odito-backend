@@ -6,7 +6,7 @@ import SeoProject from '../../app_user/model/SeoProject.js';
 import GoogleConnection from '../../app_user/model/GoogleConnection.js';
 import HomepageAudit from '../../external/model/HomepageAudit.js';
 import { deleteProjectCascade } from '../../app_user/service/projectCascadeDeleteService.js';
-import { revokeGoogleToken } from '../../app_user/service/googleTokenRevocationService.js';
+import { revokeGoogleToken } from '../../../services/google/shared/googleTokenRevocationService.js';
 import { cancelSubscriptionImmediately } from '../../../services/stripeService.js';
 import { deleteOwnedAvatarFile } from './authService.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
