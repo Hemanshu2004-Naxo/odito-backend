@@ -5,7 +5,7 @@
  *
  * It never calls a propose or draft tool, so it creates no AgentChange and no ReviewReplyDraft and writes nothing to
  * WordPress or Google. It does make real READ requests: WordPress/Bridge (read_page_seo), Search Console Search
- * Analytics and ONE URL Inspection (read_index_status, which counts toward the per-project daily inspection cap and is
+ * Analytics, the live pages the breadcrumb and Organization previews look at, and ONE URL Inspection (read_index_status, which counts toward the per-project daily inspection cap and is
  * then cached 24 h), and it adds one agent_tool_calls record per call (the normal call log, kept 30 days).
  *
  * Printed per call: tool name, result code and result size in characters. Never the result content, tokens,
@@ -44,6 +44,12 @@ export function checkToolsCheckSafety(env = process.env) {
   return { ok: true, projectId, pageUrl };
 }
 
+/**
+ * Answers that are not a failure here. The author / schema tools only work inside a chat opened with "Fix with AI"; this script has no
+ * chat, so they must refuse with these codes before they plan, crawl or generate anything.
+ */
+export const EXPECTED_REFUSALS = Object.freeze(['NOT_AVAILABLE', 'LIMIT_REACHED', 'NOT_AN_AUTHOR_FIX_CHAT', 'NOT_A_SCHEMA_TYPE_CHAT']);
+
 /** The read-tool calls this script makes, in order. Only READ tools; a pageUrl-only call is skipped without a page URL. */
 export function readToolCalls(pageUrl) {
   const calls = [
@@ -53,6 +59,10 @@ export function readToolCalls(pageUrl) {
     { tool: 'list_datasets', input: { module: 'site_audit' } },
     { tool: 'query_dataset', input: { dataset: 'seo_issues', filters: [{ field: 'status', op: 'eq', value: 'open' }], limit: 5 } },
     { tool: 'summarize_dataset', input: { dataset: 'seo_issues', groupBy: ['severity'] } },
+    { tool: 'breadcrumb_fix_preview', input: {} },
+    { tool: 'organization_fix_preview', input: {} },
+    { tool: 'author_fix_schema_check', input: {} },
+    { tool: 'generate_service_schema', input: {} },
   ];
   if (pageUrl) {
     calls.push(
@@ -61,6 +71,8 @@ export function readToolCalls(pageUrl) {
       { tool: 'read_crawled_page', input: { pageUrl } },
       { tool: 'read_search_console', input: { pageUrl, days: 28, limit: 5 } },
       { tool: 'read_index_status', input: { pageUrl } },
+      { tool: 'author_fix_preview', input: { page_url: pageUrl } },
+      { tool: 'author_fix_status', input: { page_url: pageUrl } },
     );
   }
   return calls;
@@ -104,7 +116,7 @@ async function main() {
       if (!listed.has(tool)) { console.log(`${label.padEnd(28)} SKIPPED (not listed for this project)`); continue; }
       const started = Date.now();
       const result = await registry.runTool(ctx, tool, input);
-      if (result.isError && !['NOT_AVAILABLE', 'LIMIT_REACHED'].includes(result.code)) failed += 1;
+      if (result.isError && !EXPECTED_REFUSALS.includes(result.code)) failed += 1;
       console.log(`${label.padEnd(28)} ${result.code.padEnd(20)} ${String(result.content.length).padStart(6)} chars  ${Date.now() - started} ms`);
     }
     if (!pageUrl) console.log('page tools skipped: set AGENT_TOOLS_CHECK_PAGE_URL to include them');
