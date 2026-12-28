@@ -26,8 +26,8 @@ import { BaseValidator } from './BaseValidator.js';
 import { normalizeSchemaUrlValue, normalizeBreadcrumbEnableValue } from '../../tasks/service/valueNormalization.js';
 import {
   asArray, breadcrumbProblems, isAbsoluteHttpUrl, isArticleNode, isBreadcrumbNode, isOrganizationNode, resolveHttpUrl, typeSatisfies, typesOf,
-} from '../../schema-evidence/schemaGraph.js';
-import { checkSchemaAgainstEvidence } from '../../schema-evidence/schemaOutputGuard.js';
+} from '../../schema-evidence/shared/schemaGraph.js';
+import { checkSchemaAgainstEvidence } from '../../schema-evidence/checks/schemaOutputGuard.js';
 
 // Required top-level properties per @type
 const REQUIRED_PROPS_BY_TYPE = {

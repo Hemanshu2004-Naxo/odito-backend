@@ -10,10 +10,10 @@
 import mongoose from 'mongoose';
 import wordPressService from '../service/wordPressService.js';
 import { resolveWordPressResourceByUrl } from '../service/wordPressUrlResolver.js';
-import { getUserBreadcrumbEvidence } from '../../schema-evidence/breadcrumbEvidenceStore.js';
+import { getUserBreadcrumbEvidence } from '../../schema-evidence/breadcrumbs/breadcrumbEvidenceStore.js';
 import { checkBreadcrumbJsonLdMatches } from '../../recommendations/service/breadcrumbRecommendation.js';
-import { generateBreadcrumbListJsonLd, serializeJsonLdForScript } from '../../schema-evidence/breadcrumbHierarchy.js';
-import { pickDisplayUrl } from '../../schema-evidence/schemaGraph.js';
+import { generateBreadcrumbListJsonLd, serializeJsonLdForScript } from '../../schema-evidence/breadcrumbs/breadcrumbHierarchy.js';
+import { pickDisplayUrl } from '../../schema-evidence/shared/schemaGraph.js';
 import { inspectPagesBreadcrumbs } from '../../schema-evidence/breadcrumbs/breadcrumbDiscovery.js';
 import { verifyBreadcrumbRollout, verifyRenderedBreadcrumbPage } from '../../schema-evidence/breadcrumbs/breadcrumbVerification.js';
 import { BREADCRUMB_FIELD, BREADCRUMB_FIX_TYPE, planBreadcrumbFix } from './breadcrumbFixPlan.js';

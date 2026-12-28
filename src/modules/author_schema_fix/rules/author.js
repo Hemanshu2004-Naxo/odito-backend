@@ -12,7 +12,7 @@
  * The audit accepts C and E only when the VISIBLE author box is right (rules 2026-12-10.1), so the
  * opt-in author box is the recommended fix whenever the page has none.
  */
-import { asArray, nodeById, typesOf, isArticleNode } from '../../schema-evidence/schemaGraph.js';
+import { asArray, nodeById, typesOf, isArticleNode } from '../../schema-evidence/shared/schemaGraph.js';
 import {
   isArticlePage, classifyAuthorName, siteNamesOf, bioOk, personIdFor, personNodeFor, visibleAuthorBox,
   hasRealPhoto, normName, seoPluginOf, graphOf, SCHEMA_PLUGINS_V1, seoPluginLabelOf } from './factsHelpers.js';

@@ -15,7 +15,7 @@
  *     its source; the finding on every page that publishes it is resolved by that one change.
  */
 
-import { analyzeOrganizations, flattenJsonLd, hasType, resolveHttpUrl, typesOf } from '../schemaGraph.js';
+import { analyzeOrganizations, flattenJsonLd, hasType, resolveHttpUrl, typesOf } from '../shared/schemaGraph.js';
 import { evaluateProfileUrl, profileKey } from './profileUrl.js';
 
 const asList = (v) => (Array.isArray(v) ? v : v == null ? [] : [v]);

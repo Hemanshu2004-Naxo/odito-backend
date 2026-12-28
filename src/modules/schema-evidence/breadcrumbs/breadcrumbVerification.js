@@ -14,8 +14,8 @@
  * against (1)–(4). Nothing here marks any issue fixed; the crawler's verdict still comes from a later recrawl.
  */
 
-import { analyzeBreadcrumbs, flattenJsonLd, samePathIgnoringTrailingSlash } from '../schemaGraph.js';
-import { breadcrumbUrlKey } from '../breadcrumbHierarchy.js';
+import { analyzeBreadcrumbs, flattenJsonLd, samePathIgnoringTrailingSlash } from '../shared/schemaGraph.js';
+import { breadcrumbUrlKey } from './breadcrumbHierarchy.js';
 import { fetchRenderedHtml } from '../../external_integration/content/renderedHtml.js';
 import { jsonLdFromHtml } from '../sameAs/sameAsVerification.js';
 

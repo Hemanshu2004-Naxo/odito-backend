@@ -1,4 +1,4 @@
-import '../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
+import '../../../testing/testDbGuard.js'; // refuses odito_dev / remote MongoDB in tests (must stay first)
 import { describe, test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,7 +9,7 @@ import mongoose from 'mongoose';
 
 dotenv.config();
 
-import SchemaBreadcrumbEvidence from './model/SchemaBreadcrumbEvidence.js';
+import SchemaBreadcrumbEvidence from '../model/SchemaBreadcrumbEvidence.js';
 import { getUserBreadcrumbEvidence, markBreadcrumbEvidenceRegenerated, saveUserBreadcrumbEvidence } from './breadcrumbEvidenceStore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -92,7 +92,7 @@ describe('breadcrumbEvidenceStore', () => {
 
 describe('project deletion', () => {
   test('the collection is registered with the project cascade delete, so a deleted project leaves no evidence behind', () => {
-    const text = fs.readFileSync(path.join(__dirname, '../app_user/service/projectCascadeDeleteService.js'), 'utf8');
+    const text = fs.readFileSync(path.join(__dirname, '../../app_user/service/projectCascadeDeleteService.js'), 'utf8');
     assert.match(text, /collection:\s*'schema_breadcrumb_evidence',\s*field:\s*'projectId'/);
     assert.equal(SchemaBreadcrumbEvidence.collection.collectionName, 'schema_breadcrumb_evidence');
   });

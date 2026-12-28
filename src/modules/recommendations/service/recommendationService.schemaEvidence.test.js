@@ -14,7 +14,7 @@ import recommendationService from './recommendationService.js';
 import claudeService from './claudeService.js';
 import Recommendation from '../model/Recommendation.js';
 import promptBuilder from '../prompts/PromptBuilder.js';
-import { resetImageProbeCache } from '../../schema-evidence/imageVerificationClient.js';
+import { resetImageProbeCache } from '../../schema-evidence/evidence/imageVerificationClient.js';
 import {
   ABOUT_CANONICAL, ABOUT_CRAWL_KEY, HOME, INVENTED_LOGO, ORG_ID, ORIGIN, REAL_LOGO, aboutPageData, probe404, probeOk,
 } from '../../schema-evidence/__fixtures__/clinicSite.js';
@@ -209,7 +209,7 @@ describe('recommendationService — Organization schema from verified evidence (
 describe('canonical URL is what breadcrumb/entity markup uses, not the crawl key', () => {
   test('evidence for the about page publishes the canonical with its trailing slash', async (t) => {
     if (!mongoAvailable) return t.skip('local MongoDB not reachable');
-    const { collectSchemaEvidence } = await import('../../schema-evidence/schemaEvidenceService.js');
+    const { collectSchemaEvidence } = await import('../../schema-evidence/evidence/schemaEvidenceService.js');
     const pid = new mongoose.Types.ObjectId();
     projectIds.push(pid);
     await mongoose.connection.db.collection('seo_page_data').insertOne({ projectId: pid, ...aboutPageData() });

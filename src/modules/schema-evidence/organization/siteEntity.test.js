@@ -1,8 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeSiteEntity, collectSiteEntity } from './siteEntity.js';
-import { ORIGIN, ORG_ID } from './__fixtures__/clinicSite.js';
-import { ADDRESS, PLACE_ID, hospitalGraph, hospitalSitePages, page } from './__fixtures__/hospitalSite.js';
+import { ORIGIN, ORG_ID } from '../__fixtures__/clinicSite.js';
+import { ADDRESS, PLACE_ID, hospitalGraph, hospitalSitePages, page } from '../__fixtures__/hospitalSite.js';
 
 describe('analyzeSiteEntity — the business entity of the WHOLE site', () => {
   test('REGRESSION: `/?post_type=events` shares the homepage path but is NOT the homepage', () => {

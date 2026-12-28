@@ -14,8 +14,8 @@
  */
 
 import mongoose from 'mongoose';
-import { analyzeSiteEntity } from '../siteEntity.js';
-import { flattenJsonLd, hasType, hostOf } from '../schemaGraph.js';
+import { analyzeSiteEntity } from '../organization/siteEntity.js';
+import { flattenJsonLd, hasType, hostOf } from '../shared/schemaGraph.js';
 import { fetchRenderedHtml } from '../../external_integration/content/renderedHtml.js';
 import { isPubliclyReachableUrl } from '../../../utils/publicUrlCheck.js';
 import { extractPageProfiles } from './profileExtraction.js';

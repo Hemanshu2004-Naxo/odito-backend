@@ -5,7 +5,7 @@ import { appliesToVerification, verifySchemaFix } from './schemaVerification.js'
 import {
   ABOUT_CANONICAL, ABOUT_CRAWL_KEY, HOME, ORIGIN, REAL_LOGO,
   aboutPageData, graphWithOrganization, probe404, probeHtml200, probeOk, probeTimeout,
-} from './__fixtures__/clinicSite.js';
+} from '../__fixtures__/clinicSite.js';
 
 const T0 = new Date('2026-10-01T10:00:00Z');
 const AFTER = new Date('2026-10-02T10:00:00Z').toISOString();

@@ -22,7 +22,7 @@
  * Actions: generate | reuse | reference | needs_input
  */
 
-import { hasType, typeSatisfies, typesOf } from './schemaGraph.js';
+import { hasType, typeSatisfies, typesOf } from '../shared/schemaGraph.js';
 
 export const SCHEMA_INTENT_VERSION = 1;
 

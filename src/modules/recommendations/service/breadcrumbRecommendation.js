@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { RecommendationRefusedError } from './recommendationRefusal.js';
 import {
   generateBreadcrumbListJsonLd, serializeJsonLdForScript, breadcrumbUrlKey,
-} from '../../schema-evidence/breadcrumbHierarchy.js';
+} from '../../schema-evidence/breadcrumbs/breadcrumbHierarchy.js';
 
 /**
  * Deterministic recommendation for `breadcrumblist_schema` when the SITE OWNER supplied the hierarchy.

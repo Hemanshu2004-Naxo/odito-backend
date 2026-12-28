@@ -8,8 +8,8 @@ import { resolveFixCapabilities } from '../capabilities/fixCapabilities.js';
 import { deriveLifecycle } from '../service/lifecycleService.js';
 import { createApprovalService } from '../service/approvalService.js';
 import { InvestigationRunner } from '../service/investigationOrchestrator.js';
-import { validateConfirmedAddressInput } from '../../schema-evidence/organizationAddress.js';
-import { addressHashOf } from '../../schema-evidence/organizationAddressStore.js';
+import { validateConfirmedAddressInput } from '../../schema-evidence/organization/organizationAddress.js';
+import { addressHashOf } from '../../schema-evidence/organization/organizationAddressStore.js';
 import { SITE, PROJECT, ELIGIBLE, NOT_SUPPORTED, fakeFetcher, fakeLlm, makeDeps, goodAnswer, waitFor } from '../testSupport/testKit.js';
 
 const HOME = `${SITE}/`;

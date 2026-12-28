@@ -2,11 +2,11 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { buildSchemaEvidence, summarizeSchemaEvidence } from './schemaEvidence.js';
-import { sanitizeGeneratedSchema, applyGuardToSections } from './schemaOutputGuard.js';
+import { sanitizeGeneratedSchema, applyGuardToSections } from '../checks/schemaOutputGuard.js';
 import { renderSchemaEvidence } from './schemaEvidencePrompt.js';
-import { verifySchemaFix } from './schemaVerification.js';
-import { generateBreadcrumbListJsonLd, serializeJsonLdForScript } from './breadcrumbHierarchy.js';
-import { HOME, ORIGIN, graphWithOrganization, aboutPageData } from './__fixtures__/clinicSite.js';
+import { verifySchemaFix } from '../checks/schemaVerification.js';
+import { generateBreadcrumbListJsonLd, serializeJsonLdForScript } from '../breadcrumbs/breadcrumbHierarchy.js';
+import { HOME, ORIGIN, graphWithOrganization, aboutPageData } from '../__fixtures__/clinicSite.js';
 
 const BLOG_KEY = `${ORIGIN}/blog`;
 const BLOG_CANON = `${ORIGIN}/blog/`;

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import schemaValidator from './SchemaValidator.js';
 import validatorRegistry from './ValidatorRegistry.js';
 import { GROUP } from '../prompts/GroupRegistry.js';
-import { applyImageProbes, buildSchemaEvidence } from '../../schema-evidence/schemaEvidence.js';
+import { applyImageProbes, buildSchemaEvidence } from '../../schema-evidence/evidence/schemaEvidence.js';
 import { HOME, INVENTED_LOGO, ORG_ID, ORIGIN, REAL_LOGO, ABOUT_CANONICAL, ABOUT_CRAWL_KEY, aboutPageData, probe404, probeOk } from '../../schema-evidence/__fixtures__/clinicSite.js';
 
 const sections = (json, over = {}) => ({

@@ -14,11 +14,11 @@
  * SchemaValidator so a value that slipped through still fails validation.
  */
 
-import { serializeJsonLdForScript } from './breadcrumbHierarchy.js';
+import { serializeJsonLdForScript } from '../breadcrumbs/breadcrumbHierarchy.js';
 import {
   asArray, flattenJsonLd, isAbsoluteHttpUrl, isArticleNode, isBreadcrumbNode, isOrganizationNode,
   parseSchemaDate, resolveHttpUrl, sameSite, typeSatisfies, typesOf,
-} from './schemaGraph.js';
+} from '../shared/schemaGraph.js';
 
 const FACT_FIELDS = ['telephone', 'email', 'address', 'contactPoint', 'faxNumber', 'foundingDate', 'founder', 'founders', 'legalName',
   'numberOfEmployees', 'vatID', 'taxID', 'duns', 'leiCode', 'openingHours', 'openingHoursSpecification', 'geo', 'hasMap',

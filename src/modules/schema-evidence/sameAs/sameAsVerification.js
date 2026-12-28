@@ -14,7 +14,7 @@
  */
 
 import * as cheerio from 'cheerio';
-import { analyzeOrganizations, flattenJsonLd, typesOf } from '../schemaGraph.js';
+import { analyzeOrganizations, flattenJsonLd, typesOf } from '../shared/schemaGraph.js';
 import { profileKey } from './profileUrl.js';
 import { fetchRenderedHtml } from '../../external_integration/content/renderedHtml.js';
 

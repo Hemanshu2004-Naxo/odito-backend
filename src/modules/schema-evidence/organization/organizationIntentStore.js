@@ -7,7 +7,7 @@
 export async function loadIntendedOrganization(projectId, issueKey, pageUrl, { model } = {}) {
   if (!projectId || !issueKey || !pageUrl) return null;
   try {
-    const Model = model || (await import('../recommendations/model/Recommendation.js')).default;
+    const Model = model || (await import('../../recommendations/model/Recommendation.js')).default;
     const doc = await Model.findOne({ projectId, ruleId: issueKey, pageUrl, invalidatedAt: null })
       .sort({ updatedAt: -1 })
       .select({ 'sections.sourceAttribution': 1 })

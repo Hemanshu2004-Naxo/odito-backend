@@ -21,7 +21,7 @@
  * apply does not write it, so no later issue may rely on it (e.g. on the Person name the author-box
  * offer would add). Pure: no I/O.
  */
-import { typesOf, asArray, isArticleNode, nodeById } from '../schema-evidence/schemaGraph.js';
+import { typesOf, asArray, isArticleNode, nodeById } from '../schema-evidence/shared/schemaGraph.js';
 import { opProblems, manual, WRITE_OPS, EXECUTABLE_STATUSES } from './rules/operations.js';
 import { applyServiceOp, serviceTraceProblem } from './rules/serviceNode.js';
 import { classifyAuthorName, siteNamesOf, localToIso, referencedIds, signalsOf, bioOk } from './rules/factsHelpers.js';

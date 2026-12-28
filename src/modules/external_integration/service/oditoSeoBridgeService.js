@@ -1,7 +1,7 @@
 import wordPressService, { WordPressConnectionError } from './wordPressService.js';
 import { parseFaqPageJsonLd } from '../../tasks/service/faqSchema.js';
 import { parseAggregateRatingJsonLd } from '../../tasks/service/aggregateRatingSchema.js';
-import { wireAddress } from '../../schema-evidence/organizationAddress.js';
+import { wireAddress } from '../../schema-evidence/organization/organizationAddress.js';
 
 /**
  * OditoSeoBridgeService

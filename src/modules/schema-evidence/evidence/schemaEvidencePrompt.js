@@ -10,7 +10,7 @@
  * through wrapUntrusted() (utils/untrustedText.js). The value inside the wrapper keeps its JSON
  * quoting, so the model still sees exactly which string to reuse.
  */
-import { wrapUntrusted } from '../../utils/untrustedText.js';
+import { wrapUntrusted } from '../../../utils/untrustedText.js';
 
 const q = (v) => wrapUntrusted('schema_value', JSON.stringify(v), { maxChars: 400 });
 // Values ODITO decided itself (the schema intent's type/@id, the stable @id built from the verified homepage URL)

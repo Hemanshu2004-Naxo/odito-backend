@@ -14,16 +14,16 @@
  *                 pending; this is never reported as success OR as a failure
  */
 
-import { evidenceKindsFor, buildSchemaEvidence } from './schemaEvidence.js';
+import { evidenceKindsFor, buildSchemaEvidence } from '../evidence/schemaEvidence.js';
 import {
   analyzeBreadcrumbs, analyzeOrganizations, flattenJsonLd, isArticleNode, parseSchemaDate,
   resolveHttpUrl, samePathIgnoringTrailingSlash, sameSite, typeSatisfies,
-} from './schemaGraph.js';
-import { verifyImageUrls } from './imageVerificationClient.js';
-import { breadcrumbUrlKey } from './breadcrumbHierarchy.js';
-import { pageNeedsEntity } from './schemaIntent.js';
-import { ADDRESS_FIELDS, compareFields, formatAddress, normalizePostalAddress } from './organizationAddress.js';
-import { typesOf } from './schemaGraph.js';
+} from '../shared/schemaGraph.js';
+import { verifyImageUrls } from '../evidence/imageVerificationClient.js';
+import { breadcrumbUrlKey } from '../breadcrumbs/breadcrumbHierarchy.js';
+import { pageNeedsEntity } from '../evidence/schemaIntent.js';
+import { ADDRESS_FIELDS, compareFields, formatAddress, normalizePostalAddress } from '../organization/organizationAddress.js';
+import { typesOf } from '../shared/schemaGraph.js';
 
 /**
  * A fingerprint of WHICH structured-data entities a page carries (their @id and types, never their content), taken before a change

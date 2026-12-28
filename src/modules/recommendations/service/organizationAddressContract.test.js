@@ -5,9 +5,9 @@ import {
   ACTION_FOR_STATE, applyAddressToEntity, buildOrganizationAddressContract, diffJsonLines, looksLikePlaceholder, mergedEntityScript, validateAddressFixContract,
 } from './organizationAddressContract.js';
 import { buildOrganizationSections } from './organizationRecommendation.js';
-import { applyImageProbes, buildSchemaEvidence, summarizeSchemaEvidence } from '../../schema-evidence/schemaEvidence.js';
-import { sanitizeGeneratedSchema } from '../../schema-evidence/schemaOutputGuard.js';
-import { analyzeSiteEntity } from '../../schema-evidence/siteEntity.js';
+import { applyImageProbes, buildSchemaEvidence, summarizeSchemaEvidence } from '../../schema-evidence/evidence/schemaEvidence.js';
+import { sanitizeGeneratedSchema } from '../../schema-evidence/checks/schemaOutputGuard.js';
+import { analyzeSiteEntity } from '../../schema-evidence/organization/siteEntity.js';
 import {
   LOGO_URL, ORG_ID, ORIGIN, OTHER_ADDRESS, TEST_ADDRESS, TEST_ADDRESS_NODE, homePageDoc, organizationNode, pageDoc, probeOk, yoastGraph,
 } from '../../schema-evidence/__fixtures__/addressSite.js';

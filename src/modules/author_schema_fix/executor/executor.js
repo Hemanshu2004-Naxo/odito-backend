@@ -20,7 +20,7 @@ import { headingKey } from '../rules/headings.js';
 import WordPressFixRecord from '../../external_integration/model/WordPressFixRecord.js';
 import oditoSeoBridgeService from '../../external_integration/service/oditoSeoBridgeService.js';
 import { idempotencyKey, claimFixRecord, classifyWriteError } from '../../external_integration/ledger/fixLedger.js';
-import { typesOf, isArticleNode, nodeById } from '../../schema-evidence/schemaGraph.js';
+import { typesOf, isArticleNode, nodeById } from '../../schema-evidence/shared/schemaGraph.js';
 import AuthorPersonLedger from '../model/AuthorPersonLedger.js';
 import { unitsFor, inverseHeadingOps } from './units.js';
 import { decodeText } from '../rules/serviceNode.js';

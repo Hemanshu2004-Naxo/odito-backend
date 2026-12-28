@@ -6,7 +6,7 @@
 
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import SchemaOrganizationAddress from './model/SchemaOrganizationAddress.js';
+import SchemaOrganizationAddress from '../model/SchemaOrganizationAddress.js';
 import { ADDRESS_FIELDS } from './organizationAddress.js';
 
 const oid = (v) => (v instanceof mongoose.Types.ObjectId ? v : new mongoose.Types.ObjectId(String(v)));

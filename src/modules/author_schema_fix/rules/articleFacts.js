@@ -6,7 +6,7 @@
  *     and the SEO plugins print); a post_date_gmt that disagrees is reported, never trusted
  *   - the author is a reference to the author's Person @id (Rule C owns the Person itself)
  */
-import { asArray, parseSchemaDate, typesOf } from '../../schema-evidence/schemaGraph.js';
+import { asArray, parseSchemaDate, typesOf } from '../../schema-evidence/shared/schemaGraph.js';
 import { articleNodes, graphOf, isArticlePage, personIdFor, localToIso, gmtDriftMinutes, seoPluginOf, SCHEMA_PLUGINS_V1, seoPluginLabelOf } from './factsHelpers.js';
 import { manual } from './operations.js';
 

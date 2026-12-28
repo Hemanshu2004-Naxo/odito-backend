@@ -13,7 +13,7 @@
  */
 
 import * as cheerio from 'cheerio';
-import { analyzeBreadcrumbs, flattenJsonLd, resolveHttpUrl } from '../schemaGraph.js';
+import { analyzeBreadcrumbs, flattenJsonLd, resolveHttpUrl } from '../shared/schemaGraph.js';
 
 const clean = (v, max = 200) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
 

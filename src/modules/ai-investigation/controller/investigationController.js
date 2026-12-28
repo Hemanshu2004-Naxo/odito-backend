@@ -95,7 +95,7 @@ export function createInvestigationController({ runner, lifecycle, store, prepar
         const investigation = await store.findById(req.params.investigationId, project.id);
         if (!investigation) return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'Investigation not found.' });
         const resolver = resolveCapabilities || (await import('../capabilities/fixCapabilities.js')).resolveFixCapabilities;
-        const { getConfirmedAddress } = await import('../../schema-evidence/organizationAddressStore.js');
+        const { getConfirmedAddress } = await import('../../schema-evidence/organization/organizationAddressStore.js');
         const data = await prepare({ investigation, project, userId: req.userId || req.user?.id }, { resolveCapabilities: resolver, loadConfirmedAddress: (pid) => getConfirmedAddress(pid) });
         return res.status(200).json({ success: true, data });
       } catch (error) { return fail(res, error, 'Failed to prepare the fix'); }
@@ -116,8 +116,8 @@ export function createInvestigationController({ runner, lifecycle, store, prepar
         if (!inv) return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'Investigation not found.' });
         const analysis = (inv.result?.analyses || []).find((a) => a.data?.operation === 'address');
         if (!analysis) return res.status(422).json({ success: false, code: 'NOT_AN_ADDRESS_FINDING', message: 'This investigation is not about a missing Organization address.' });
-        const { validateConfirmedAddressInput, formatAddress } = await import('../../schema-evidence/organizationAddress.js');
-        const { saveConfirmedAddress, addressHashOf } = await import('../../schema-evidence/organizationAddressStore.js');
+        const { validateConfirmedAddressInput, formatAddress } = await import('../../schema-evidence/organization/organizationAddress.js');
+        const { saveConfirmedAddress, addressHashOf } = await import('../../schema-evidence/organization/organizationAddressStore.js');
         let validated;
         try { validated = validateConfirmedAddressInput(req.body?.address); }
         catch (e) { return res.status(422).json({ success: false, code: 'ADDRESS_INPUT_INVALID', field: e.field || null, message: e.message }); }

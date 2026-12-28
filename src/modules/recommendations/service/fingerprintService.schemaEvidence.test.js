@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import fingerprintService from './fingerprintService.js';
 import RecommendationContextBuilder from '../context/RecommendationContextBuilder.js';
-import { applyImageProbes, buildSchemaEvidence } from '../../schema-evidence/schemaEvidence.js';
+import { applyImageProbes, buildSchemaEvidence } from '../../schema-evidence/evidence/schemaEvidence.js';
 import { ABOUT_CRAWL_KEY, REAL_LOGO, aboutPageData, probe404, probeOk } from '../../schema-evidence/__fixtures__/clinicSite.js';
 
 const evidence = (probes) => applyImageProbes(buildSchemaEvidence({ issueId: 'organization_schema', pageUrl: ABOUT_CRAWL_KEY, pageData: aboutPageData(), headingsByTag: { h1: ['About'] }, pageType: 'about' }), probes);

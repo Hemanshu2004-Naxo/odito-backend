@@ -15,7 +15,7 @@ import Recommendation from '../model/Recommendation.js';
 import Task from '../../tasks/model/Task.js';
 import SchemaOrganizationAddress from '../../schema-evidence/model/SchemaOrganizationAddress.js';
 import claudeService from '../service/claudeService.js';
-import schemaEvidenceService from '../../schema-evidence/schemaEvidenceService.js';
+import schemaEvidenceService from '../../schema-evidence/evidence/schemaEvidenceService.js';
 import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
 import { confirmOrganizationAddress } from '../controller/recommendationController.js';
 

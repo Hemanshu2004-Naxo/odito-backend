@@ -1,14 +1,14 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { verifySchemaFix } from './schemaVerification.js';
+import { verifySchemaFix } from '../checks/schemaVerification.js';
 import { applyImageProbes, buildSchemaEvidence } from './schemaEvidence.js';
-import { analyzeSiteEntity } from './siteEntity.js';
-import { loadIntendedOrganization } from './organizationIntentStore.js';
-import { resolveObjective } from '../recommendations/context/ObjectiveStrategyMap.js';
-import promptBuilder from '../recommendations/prompts/PromptBuilder.js';
-import { HOME, ORG_ID, ORIGIN, REAL_LOGO, probeOk } from './__fixtures__/clinicSite.js';
-import { hospitalGraph, hospitalSitePages, page } from './__fixtures__/hospitalSite.js';
+import { analyzeSiteEntity } from '../organization/siteEntity.js';
+import { loadIntendedOrganization } from '../organization/organizationIntentStore.js';
+import { resolveObjective } from '../../recommendations/context/ObjectiveStrategyMap.js';
+import promptBuilder from '../../recommendations/prompts/PromptBuilder.js';
+import { HOME, ORG_ID, ORIGIN, REAL_LOGO, probeOk } from '../__fixtures__/clinicSite.js';
+import { hospitalGraph, hospitalSitePages, page } from '../__fixtures__/hospitalSite.js';
 
 const AFTER = new Date('2026-10-02T10:00:00Z').toISOString();
 const IMPL = new Date('2026-10-01T10:00:00Z');

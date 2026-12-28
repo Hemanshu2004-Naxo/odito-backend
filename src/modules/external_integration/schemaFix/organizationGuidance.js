@@ -6,7 +6,7 @@
  * (Rank Math SEO → Dashboard → Modules). The Person / Company switch and the details are in Rank Math SEO → Titles & Meta →
  * Local SEO. Yoast: Yoast SEO → Settings → Site representation; a postal address needs the paid Yoast Local SEO add-on.
  */
-import { entitySourceLabel } from '../../schema-evidence/organizationEntitiesClient.js';
+import { entitySourceLabel } from '../../schema-evidence/organization/organizationEntitiesClient.js';
 
 const RANK_MATH_STEPS = (needs) => [
   ...(needs.module ? ['In WordPress, open Rank Math SEO → Dashboard → Modules and switch on "Local SEO" (Rank Math only publishes an address while it is on).'] : []),

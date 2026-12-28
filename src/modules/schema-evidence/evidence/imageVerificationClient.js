@@ -15,8 +15,8 @@
  */
 
 import axios from 'axios';
-import { workerAuthHeaders } from '../../middleware/workerAuth.js';
-import { checkPublicWebsiteUrl } from '../../utils/publicWebsiteUrl.js';
+import { workerAuthHeaders } from '../../../middleware/workerAuth.js';
+import { checkPublicWebsiteUrl } from '../../../utils/publicWebsiteUrl.js';
 
 const MAX_PER_CALL = 6;
 const CONCLUSIVE_TTL_MS = 6 * 60 * 60 * 1000;

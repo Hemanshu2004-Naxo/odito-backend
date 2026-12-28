@@ -6,7 +6,7 @@ import { renderSchemaEvidence } from './schemaEvidencePrompt.js';
 import {
   ABOUT_CANONICAL, ABOUT_CRAWL_KEY, HOME, INVENTED_LOGO, ORG_ID, ORIGIN, REAL_LOGO,
   aboutPageData, graphWithOrganization, probe404, probeHtml200, probeOk, probeTimeout,
-} from './__fixtures__/clinicSite.js';
+} from '../__fixtures__/clinicSite.js';
 
 const build = (issueId, pageData = aboutPageData(), extra = {}) => buildSchemaEvidence({ issueId, pageUrl: pageData.url, pageData, headingsByTag: { h1: ['About Us'] }, pageType: 'about', ...extra });
 

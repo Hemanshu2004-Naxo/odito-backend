@@ -10,9 +10,9 @@ import { claudeInvestigationLlm } from '../llm/investigationLlm.js';
 import { resolveFixCapabilities } from '../capabilities/fixCapabilities.js';
 import { createMongoStore } from './investigationStore.js';
 import { createInvestigationRenderer } from '../render/investigationRenderer.js';
-import { collectSiteEntity } from '../../schema-evidence/siteEntity.js';
-import { loadBusinessProfileFacts } from '../../schema-evidence/businessProfileFacts.js';
-import { loadAddressSources } from '../../schema-evidence/organizationAddressStore.js';
+import { collectSiteEntity } from '../../schema-evidence/organization/siteEntity.js';
+import { loadBusinessProfileFacts } from '../../schema-evidence/organization/businessProfileFacts.js';
+import { loadAddressSources } from '../../schema-evidence/organization/organizationAddressStore.js';
 
 const toOid = (id) => { try { return new mongoose.Types.ObjectId(String(id)); } catch { return null; } };
 const clip = (value, max) => { const s = JSON.stringify(value ?? null); return s.length > max ? { truncated: true, preview: s.slice(0, max) } : value; };

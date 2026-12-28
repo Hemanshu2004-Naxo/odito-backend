@@ -21,8 +21,8 @@
  * into something the page did not say.
  */
 
-import { sameSite, samePathIgnoringTrailingSlash, stripTrackingParams } from '../schemaGraph.js';
-import { breadcrumbUrlKey } from '../breadcrumbHierarchy.js';
+import { sameSite, samePathIgnoringTrailingSlash, stripTrackingParams } from '../shared/schemaGraph.js';
+import { breadcrumbUrlKey } from './breadcrumbHierarchy.js';
 
 export const TRAIL_STATUS = Object.freeze({ ALREADY_VALID: 'already_valid', VERIFIED: 'verified', SUGGESTED: 'suggested', INCOMPLETE: 'incomplete', NOT_FOUND: 'not_found' });
 const RANK = { already_valid: 0, verified: 1, suggested: 2, incomplete: 3, not_found: 4 };

@@ -2,7 +2,7 @@
  * organizationAddressContract — the typed, validated recommendation for ONE finding: "this Organization entity has no
  * (complete) `address`".
  *
- * It is built only from the evidence (schema-evidence/organizationAddress.js assessment + the page's own entity), never from
+ * It is built only from the evidence (schema-evidence/organization/organizationAddress.js assessment + the page's own entity), never from
  * model text, and it is validated before it is offered. Three separate operations stay separate:
  *   analysis        what is missing, and the proof (entity JSON-LD, detector-equivalent test)      -> `currentState`, `evidence`
  *   recommendation  the exact property to add and where the value came from                        -> `proposal`, `diff`, `state`
@@ -17,8 +17,8 @@
  *   needs_review        "Review Changes"   the entity is ambiguous, or the proposal failed validation
  */
 
-import { ADDRESS_FIELDS, REQUIRED_FOR_PUBLISH, TRUST, comparable, isTrusted, normalizePostalAddress, summarizeAddressAssessment } from '../../schema-evidence/organizationAddress.js';
-import { serializeJsonLdForScript } from '../../schema-evidence/breadcrumbHierarchy.js';
+import { ADDRESS_FIELDS, REQUIRED_FOR_PUBLISH, TRUST, comparable, isTrusted, normalizePostalAddress, summarizeAddressAssessment } from '../../schema-evidence/organization/organizationAddress.js';
+import { serializeJsonLdForScript } from '../../schema-evidence/breadcrumbs/breadcrumbHierarchy.js';
 
 export const ADDRESS_CONTRACT_VERSION = 1;
 export const ADDRESS_FIX_KIND = 'organization_address';

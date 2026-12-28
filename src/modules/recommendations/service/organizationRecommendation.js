@@ -1,13 +1,13 @@
 import crypto from 'crypto';
 import { RecommendationRefusedError } from './recommendationRefusal.js';
-import { serializeJsonLdForScript } from '../../schema-evidence/breadcrumbHierarchy.js';
-import { buildOrganizationJsonLd } from '../../schema-evidence/organizationMarkup.js';
-import { ADDRESS_FIELDS, SOURCE_LABEL as ADDRESS_SOURCE_LABEL, formatAddress } from '../../schema-evidence/organizationAddress.js';
+import { serializeJsonLdForScript } from '../../schema-evidence/breadcrumbs/breadcrumbHierarchy.js';
+import { buildOrganizationJsonLd } from '../../schema-evidence/organization/organizationMarkup.js';
+import { ADDRESS_FIELDS, SOURCE_LABEL as ADDRESS_SOURCE_LABEL, formatAddress } from '../../schema-evidence/organization/organizationAddress.js';
 import { buildOrganizationAddressContract, mergedEntityScript } from './organizationAddressContract.js';
 
 /**
  * Deterministic recommendation for `organization_schema` / `primary_organization_schema`, driven by the SCHEMA INTENT
- * (schema-evidence/schemaIntent.js) that ODITO resolved from verified evidence.
+ * (schema-evidence/evidence/schemaIntent.js) that ODITO resolved from verified evidence.
  *
  * Why deterministic: the right output is fully determined by the intent (which type, reuse of which @id, which facts)
  * and the verified facts. A model adds nothing the evidence does not already say, and every time one was asked it was a

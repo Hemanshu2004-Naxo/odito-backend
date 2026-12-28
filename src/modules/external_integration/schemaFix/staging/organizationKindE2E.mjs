@@ -27,7 +27,7 @@ import AgentChange from '../../../agent/model/AgentChange.js';
 import { createChangeService } from '../../../agent/service/changeService.js';
 import { createOrganizationSchemaWriter } from '../../../agent/tools/writers/organizationSchemaWriter.js';
 import { planOrganizationFix } from '../organizationFixPlan.js';
-import { addressToWire } from '../../../schema-evidence/organizationAddress.js';
+import { addressToWire } from '../../../schema-evidence/organization/organizationAddress.js';
 import oditoSeoBridgeService from '../../service/oditoSeoBridgeService.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));

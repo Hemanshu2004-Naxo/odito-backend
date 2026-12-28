@@ -14,10 +14,10 @@
  */
 
 import mongoose from 'mongoose';
-import { analyzeBreadcrumbs, flattenJsonLd, pickDisplayUrl, samePathIgnoringTrailingSlash } from '../schemaGraph.js';
+import { analyzeBreadcrumbs, flattenJsonLd, pickDisplayUrl, samePathIgnoringTrailingSlash } from '../shared/schemaGraph.js';
 import { fetchRenderedHtml } from '../../external_integration/content/renderedHtml.js';
 import { isPubliclyReachableUrl } from '../../../utils/publicUrlCheck.js';
-import { getUserBreadcrumbEvidence } from '../breadcrumbEvidenceStore.js';
+import { getUserBreadcrumbEvidence } from './breadcrumbEvidenceStore.js';
 import { extractBreadcrumbFacts } from './breadcrumbExtraction.js';
 import { classifyBreadcrumbPage, titleWithoutSite, TRAIL_STATUS } from './breadcrumbTrails.js';
 

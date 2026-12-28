@@ -12,8 +12,8 @@ import {
 import WordPressFixRecord from '../model/WordPressFixRecord.js';
 import { WordPressConnectionError } from '../service/wordPressService.js';
 import Recommendation from '../../recommendations/model/Recommendation.js';
-import { applyImageProbes, buildSchemaEvidence } from '../../schema-evidence/schemaEvidence.js';
-import { analyzeSiteEntity } from '../../schema-evidence/siteEntity.js';
+import { applyImageProbes, buildSchemaEvidence } from '../../schema-evidence/evidence/schemaEvidence.js';
+import { analyzeSiteEntity } from '../../schema-evidence/organization/siteEntity.js';
 import { HOME, ORIGIN, REAL_LOGO, probeOk } from '../../schema-evidence/__fixtures__/clinicSite.js';
 import { hospitalSitePages, page } from '../../schema-evidence/__fixtures__/hospitalSite.js';
 

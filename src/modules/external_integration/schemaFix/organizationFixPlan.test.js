@@ -1,9 +1,9 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planOrganizationFix } from './organizationFixPlan.js';
-import { applyImageProbes, buildSchemaEvidence } from '../../schema-evidence/schemaEvidence.js';
-import { analyzeSiteEntity } from '../../schema-evidence/siteEntity.js';
-import { normalizeBusinessProfile } from '../../schema-evidence/businessProfileFacts.js';
+import { applyImageProbes, buildSchemaEvidence } from '../../schema-evidence/evidence/schemaEvidence.js';
+import { analyzeSiteEntity } from '../../schema-evidence/organization/siteEntity.js';
+import { normalizeBusinessProfile } from '../../schema-evidence/organization/businessProfileFacts.js';
 import { HOME, ORG_ID, ORIGIN, REAL_LOGO, probeOk } from '../../schema-evidence/__fixtures__/clinicSite.js';
 import { hospitalSitePages, page } from '../../schema-evidence/__fixtures__/hospitalSite.js';
 

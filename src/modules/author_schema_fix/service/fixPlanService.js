@@ -35,7 +35,7 @@ import { runEngine } from '../rules/engine.js';
 import { createJudgments } from '../rules/judgments.js';
 import { WRITE_OPS, EXECUTABLE_STATUSES } from '../rules/operations.js';
 import { validatePlan, applySchemaOps } from '../validator.js';
-import { isArticleNode, nodeById } from '../../schema-evidence/schemaGraph.js';
+import { isArticleNode, nodeById } from '../../schema-evidence/shared/schemaGraph.js';
 import { executeIssue, verifyUnits, verifyRollback, rollbackIssue, FIX_TYPE } from '../executor/executor.js';
 import { crawlPageFresh, readStoredAudit, readCrawledPage, PageCrawlError } from './pageCrawl.js';
 import oditoSeoBridgeService from '../../external_integration/service/oditoSeoBridgeService.js';

@@ -12,7 +12,7 @@
  */
 
 import * as cheerio from 'cheerio';
-import { flattenJsonLd, hasType, typesOf } from '../schemaGraph.js';
+import { flattenJsonLd, hasType, typesOf } from '../shared/schemaGraph.js';
 
 const HEADER = 'header, [role="banner"], .et-l--header, #main-header, #top-header, .site-header, [class*="_tb_header"]';
 const FOOTER = 'footer, [role="contentinfo"], .et-l--footer, #main-footer, .site-footer, [class*="_tb_footer"]';

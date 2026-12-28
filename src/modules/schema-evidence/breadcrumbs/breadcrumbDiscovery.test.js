@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { extractBreadcrumbFacts } from './breadcrumbExtraction.js';
 import { classifyBreadcrumbPage, labelsMatch, titleWithoutSite } from './breadcrumbTrails.js';
 import { discoverBreadcrumbs, inspectPagesBreadcrumbs, parentCandidates, clearBreadcrumbDiscoveryCache } from './breadcrumbDiscovery.js';
-import { analyzeBreadcrumbs, flattenJsonLd } from '../schemaGraph.js';
+import { analyzeBreadcrumbs, flattenJsonLd } from '../shared/schemaGraph.js';
 
 const ROOT = 'https://www.acme.test/';
 const PAGE = 'https://www.acme.test/local-seo/';

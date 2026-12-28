@@ -14,8 +14,8 @@
  */
 
 import crypto from 'crypto';
-import { checkPublicWebsiteUrl } from '../../utils/publicWebsiteUrl.js';
-import { sameSite } from './schemaGraph.js';
+import { checkPublicWebsiteUrl } from '../../../utils/publicWebsiteUrl.js';
+import { sameSite } from '../shared/schemaGraph.js';
 
 export const BREADCRUMB_LIMITS = Object.freeze({
   minItems: 2,

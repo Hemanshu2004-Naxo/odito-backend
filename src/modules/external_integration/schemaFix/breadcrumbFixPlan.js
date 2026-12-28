@@ -15,7 +15,7 @@
  */
 
 import crypto from 'crypto';
-import { breadcrumbUrlKey } from '../../schema-evidence/breadcrumbHierarchy.js';
+import { breadcrumbUrlKey } from '../../schema-evidence/breadcrumbs/breadcrumbHierarchy.js';
 
 export const BREADCRUMB_FIX_TYPE = 'breadcrumb_setting';
 export const BREADCRUMB_ISSUE_KEY = 'breadcrumblist_schema';

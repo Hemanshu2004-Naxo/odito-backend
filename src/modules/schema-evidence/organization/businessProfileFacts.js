@@ -9,7 +9,7 @@
  * unverified and never used for a value.
  */
 
-import { hostOf } from './schemaGraph.js';
+import { hostOf } from '../shared/schemaGraph.js';
 
 // GBP primary-category label (lower-cased) -> schema.org type. A deliberately small, vetted table: an unlisted
 // category maps to nothing, which means "LocalBusiness" at most, never a guessed specific type.
@@ -90,7 +90,7 @@ export function normalizeBusinessProfile(meta, { siteUrl } = {}) {
 /** Loads and normalises the project's GBP metadata. Never throws; any failure means "no profile". */
 export async function loadBusinessProfileFacts(projectId, siteUrl, { model } = {}) {
   try {
-    const Model = model || (await import('../app_user/model/BusinessProfileMetadata.js')).default;
+    const Model = model || (await import('../../app_user/model/BusinessProfileMetadata.js')).default;
     const meta = await Model.findOne({ project_id: projectId }).lean();
     return normalizeBusinessProfile(meta, { siteUrl });
   } catch (err) {

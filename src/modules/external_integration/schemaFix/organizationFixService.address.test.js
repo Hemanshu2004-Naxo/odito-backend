@@ -12,10 +12,10 @@ import {
 import WordPressFixRecord from '../model/WordPressFixRecord.js';
 import { WordPressConnectionError } from '../service/wordPressService.js';
 import Recommendation from '../../recommendations/model/Recommendation.js';
-import { applyImageProbes, buildSchemaEvidence } from '../../schema-evidence/schemaEvidence.js';
-import { analyzeSiteEntity } from '../../schema-evidence/siteEntity.js';
-import { verifySchemaFix } from '../../schema-evidence/schemaVerification.js';
-import { addressToWire, wireAddress } from '../../schema-evidence/organizationAddress.js';
+import { applyImageProbes, buildSchemaEvidence } from '../../schema-evidence/evidence/schemaEvidence.js';
+import { analyzeSiteEntity } from '../../schema-evidence/organization/siteEntity.js';
+import { verifySchemaFix } from '../../schema-evidence/checks/schemaVerification.js';
+import { addressToWire, wireAddress } from '../../schema-evidence/organization/organizationAddress.js';
 import {
   LOGO_URL, ORG_ID, ORIGIN, OTHER_ADDRESS, TEST_ADDRESS, TEST_ADDRESS_NODE, homePageDoc, probeOk, yoastGraph,
 } from '../../schema-evidence/__fixtures__/addressSite.js';

@@ -14,7 +14,7 @@
 import mongoose from 'mongoose';
 import {
   addressOf, analyzeOrganizations, flattenJsonLd, hasType, isPhysicalLocationNode, nodeById, resolveHttpUrl, typesOf,
-} from './schemaGraph.js';
+} from '../shared/schemaGraph.js';
 
 const MAX_PAGES = 400;
 

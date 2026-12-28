@@ -5,11 +5,11 @@ import { normalizeTextValue, canonicalValuesMatch, parseRobotsDirectives, robots
 import { extractAggregateRatings, flattenSchemaNodes, ratingsEqual } from './aggregateRatingSchema.js';
 import { sameAsComparisonKey } from './socialProfileUrls.js';
 import { extractFaqPairsFromStructuredData, faqPairsMatch, faqPairsAreSubset, findFaqPageSchemas, sanitizeFaqPairs } from './faqSchema.js';
-import { appliesToVerification as schemaInspectionApplies, verifySchemaFix } from '../../schema-evidence/schemaVerification.js';
-import { getUserBreadcrumbEvidence } from '../../schema-evidence/breadcrumbEvidenceStore.js';
-import { loadIntendedOrganization } from '../../schema-evidence/organizationIntentStore.js';
+import { appliesToVerification as schemaInspectionApplies, verifySchemaFix } from '../../schema-evidence/checks/schemaVerification.js';
+import { getUserBreadcrumbEvidence } from '../../schema-evidence/breadcrumbs/breadcrumbEvidenceStore.js';
+import { loadIntendedOrganization } from '../../schema-evidence/organization/organizationIntentStore.js';
 import { matchRenderedImages } from '../../external_integration/mediaFix/imageIdentity.js';
-import { collectSiteEntity } from '../../schema-evidence/siteEntity.js';
+import { collectSiteEntity } from '../../schema-evidence/organization/siteEntity.js';
 
 // Issue types for which the crawler can WITHDRAW a finding as not applicable (status 'excluded') — see
 // python_workers/.../rules/issue_reclassification.py. A withdrawn finding is not a fix.

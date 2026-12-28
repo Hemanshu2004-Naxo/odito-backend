@@ -10,13 +10,13 @@
  * cannot prove.
  */
 
-import pageDataExtractor from '../issue-context/extractors/PageDataExtractor.js';
+import pageDataExtractor from '../../issue-context/extractors/PageDataExtractor.js';
 import { applyImageProbes, buildSchemaEvidence, evidenceKindsFor, imageUrlsToVerify } from './schemaEvidence.js';
 import { verifyImageUrls } from './imageVerificationClient.js';
-import { getUserBreadcrumbEvidence } from './breadcrumbEvidenceStore.js';
-import { collectSiteEntity } from './siteEntity.js';
-import { loadBusinessProfileFacts } from './businessProfileFacts.js';
-import { loadAddressSources } from './organizationAddressStore.js';
+import { getUserBreadcrumbEvidence } from '../breadcrumbs/breadcrumbEvidenceStore.js';
+import { collectSiteEntity } from '../organization/siteEntity.js';
+import { loadBusinessProfileFacts } from '../organization/businessProfileFacts.js';
+import { loadAddressSources } from '../organization/organizationAddressStore.js';
 
 export function appliesTo(issueId) {
   return evidenceKindsFor(issueId).length > 0;

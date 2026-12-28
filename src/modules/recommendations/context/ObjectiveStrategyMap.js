@@ -49,7 +49,7 @@ export function resolveObjective(issueId, normalizedCurrentState, normalizedExpe
 
 // ── Organization / LocalBusiness objective ───────────────────────────────────
 // The target schema type is NOT a constant: it comes from the schema intent that ODITO resolved from verified
-// evidence (see schema-evidence/schemaIntent.js). Without an intent (no crawl data) the original wording is kept.
+// evidence (see schema-evidence/evidence/schemaIntent.js). Without an intent (no crawl data) the original wording is kept.
 
 const _ORG_FACT_RULES = 'plus ONLY the logo, contact details and profiles listed as VERIFIED in the evidence (omit everything else)';
 const _ORG_PRESERVE = 'reuse the existing organization @id and properties; never invent a logo URL, phone number, address or social profile';

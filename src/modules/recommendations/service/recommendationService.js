@@ -10,10 +10,10 @@ import RecommendationContextBuilder from '../context/RecommendationContextBuilde
 import ValidatorRegistry     from '../validators/ValidatorRegistry.js';
 import ConfidenceCalculator  from '../normalizers/ConfidenceCalculator.js';
 import IssueContextEngine    from '../../issue-context/service/IssueContextEngine.js';
-import schemaEvidenceService from '../../schema-evidence/schemaEvidenceService.js';
-import { applyGuardToSections } from '../../schema-evidence/schemaOutputGuard.js';
-import { summarizeSchemaEvidence } from '../../schema-evidence/schemaEvidence.js';
-import { markBreadcrumbEvidenceRegenerated } from '../../schema-evidence/breadcrumbEvidenceStore.js';
+import schemaEvidenceService from '../../schema-evidence/evidence/schemaEvidenceService.js';
+import { applyGuardToSections } from '../../schema-evidence/checks/schemaOutputGuard.js';
+import { summarizeSchemaEvidence } from '../../schema-evidence/evidence/schemaEvidence.js';
+import { markBreadcrumbEvidenceRegenerated } from '../../schema-evidence/breadcrumbs/breadcrumbEvidenceStore.js';
 import schemaValidator from '../validators/SchemaValidator.js';
 import {
   BreadcrumbRecommendationError,

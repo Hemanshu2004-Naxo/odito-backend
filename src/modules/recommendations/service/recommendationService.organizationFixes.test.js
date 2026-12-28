@@ -15,9 +15,9 @@ import claudeService from './claudeService.js';
 import Recommendation from '../model/Recommendation.js';
 import validatorRegistry from '../validators/ValidatorRegistry.js';
 import { GROUP } from '../prompts/GroupRegistry.js';
-import { sanitizeGeneratedSchema } from '../../schema-evidence/schemaOutputGuard.js';
-import { applyImageProbes, buildSchemaEvidence } from '../../schema-evidence/schemaEvidence.js';
-import { resetImageProbeCache } from '../../schema-evidence/imageVerificationClient.js';
+import { sanitizeGeneratedSchema } from '../../schema-evidence/checks/schemaOutputGuard.js';
+import { applyImageProbes, buildSchemaEvidence } from '../../schema-evidence/evidence/schemaEvidence.js';
+import { resetImageProbeCache } from '../../schema-evidence/evidence/imageVerificationClient.js';
 import { ABOUT_CRAWL_KEY, HOME, ORIGIN, aboutPageData, graphWithOrganization } from '../../schema-evidence/__fixtures__/clinicSite.js';
 
 /**

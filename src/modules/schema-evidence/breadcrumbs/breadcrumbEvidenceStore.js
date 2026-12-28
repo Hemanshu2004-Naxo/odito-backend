@@ -4,7 +4,7 @@
  */
 
 import mongoose from 'mongoose';
-import SchemaBreadcrumbEvidence from './model/SchemaBreadcrumbEvidence.js';
+import SchemaBreadcrumbEvidence from '../model/SchemaBreadcrumbEvidence.js';
 import { breadcrumbEvidenceHash } from './breadcrumbHierarchy.js';
 
 const oid = (v) => (v instanceof mongoose.Types.ObjectId ? v : new mongoose.Types.ObjectId(String(v)));

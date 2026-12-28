@@ -35,16 +35,16 @@ import {
   classifyWriteError, findInFlightRecord, isAbandoned, isResumable,
 } from '../ledger/fixLedger.js';
 import { pageBelongsToSite } from '../ledger/siteScope.js';
-import { analyzeOrganizations, flattenJsonLd } from '../../schema-evidence/schemaGraph.js';
-import schemaEvidenceService from '../../schema-evidence/schemaEvidenceService.js';
-import { summarizeSchemaEvidence } from '../../schema-evidence/schemaEvidence.js';
-import { buildOrganizationJsonLd } from '../../schema-evidence/organizationMarkup.js';
-import { checkSchemaAgainstEvidence } from '../../schema-evidence/schemaOutputGuard.js';
-import { verifySchemaFix, structuredDataInventory } from '../../schema-evidence/schemaVerification.js';
-import { addressFromWire, addressToWire, formatAddress } from '../../schema-evidence/organizationAddress.js';
-import { collectSiteEntity } from '../../schema-evidence/siteEntity.js';
+import { analyzeOrganizations, flattenJsonLd } from '../../schema-evidence/shared/schemaGraph.js';
+import schemaEvidenceService from '../../schema-evidence/evidence/schemaEvidenceService.js';
+import { summarizeSchemaEvidence } from '../../schema-evidence/evidence/schemaEvidence.js';
+import { buildOrganizationJsonLd } from '../../schema-evidence/organization/organizationMarkup.js';
+import { checkSchemaAgainstEvidence } from '../../schema-evidence/checks/schemaOutputGuard.js';
+import { verifySchemaFix, structuredDataInventory } from '../../schema-evidence/checks/schemaVerification.js';
+import { addressFromWire, addressToWire, formatAddress } from '../../schema-evidence/organization/organizationAddress.js';
+import { collectSiteEntity } from '../../schema-evidence/organization/siteEntity.js';
 import { planOrganizationFix, ORGANIZATION_FIX_TYPE } from './organizationFixPlan.js';
-import { detectOrganizationEntities } from '../../schema-evidence/organizationEntitiesClient.js';
+import { detectOrganizationEntities } from '../../schema-evidence/organization/organizationEntitiesClient.js';
 import { SAMEAS_FIX_TYPE, SAMEAS_ISSUE_KEY, SAMEAS_TASK_FIELD } from './sameAsFixPlan.js';
 import * as sameAsAdapter from './sameAsFixAdapter.js';
 import { BREADCRUMB_FIX_TYPE, BREADCRUMB_ISSUE_KEY } from './breadcrumbFixPlan.js';

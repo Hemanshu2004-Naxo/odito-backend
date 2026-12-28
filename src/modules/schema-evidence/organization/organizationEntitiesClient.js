@@ -8,8 +8,8 @@
  * odito | other (theme / code snippet / another plugin) | microdata.
  */
 import axios from 'axios';
-import { workerAuthHeaders } from '../../middleware/workerAuth.js';
-import { checkPublicWebsiteUrl } from '../../utils/publicWebsiteUrl.js';
+import { workerAuthHeaders } from '../../../middleware/workerAuth.js';
+import { checkPublicWebsiteUrl } from '../../../utils/publicWebsiteUrl.js';
 
 const REQUEST_TIMEOUT_MS = 120_000; // up to 6 pages at ~20 s each on the worker
 

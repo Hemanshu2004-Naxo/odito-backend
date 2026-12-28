@@ -2,9 +2,9 @@
  * organizationAddressAnalyzer — "the Organization entity has no (complete) address".
  *
  * Reuses Odito's EXISTING address machinery instead of letting a model draft markup:
- *   schema-evidence/organizationAddress.js   candidates with provenance + trust, assessment, conflict handling
+ *   schema-evidence/organization/organizationAddress.js   candidates with provenance + trust, assessment, conflict handling
  *   recommendations/service/organizationAddressContract.js   the validated, minimal change contract (placeholders, traceability, no other property touched)
- *   schema-evidence/organizationAddressStore.js   the address the USER confirmed (a user assertion, never an external verification)
+ *   schema-evidence/organization/organizationAddressStore.js   the address the USER confirmed (a user assertion, never an external verification)
  *
  * What it produces is a server-derived analysis plus a SERVER-OWNED proposal:
  *   - address unknown / unconfirmed / conflicting  -> NO publishable payload; a structured explanation of what is missing and why it blocks
@@ -18,13 +18,13 @@
  */
 
 import { EVIDENCE_STATUS } from '../evidence/evidenceLedger.js';
-import { buildSchemaEvidence, evidenceKindsFor } from '../../schema-evidence/schemaEvidence.js';
+import { buildSchemaEvidence, evidenceKindsFor } from '../../schema-evidence/evidence/schemaEvidence.js';
 import { buildOrganizationAddressContract } from '../../recommendations/service/organizationAddressContract.js';
-import { REQUIRED_FOR_PUBLISH, ADDRESS_FIELDS, isTrusted, formatAddress, TRUST, normalizePostalAddress } from '../../schema-evidence/organizationAddress.js';
-import { addressHashOf } from '../../schema-evidence/organizationAddressStore.js';
-import { analyzeOrganizations, flattenJsonLd } from '../../schema-evidence/schemaGraph.js';
+import { REQUIRED_FOR_PUBLISH, ADDRESS_FIELDS, isTrusted, formatAddress, TRUST, normalizePostalAddress } from '../../schema-evidence/organization/organizationAddress.js';
+import { addressHashOf } from '../../schema-evidence/organization/organizationAddressStore.js';
+import { analyzeOrganizations, flattenJsonLd } from '../../schema-evidence/shared/schemaGraph.js';
 import { looksLikePlaceholder } from '../../recommendations/service/organizationAddressContract.js';
-import { looksLikeAddressPlaceholder } from '../../schema-evidence/organizationAddress.js';
+import { looksLikeAddressPlaceholder } from '../../schema-evidence/organization/organizationAddress.js';
 
 const TRUST_LABEL = {
   [TRUST.USER_CONFIRMED]: 'Confirmed by you (a user assertion — not independently verified)',

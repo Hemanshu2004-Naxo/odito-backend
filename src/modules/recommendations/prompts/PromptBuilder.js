@@ -36,7 +36,7 @@
  */
 
 import { resolveGroup, resolveMaxTokens, GROUP } from './GroupRegistry.js';
-import { renderSchemaEvidence } from '../../schema-evidence/schemaEvidencePrompt.js';
+import { renderSchemaEvidence } from '../../schema-evidence/evidence/schemaEvidencePrompt.js';
 import { PROMPT_MODE } from '../context/RecommendationContextSchema.js';
 import { altImagesFromContext } from '../service/imageAltProposals.js';
 import { wrapUntrusted } from '../../../utils/untrustedText.js';

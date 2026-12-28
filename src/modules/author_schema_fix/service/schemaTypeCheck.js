@@ -26,7 +26,7 @@ import { pasteSchemaOf, pasteStepsOf, previewCodeOf } from '../rules/pasteSchema
 import { opProblems } from '../rules/operations.js';
 import { applySchemaOps } from '../validator.js';
 import { referencedIds } from '../rules/factsHelpers.js';
-import { typesOf } from '../../schema-evidence/schemaGraph.js';
+import { typesOf } from '../../schema-evidence/shared/schemaGraph.js';
 import { pageUrlKey } from '../../../utils/siteHost.js';
 import { recheckAfterAuthorFix } from '../../external_integration/service/pluginFixRecheck.js';
 

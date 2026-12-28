@@ -13,7 +13,7 @@
  */
 import mongoose from 'mongoose';
 import { refusal, ToolRefusal } from '../refusal.js';
-import { entitySourceLabel } from '../../../schema-evidence/organizationEntitiesClient.js';
+import { entitySourceLabel } from '../../../schema-evidence/organization/organizationEntitiesClient.js';
 
 export const ORGANIZATION_ISSUE = 'organization_schema';
 
@@ -43,13 +43,13 @@ export const defaultOrganizationDeps = Object.freeze({
   },
   async evidence() {
     const [{ collectSchemaEvidence }, store] = await Promise.all([
-      import('../../../schema-evidence/schemaEvidenceService.js'),
-      import('../../../schema-evidence/organizationAddressStore.js'),
+      import('../../../schema-evidence/evidence/schemaEvidenceService.js'),
+      import('../../../schema-evidence/organization/organizationAddressStore.js'),
     ]);
     return { collectSchemaEvidence, loadAddressSources: store.loadAddressSources };
   },
   async validateAddress(input) {
-    const { validateConfirmedAddressInput } = await import('../../../schema-evidence/organizationAddress.js');
+    const { validateConfirmedAddressInput } = await import('../../../schema-evidence/organization/organizationAddress.js');
     return validateConfirmedAddressInput(input);
   },
   async changeService() {

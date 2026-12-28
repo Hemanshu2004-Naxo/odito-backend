@@ -2,11 +2,11 @@ import mongoose from 'mongoose';
 import recommendationService from '../service/recommendationService.js';
 import { ISSUE_SOURCE } from '../service/contextExtractor.js';
 import Recommendation from '../model/Recommendation.js';
-import { pickDisplayUrl } from '../../schema-evidence/schemaGraph.js';
-import { BREADCRUMB_LIMITS, validateBreadcrumbHierarchy } from '../../schema-evidence/breadcrumbHierarchy.js';
-import { saveUserBreadcrumbEvidence } from '../../schema-evidence/breadcrumbEvidenceStore.js';
-import { saveConfirmedAddress } from '../../schema-evidence/organizationAddressStore.js';
-import { SOURCE_LABEL as ADDRESS_SOURCE_LABEL, validateConfirmedAddressInput } from '../../schema-evidence/organizationAddress.js';
+import { pickDisplayUrl } from '../../schema-evidence/shared/schemaGraph.js';
+import { BREADCRUMB_LIMITS, validateBreadcrumbHierarchy } from '../../schema-evidence/breadcrumbs/breadcrumbHierarchy.js';
+import { saveUserBreadcrumbEvidence } from '../../schema-evidence/breadcrumbs/breadcrumbEvidenceStore.js';
+import { saveConfirmedAddress } from '../../schema-evidence/organization/organizationAddressStore.js';
+import { SOURCE_LABEL as ADDRESS_SOURCE_LABEL, validateConfirmedAddressInput } from '../../schema-evidence/organization/organizationAddress.js';
 
 /**
  * Recommendation Controller

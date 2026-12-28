@@ -14,7 +14,7 @@
  * When the wrong node cannot be removed safely, nothing on the page is changed. When only the Service item cannot be added,
  * the wrong type is still corrected and `partial` says what is left (the owner sees it before approving).
  */
-import { typesOf } from '../../schema-evidence/schemaGraph.js';
+import { typesOf } from '../../schema-evidence/shared/schemaGraph.js';
 import { graphOf, seoPluginOf, referencedIds, WEBPAGE_TYPES } from './factsHelpers.js';
 import { manual } from './operations.js';
 import { planServiceNode, isPageNode, cleanServiceEdits, EXISTING_CHOICES, SERVICE_PARTIAL_TEXT } from './serviceNode.js';

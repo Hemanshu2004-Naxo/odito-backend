@@ -8,7 +8,7 @@ import mongoose from 'mongoose';
 import AgentChange from '../model/AgentChange.js';
 import { createChangeService } from './changeService.js';
 import { createOrganizationSchemaWriter, checkOrganizationOnPage } from '../tools/writers/organizationSchemaWriter.js';
-import { addressToWire } from '../../schema-evidence/organizationAddress.js';
+import { addressToWire } from '../../schema-evidence/organization/organizationAddress.js';
 import { WordPressConnectionError } from '../../external_integration/service/wordPressService.js';
 
 // The site-wide Organization schema change through the REAL change service and writer; the Bridge and the home page are fakes.

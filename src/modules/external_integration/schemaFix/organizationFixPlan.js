@@ -13,9 +13,9 @@
  */
 
 import crypto from 'crypto';
-import { typeSatisfies } from '../../schema-evidence/schemaGraph.js';
-import { addressToWire, compareFields, formatAddress, wireAddress } from '../../schema-evidence/organizationAddress.js';
-import { entitySourceLabel, foreignOrganizations, sharedOrganizations } from '../../schema-evidence/organizationEntitiesClient.js';
+import { typeSatisfies } from '../../schema-evidence/shared/schemaGraph.js';
+import { addressToWire, compareFields, formatAddress, wireAddress } from '../../schema-evidence/organization/organizationAddress.js';
+import { entitySourceLabel, foreignOrganizations, sharedOrganizations } from '../../schema-evidence/organization/organizationEntitiesClient.js';
 import { organizationManualSteps } from './organizationGuidance.js';
 
 export const ORGANIZATION_FIX_TYPE = 'organization_schema';

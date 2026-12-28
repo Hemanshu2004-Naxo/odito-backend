@@ -4,10 +4,10 @@ import schemaValidator from '../validators/SchemaValidator.js';
 import {
   buildOrganizationJsonLd, buildOrganizationSections, organizationFingerprint, OrganizationRecommendationError,
 } from './organizationRecommendation.js';
-import { applyGuardToSections, sanitizeGeneratedSchema } from '../../schema-evidence/schemaOutputGuard.js';
-import { applyImageProbes, buildSchemaEvidence, fingerprintKeyOf } from '../../schema-evidence/schemaEvidence.js';
-import { analyzeSiteEntity } from '../../schema-evidence/siteEntity.js';
-import { normalizeBusinessProfile } from '../../schema-evidence/businessProfileFacts.js';
+import { applyGuardToSections, sanitizeGeneratedSchema } from '../../schema-evidence/checks/schemaOutputGuard.js';
+import { applyImageProbes, buildSchemaEvidence, fingerprintKeyOf } from '../../schema-evidence/evidence/schemaEvidence.js';
+import { analyzeSiteEntity } from '../../schema-evidence/organization/siteEntity.js';
+import { normalizeBusinessProfile } from '../../schema-evidence/organization/businessProfileFacts.js';
 import { HOME, ORG_ID, ORIGIN, REAL_LOGO, probeOk } from '../../schema-evidence/__fixtures__/clinicSite.js';
 import { ADDRESS, hospitalSitePages, page } from '../../schema-evidence/__fixtures__/hospitalSite.js';
 

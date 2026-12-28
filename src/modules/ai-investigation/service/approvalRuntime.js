@@ -1,7 +1,7 @@
 import { createApprovalService, ApprovalError } from './approvalService.js';
 import { createMongoStore } from './investigationStore.js';
 import { resolveFixCapabilities } from '../capabilities/fixCapabilities.js';
-import { getConfirmedAddress } from '../../schema-evidence/organizationAddressStore.js';
+import { getConfirmedAddress } from '../../schema-evidence/organization/organizationAddressStore.js';
 
 /** Process-wide approval service on the real store and the real capability rules. */
 let service = null;

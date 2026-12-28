@@ -5,14 +5,14 @@ import {
   ADDRESS_FIELDS, TRUST, assessOrganizationAddress, collectAddressCandidates, compareFields, existingAddressState,
   normalizePostalAddress, sameLocation, summarizeAddressAssessment, validateConfirmedAddressInput,
 } from './organizationAddress.js';
-import { applyImageProbes, buildSchemaEvidence } from './schemaEvidence.js';
+import { applyImageProbes, buildSchemaEvidence } from '../evidence/schemaEvidence.js';
 import { analyzeSiteEntity } from './siteEntity.js';
 import { normalizeBusinessProfile } from './businessProfileFacts.js';
-import { flattenJsonLd } from './schemaGraph.js';
+import { flattenJsonLd } from '../shared/schemaGraph.js';
 import {
   HOME, LOGO_URL, ORG_ID, ORIGIN, OTHER_ADDRESS, TEST_ADDRESS, TEST_ADDRESS_NODE,
   homePageDoc, organizationNode, pageDoc, probeOk, yoastGraph,
-} from './__fixtures__/addressSite.js';
+} from '../__fixtures__/addressSite.js';
 
 const primaryOf = (graph) => flattenJsonLd(graph).find((n) => n['@id'] === ORG_ID);
 

@@ -7,7 +7,7 @@
  * which the evidence itself must expose to the guard, validator, builder and UI alike.
  */
 
-import { serializeJsonLdForScript } from './breadcrumbHierarchy.js';
+import { serializeJsonLdForScript } from '../breadcrumbs/breadcrumbHierarchy.js';
 
 export const FACT_ORDER = ['telephone', 'email', 'address', 'geo', 'hasMap', 'openingHoursSpecification', 'openingHours', 'priceRange', 'areaServed', 'contactPoint', 'faxNumber', 'sameAs'];
 

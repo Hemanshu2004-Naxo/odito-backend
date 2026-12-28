@@ -24,7 +24,7 @@
  *   needs_review          the entity itself is ambiguous (several Organization entities): ODITO stops and asks for review
  */
 
-import { addressOf, asArray, hasType, typesOf } from './schemaGraph.js';
+import { addressOf, asArray, hasType, typesOf } from '../shared/schemaGraph.js';
 
 export const ADDRESS_FIELDS = Object.freeze(['streetAddress', 'addressLocality', 'addressRegion', 'postalCode', 'addressCountry']);
 /** The minimum that makes a PostalAddress worth publishing: where on which street/area. Everything else is added only if known. */

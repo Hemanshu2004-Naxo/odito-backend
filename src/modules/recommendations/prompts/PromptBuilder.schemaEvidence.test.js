@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import promptBuilder from './PromptBuilder.js';
 import { resolveGroup } from './GroupRegistry.js';
-import { applyImageProbes, buildSchemaEvidence } from '../../schema-evidence/schemaEvidence.js';
+import { applyImageProbes, buildSchemaEvidence } from '../../schema-evidence/evidence/schemaEvidence.js';
 import { ABOUT_CRAWL_KEY, INVENTED_LOGO, REAL_LOGO, aboutPageData, probe404, probeOk } from '../../schema-evidence/__fixtures__/clinicSite.js';
 
 const objective = (over = {}) => ({

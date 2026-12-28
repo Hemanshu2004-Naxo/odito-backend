@@ -1,11 +1,11 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyImageProbes, buildSchemaEvidence, summarizeSchemaEvidence } from './schemaEvidence.js';
-import { analyzeSiteEntity } from './siteEntity.js';
-import { normalizeBusinessProfile } from './businessProfileFacts.js';
+import { analyzeSiteEntity } from '../organization/siteEntity.js';
+import { normalizeBusinessProfile } from '../organization/businessProfileFacts.js';
 import { INTENTS, resolveSchemaIntent, specificTypeOf } from './schemaIntent.js';
-import { HOME, ORG_ID, ORIGIN, REAL_LOGO, probeOk } from './__fixtures__/clinicSite.js';
-import { ADDRESS, hospitalSitePages, page } from './__fixtures__/hospitalSite.js';
+import { HOME, ORG_ID, ORIGIN, REAL_LOGO, probeOk } from '../__fixtures__/clinicSite.js';
+import { ADDRESS, hospitalSitePages, page } from '../__fixtures__/hospitalSite.js';
 
 const site = (pages = hospitalSitePages()) => analyzeSiteEntity(pages);
 const gbp = (over = {}) => normalizeBusinessProfile({

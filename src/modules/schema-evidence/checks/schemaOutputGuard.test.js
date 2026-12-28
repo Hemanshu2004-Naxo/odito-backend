@@ -2,11 +2,11 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { applyGuardToSections, checkSchemaAgainstEvidence, sanitizeGeneratedSchema } from './schemaOutputGuard.js';
-import { applyImageProbes, buildSchemaEvidence } from './schemaEvidence.js';
+import { applyImageProbes, buildSchemaEvidence } from '../evidence/schemaEvidence.js';
 import {
   ABOUT_CANONICAL, HOME, INVENTED_LOGO, ORG_ID, ORIGIN, REAL_LOGO,
   aboutPageData, graphWithOrganization, probe404, probeOk, probeTimeout,
-} from './__fixtures__/clinicSite.js';
+} from '../__fixtures__/clinicSite.js';
 
 const HINT = `${ORIGIN}/wp-content/uploads/2024/10/clinic-logo-1.jpg`;
 const evidenceFor = (issueId, probes, pageData = aboutPageData(), pageType = 'about', h1 = 'About Us') =>

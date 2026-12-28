@@ -7,7 +7,7 @@
  * plugin already prints is duplicated; the page item keeps the plugin's @id, so both describe the same thing.
  * The steps are fixed wording and always start with switching off the wrong type: a paste alone would leave both.
  */
-import { typesOf } from '../../schema-evidence/schemaGraph.js';
+import { typesOf } from '../../schema-evidence/shared/schemaGraph.js';
 import { WEBPAGE_TYPES } from './factsHelpers.js';
 import { cleanServiceName, decodeText, organizationOf, servicePageUrl } from './serviceNode.js';
 

@@ -18,7 +18,7 @@ export async function capabilitiesForProject(projectId) {
     if (conditional.length && projectId) {
       const [{ organizationManualSteps }, { entitySourceLabel, rankMathOrganizationId }] = await Promise.all([
         import('../../external_integration/schemaFix/organizationGuidance.js'),
-        import('../../schema-evidence/organizationEntitiesClient.js'),
+        import('../../schema-evidence/organization/organizationEntitiesClient.js'),
       ]);
       const codes = conditional.flatMap((c) => c.issueCodes);
       const rows = await mongoose.connection.db.collection('seo_page_issues')

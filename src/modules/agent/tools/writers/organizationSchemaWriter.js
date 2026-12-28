@@ -21,9 +21,9 @@ import mongoose from 'mongoose';
 import oditoSeoBridgeService from '../../../external_integration/service/oditoSeoBridgeService.js';
 import { fetchRenderedHtml } from '../../../external_integration/content/renderedHtml.js';
 import { jsonLdFromHtml } from '../../../schema-evidence/sameAs/sameAsVerification.js';
-import { detectOrganizationEntities, entitySourceLabel, sharesProviderEntity } from '../../../schema-evidence/organizationEntitiesClient.js';
-import { addressToWire, addressFromWire, validateConfirmedAddressInput } from '../../../schema-evidence/organizationAddress.js';
-import { saveConfirmedAddress } from '../../../schema-evidence/organizationAddressStore.js';
+import { detectOrganizationEntities, entitySourceLabel, sharesProviderEntity } from '../../../schema-evidence/organization/organizationEntitiesClient.js';
+import { addressToWire, addressFromWire, validateConfirmedAddressInput } from '../../../schema-evidence/organization/organizationAddress.js';
+import { saveConfirmedAddress } from '../../../schema-evidence/organization/organizationAddressStore.js';
 import { WriterError } from '../writerContract.js';
 import { siteCall, wordPressTextForm } from './common.js';
 

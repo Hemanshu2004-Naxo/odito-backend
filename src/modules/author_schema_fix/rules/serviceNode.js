@@ -8,7 +8,7 @@
  * accepts such a field. A second Service is never added: Odito's own is written again, and about one from another source
  * the owner decides (complete its missing fields, or leave it alone).
  */
-import { typesOf, asArray, isOrganizationNode, isArticleNode } from '../../schema-evidence/schemaGraph.js';
+import { typesOf, asArray, isOrganizationNode, isArticleNode } from '../../schema-evidence/shared/schemaGraph.js';
 import { pageUrlKey } from '../../../utils/siteHost.js';
 import { WEBPAGE_TYPES } from './factsHelpers.js';
 

@@ -2,8 +2,8 @@ import { describe, test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { resetImageProbeCache, verifyImageUrls } from './imageVerificationClient.js';
-import { probe404, probeOk } from './__fixtures__/clinicSite.js';
-import { WORKER_SECRET_HEADER } from '../../middleware/workerAuth.js';
+import { probe404, probeOk } from '../__fixtures__/clinicSite.js';
+import { WORKER_SECRET_HEADER } from '../../../middleware/workerAuth.js';
 
 const WORKER = 'http://worker.test:8000';
 const URL_A = 'https://clinic.example/a.png';

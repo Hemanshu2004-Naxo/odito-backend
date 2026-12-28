@@ -17,15 +17,15 @@
  */
 
 import crypto from 'crypto';
-import { breadcrumbUrlKey, sameTrail } from './breadcrumbHierarchy.js';
+import { breadcrumbUrlKey, sameTrail } from '../breadcrumbs/breadcrumbHierarchy.js';
 import {
   analyzeBreadcrumbs, analyzeOrganizations, asArray, findDuplicateEntities, flattenJsonLd,
   hasType, isArticleNode, isOrganizationNode, logoCandidatesFromSchema, nodeById,
   parseSchemaDate, pickDisplayUrl, resolveHttpUrl, sameSite, typesOf,
-} from './schemaGraph.js';
+} from '../shared/schemaGraph.js';
 import { INTENTS, collectVerifiedFacts, intentFingerprintMaterial, intentNameFor, pickName, resolveSchemaIntent } from './schemaIntent.js';
-import { organizationDelta } from './organizationMarkup.js';
-import { assessOrganizationAddress, collectAddressCandidates, summarizeAddressAssessment } from './organizationAddress.js';
+import { organizationDelta } from '../organization/organizationMarkup.js';
+import { assessOrganizationAddress, collectAddressCandidates, summarizeAddressAssessment } from '../organization/organizationAddress.js';
 
 export const SCHEMA_EVIDENCE_VERSION = 1;
 

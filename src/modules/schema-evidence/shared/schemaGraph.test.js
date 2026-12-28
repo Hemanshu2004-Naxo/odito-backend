@@ -5,7 +5,7 @@ import {
   analyzeBreadcrumbs, analyzeOrganizations, findDuplicateEntities, flattenJsonLd, logoCandidatesFromSchema,
   parseSchemaDate, pickDisplayUrl, resolveHttpUrl, samePathIgnoringTrailingSlash, stripTrackingParams, typeSatisfies, typesOf,
 } from './schemaGraph.js';
-import { ORIGIN, HOME, REAL_LOGO, ORG_ID, graphWithOrganization, organization } from './__fixtures__/clinicSite.js';
+import { ORIGIN, HOME, REAL_LOGO, ORG_ID, graphWithOrganization, organization } from '../__fixtures__/clinicSite.js';
 
 describe('typesOf / typeSatisfies — @type is a string OR an array, and subtypes count', () => {
   test('normalises string, array and junk', () => {

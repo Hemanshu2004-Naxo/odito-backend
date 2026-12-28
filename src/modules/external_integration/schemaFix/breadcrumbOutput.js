@@ -24,8 +24,8 @@
  */
 
 import * as cheerio from 'cheerio';
-import { analyzeBreadcrumbs, flattenJsonLd, samePathIgnoringTrailingSlash } from '../../schema-evidence/schemaGraph.js';
-import { breadcrumbUrlKey } from '../../schema-evidence/breadcrumbHierarchy.js';
+import { analyzeBreadcrumbs, flattenJsonLd, samePathIgnoringTrailingSlash } from '../../schema-evidence/shared/schemaGraph.js';
+import { breadcrumbUrlKey } from '../../schema-evidence/breadcrumbs/breadcrumbHierarchy.js';
 import { verifyRenderedBreadcrumbPage } from '../../schema-evidence/breadcrumbs/breadcrumbVerification.js';
 import { fetchRenderedHtml } from '../content/renderedHtml.js';
 import { BRIDGE_CAPABILITY_MIN_VERSIONS, isVersionAtLeast } from '../service/seoBridgeVersion.js';

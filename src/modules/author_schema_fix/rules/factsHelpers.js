@@ -3,7 +3,7 @@
  * Name and bio thresholds match the python auditor (structure_checks.py) so a fix planned here is one
  * the audit rule accepts on re-crawl.
  */
-import { typesOf, asArray, isArticleNode, nodeById } from '../../schema-evidence/schemaGraph.js';
+import { typesOf, asArray, isArticleNode, nodeById } from '../../schema-evidence/shared/schemaGraph.js';
 
 export const BIO_MIN_CHARS = 40;
 export const BIO_MIN_WORDS = 6;

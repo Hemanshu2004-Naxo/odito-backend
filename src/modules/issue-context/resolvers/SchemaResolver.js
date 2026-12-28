@@ -1,7 +1,7 @@
 import { BaseResolver } from './BaseResolver.js';
 import { getFaqDetection } from '../../tasks/service/faqSchema.js';
 import { getRatingDetection } from '../../tasks/service/aggregateRatingSchema.js';
-import { analyzeOrganizations, flattenJsonLd, typeSatisfies, typesOf } from '../../schema-evidence/schemaGraph.js';
+import { analyzeOrganizations, flattenJsonLd, typeSatisfies, typesOf } from '../../schema-evidence/shared/schemaGraph.js';
 
 /**
  * SchemaResolver

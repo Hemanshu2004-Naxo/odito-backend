@@ -19,7 +19,7 @@
  */
 
 import { sameAsComparisonKey, SOCIAL_PROFILE_LIMITS, validateSocialProfileUrl } from '../../tasks/service/socialProfileUrls.js';
-import { stripTrackingParams } from '../schemaGraph.js';
+import { stripTrackingParams } from '../shared/schemaGraph.js';
 
 export const PROFILE_ERROR = Object.freeze({
   NOT_A_STRING: 'NOT_A_STRING',
