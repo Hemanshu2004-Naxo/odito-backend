@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { workerAuthHeaders } from '../../../middleware/workerAuth.js';
 import { ResponseUtil } from '../../../utils/ResponseUtil.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
+import { AuthUtil } from '../../../utils/AuthUtil.js';
 import { JobService } from '../../jobs/service/jobService.js';
 import SeoProject from '../model/SeoProject.js';
 import auditProgressService from '../../jobs/service/auditProgressService.js';
@@ -248,6 +249,23 @@ export const startScraping = async (req, res) => {
   }
 };
 
+/** Why this user may not cancel this job, or null when they may. */
+async function cancelRefusal(req, job, requestedProjectId) {
+  if (!job.project_id) {
+    // Jobs outside any project (homepage videos): only the user who started them
+    return job.user_id && job.user_id.toString() === req.user._id.toString() ? null : { status: 403, message: 'Access denied' };
+  }
+  try {
+    await AuthUtil.validateProjectAccess(req.user._id, job.project_id);
+  } catch (error) {
+    if (!['NOT_FOUND', 'ACCESS_DENIED'].includes(error.type)) throw error;
+    return { status: error.statusCode, message: error.message };
+  }
+  return requestedProjectId && job.project_id.toString() !== String(requestedProjectId)
+    ? { status: 404, message: 'No running jobs found for this project' }
+    : null;
+}
+
 /**
  * Cancel running audit for a project
  */
@@ -279,6 +297,11 @@ export const cancelAudit = async (req, res) => {
       // Cancel specific job by job_id (preferred)
       LoggerUtil.debug(`Looking for specific job: ${job_id}`);
       const job = await Job.findById(job_id);
+      if (job) {
+        // 🔒 SECURITY: the job's own project decides who may cancel it, never the project_id in the request
+        const denied = await cancelRefusal(req, job, project_id);
+        if (denied) return res.status(denied.status).json(ResponseUtil.error(denied.message, denied.status));
+      }
       if (job && ['PROCESSING', 'QUEUED', 'CLAIMED'].includes(job.status)) {
         runningJobs = [job];
       }
