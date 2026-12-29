@@ -69,6 +69,22 @@ function* elementsOf(item) {
   }
 }
 
+/**
+ * The provider's plain text drops the line break after a heading or bullet: "WebFX" + "Best for: small firms" arrives as "WebFXBest for: small
+ * firms", which hides the name. The markdown of the same answer still has the lines, so a break is put back exactly where one of them starts.
+ */
+export function separateLines(text, markdown) {
+  if (!text || !markdown) return text;
+  let out = text;
+  const starts = new Set();
+  for (const line of markdown.split('\n')) {
+    const plain = line.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^[\s>#|*+-]+|^\s*\d+[.)]\s+/g, '').replace(/[*_`]/g, '').trim().slice(0, 24).trimEnd();
+    if (plain.length >= 6) starts.add(plain);
+  }
+  for (const start of starts) out = out.replace(new RegExp(`(?<=[\\p{L}\\p{N}.!?)])${start.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'gu'), (m) => `\n${m}`);
+  return out;
+}
+
 /** The AI Overview carried by one `ai_overview` SERP item. */
 export function extractAiOverview(item) {
   const texts = [];
@@ -87,11 +103,11 @@ export function extractAiOverview(item) {
     references.push(ref);
   };
 
-  const top = str(item.text, MAX_TEXT);
   const topMd = str(item.markdown, MAX_TEXT);
+  const top = separateLines(str(item.text, MAX_TEXT), topMd);
   for (const el of elementsOf(item)) {
-    const text = str(el.text, MAX_TEXT);
     const markdown = str(el.markdown, MAX_TEXT) ?? str(el.table?.markdown, MAX_TEXT);
+    const text = separateLines(str(el.text, MAX_TEXT), markdown);
     if (text) texts.push(text);
     if (markdown) markdowns.push(markdown);
     if (text || markdown || str(el.title)) {

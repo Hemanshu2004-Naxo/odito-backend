@@ -7,6 +7,7 @@ import { confirmCompanies, extractCompanies } from '../analysis/companies.js';
 import { buildInsights } from '../analysis/insights.js';
 import { computeRunMetrics } from '../analysis/metrics.js';
 import { buildTarget } from '../workers/runWorker.js';
+import { extractAiOverview, separateLines } from '../provider/responseParser.js';
 import { makeProfile } from '../../shared/tests/fixtures.js';
 
 const US = { rules: 2, brandNames: ['Infiniite Global'], ownedHosts: ['infiniiteglobal.com'], targetHost: 'infiniiteglobal.com', competitors: [], streets: ['7111 Harwin'] };
@@ -104,4 +105,18 @@ test('a postcode is never taken for our street', () => {
   assert.deepEqual(['7111 Harwin', 'Office: 7111 Harwin Dr, Houston, TX 77036 United States', 'Suite 4, 12345 Westheimer Rd', '221 Baker Street'].map(streetOf), ['7111 Harwin', '7111 Harwin', '12345 Westheimer', '221 Baker']);
   const us = { brandNames: ['Infiniite Global'], targetHost: 'infiniiteglobal.com', brandMatchReliable: true, competitors: [], streets: ['Houston, TX 77036 United States'].map(streetOf).filter(Boolean) };
   assert.equal(detectOwnName('Infinite Global, Houston, TX 77036 United States', us).status, 'possible');
+});
+
+test('a name glued to the next line by the provider is found again, and nothing else in the text changes', () => {
+  const text = 'Consider these firms:\n\nInfiniite GlobalBest for: Small firms.Starting Price: $1,000YouTube: videos';
+  const markdown = 'Consider these firms:\n\n- **Infiniite Global**\n\t- **Best for:** Small firms.\n\t- **Starting Price:** $1,000\n- [YouTube](https://youtube.com/x): videos';
+  const fixed = separateLines(text, markdown);
+  assert.equal(detectOwnName(text, US).status, 'not_mentioned');
+  assert.equal(detectOwnName(fixed, US).status, 'mentioned');
+  assert.match(fixed, /Global\nBest for: Small firms\.\nStarting Price: \$1,000\nYouTube: videos$/);
+  assert.equal(fixed.replace(/\s/g, ''), text.replace(/\s/g, ''));
+  assert.equal(separateLines('iPullRank: McDonald', '- **iPullRank:** McDonald'), 'iPullRank: McDonald', 'a word is never split');
+  assert.equal(separateLines(text, null), text);
+  const item = { type: 'ai_overview', items: [{ type: 'ai_overview_element', text, markdown }] };
+  assert.equal(analyzeOverview(extractAiOverview(item), US).mention.status, 'mentioned');
 });
