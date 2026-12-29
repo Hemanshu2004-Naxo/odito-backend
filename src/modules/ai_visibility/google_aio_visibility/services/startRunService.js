@@ -8,7 +8,7 @@ import { resolveLocation, LocationConfigError, LOCATION_ERROR } from '../locatio
 import { buildSerpSettings, RequestConfigError } from '../provider/requestBuilder.js';
 import { getClaudeConfig, CLAUDE_ENDPOINT_PATH } from '../claude/claudeConfig.js';
 import mongoose from 'mongoose';
-import { getAutoConfig } from '../../auto_profile/config.js';
+import { getAutoConfig, autoOnFor } from '../../auto_profile/config.js';
 import * as runs from './runService.js';
 import { reserveSpend, settleSpend } from './spendLimits.js';
 import { emitGoogleAioEvent } from './events.js';
@@ -133,7 +133,7 @@ export async function startManualRun({ projectId, userId, questionIds = null, de
     serp: { ...serp, locationName: location.locationName, locationMethod: location.method },
     policy: {
       // Listing the businesses named in the answers belongs to the automatic flow; it is off while that is off.
-      findCompanies: trigger !== 'manual' || getAutoConfig().enabled,
+      findCompanies: trigger !== 'manual' || autoOnFor(getAutoConfig(), projectId),
       questionsPerRun: selection.snapshot.length, endpoint: GOOGLE_AIO_ENDPOINTS[config.method], method: config.method, priority: trigger === 'manual' ? PRIORITY.HIGH : PRIORITY.NORMAL, spendCap, maxRetries: config.maxRetries, timeoutMs: config.timeoutMs,
       maxConcurrentQuestions: config.maxConcurrentQuestions, maxRunCost: config.maxRunCost, costUnit: config.costUnit,
       claude: useClaude ? { endpoint: CLAUDE_ENDPOINT_PATH, model: claudeConfig.modelName, maxOutputTokens: claudeConfig.maxOutputTokens, temperature: claudeConfig.temperature, webSearch: claudeConfig.webSearch } : null,

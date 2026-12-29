@@ -9,7 +9,7 @@ import { startManualRun } from '../google_aio_visibility/services/startRunServic
 import { reserveSpend, settleSpend } from '../google_aio_visibility/services/spendLimits.js';
 import AutoProfile from './models/AiVisibilityAutoProfile.js';
 import AutoRun from './models/AiVisibilityAutoRun.js';
-import { getAutoConfig } from './config.js';
+import { getAutoConfig, autoOnFor, autoOnAtAll } from './config.js';
 import { autoFillProfile, autoFillDto } from './autoProfileService.js';
 import { ensureQuestionSet } from './autoQuestions.js';
 
@@ -39,9 +39,9 @@ async function skipReason(projectId) {
   return { reason: null, project, user };
 }
 
-/** Queue the first run of a project. Safe to call twice. `force` is for the staged launch, while the setting is still off. */
-export async function enqueueFirstRun({ projectId, userId, force = false }, { config = getAutoConfig(), now = () => new Date() } = {}) {
-  if (!config.enabled && !force) return null;
+/** Queue the first run of a project, if automatic runs are on for it. Safe to call twice. */
+export async function enqueueFirstRun({ projectId, userId }, { config = getAutoConfig(), now = () => new Date() } = {}) {
+  if (!autoOnFor(config, projectId)) return null;
   const id = `${projectId}:first`;
   try {
     await AutoRun.create({ _id: id, projectId, userId, kind: 'first', status: 'waiting', step: 'profile', nextAt: now(), runId: new mongoose.Types.ObjectId() });
@@ -53,10 +53,19 @@ export async function enqueueFirstRun({ projectId, userId, force = false }, { co
 
 /** Called after a project was created. Never throws and never waits: project creation and the audit do not depend on it. */
 export function startAutoVisibilityOnCreate(project, userId) {
-  if (!getAutoConfig().enabled) return;
+  if (!autoOnFor(getAutoConfig(), project?._id)) return;
   enqueueFirstRun({ projectId: project._id, userId })
     .then(() => sweep())
     .catch((error) => LoggerUtil.warn(`${SERVICE}: could not queue the first run`, { projectId: String(project?._id), code: error?.code || error?.name }));
+}
+
+/** Staged launch: the projects on the list exist already, so nothing "creates" their first run. Each gets exactly one. */
+export async function enqueueListed({ config = getAutoConfig(), now = () => new Date() } = {}) {
+  if (config.enabled || !config.projects.length) return 0;
+  const have = new Set((await AutoRun.find({ _id: { $in: config.projects.map((id) => `${id}:first`) } }).select('_id').lean()).map((j) => j._id));
+  const projects = await SeoProject.find({ _id: { $in: config.projects.filter((id) => !have.has(`${id}:first`)) }, is_deleted: { $ne: true } }).select('user_id').lean();
+  for (const p of projects) await enqueueFirstRun({ projectId: p._id, userId: p.user_id }, { config, now }); // eslint-disable-line no-await-in-loop
+  return projects.length;
 }
 
 /** The customer answered the one question (or saved their profile): carry on now. */
@@ -69,7 +78,7 @@ export async function resumeAfterInput(projectId, { now = () => new Date(), kick
 async function claim({ now, config, workerId }) {
   const at = now();
   return AutoRun.findOneAndUpdate(
-    { $or: [{ status: { $in: ['waiting', 'delayed'] }, nextAt: { $lte: at } }, { status: 'working', leaseUntil: { $lt: at } }] },
+    { ...(config.enabled ? {} : { projectId: { $in: config.projects } }), $or: [{ status: { $in: ['waiting', 'delayed'] }, nextAt: { $lte: at } }, { status: 'working', leaseUntil: { $lt: at } }] },
     { $set: { status: 'working', lockedBy: workerId, leaseUntil: new Date(at.getTime() + config.leaseMs) } },
     { sort: { nextAt: 1 }, returnDocument: 'after' },
   ).lean();
@@ -163,7 +172,7 @@ let running = 0;
 export async function sweep(deps = {}) {
   const config = deps.config || getAutoConfig();
   const now = deps.now || (() => new Date());
-  if (!config.enabled && !deps.force) return 0;
+  if (!autoOnAtAll(config)) return 0;
   let done = 0;
   const lane = async () => {
     while (running < config.parallel) {
@@ -181,8 +190,8 @@ export async function sweep(deps = {}) {
 }
 
 /** The monthly repeat, only for customers who still use Odito: signed in, or opened this project's AI Visibility page, in the last 30 days. */
-export async function enqueueRepeats({ config = getAutoConfig(), now = () => new Date(), limit = 200, force = false } = {}) {
-  if (!config.enabled && !force) return 0;
+export async function enqueueRepeats({ config = getAutoConfig(), now = () => new Date(), limit = 200 } = {}) {
+  if (!config.enabled) return 0; // not in the staged launch: one run per project
   const at = now();
   let queued = 0;
   for (const job of await AutoRun.find({ repeatAt: { $lte: at } }).sort({ repeatAt: 1 }).limit(limit).lean()) {
@@ -223,4 +232,4 @@ export async function autoRunDto(project, social = null) {
   };
 }
 
-export default { enqueueFirstRun, startAutoVisibilityOnCreate, resumeAfterInput, processJob, sweep, enqueueRepeats, markViewed, autoRunDto };
+export default { enqueueFirstRun, enqueueListed, startAutoVisibilityOnCreate, resumeAfterInput, processJob, sweep, enqueueRepeats, markViewed, autoRunDto };

@@ -276,6 +276,16 @@ describe('Claude next to a waiting Google', () => {
     assert.equal(s.queue.paid(), 5);
   });
 
+  test('a recheck needs its own room under the cap; without it the first, valid answer stands', async (t) => {
+    if (skip(t)) return;
+    const s = await setup({ trigger: 'automatic', queue: fakeQueue({ plan: () => ({ overview: false, cost: 0.0012 }) }), config: cfg({ GOOGLE_AIO_VISIBILITY_MAX_RUN_COST: '0.032' }) });
+    await s.drive();
+    const docs = await s.docs();
+    assert.ok(s.queue.billed() <= 0.032, `$${s.queue.billed()}`);
+    assert.ok(docs.filter((e) => e.status === 'succeeded').every((e) => e.aiOverview.present === false));
+    assert.ok(s.queue.paid() >= 5 && docs.every((e) => (e.task?.posts ?? 0) <= 2));
+  });
+
   test('the cost cap also holds for the queue', async (t) => {
     if (skip(t)) return;
     const s = await setup({ config: cfg({ GOOGLE_AIO_VISIBILITY_MAX_RUN_COST: '0.012' }) });

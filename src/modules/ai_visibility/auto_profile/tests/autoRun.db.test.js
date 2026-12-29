@@ -15,7 +15,7 @@ import { getClaudeConfig } from '../../google_aio_visibility/claude/claudeConfig
 import { processRun } from '../../google_aio_visibility/workers/runWorker.js';
 import { fakeQueue } from '../../google_aio_visibility/tests/fakeQueue.js';
 import { connectTestDb, disconnectTestDb, dropTestCollections } from '../../shared/tests/testDb.js';
-import { enqueueFirstRun, enqueueRepeats, resumeAfterInput, sweep, autoRunDto } from '../autoRunService.js';
+import { enqueueFirstRun, enqueueListed, enqueueRepeats, resumeAfterInput, sweep, autoRunDto } from '../autoRunService.js';
 import { getAutoConfig } from '../config.js';
 
 /** The whole automatic flow with a real database; the website, Claude and DataForSEO are scripted and every paid call is counted. */
@@ -60,7 +60,7 @@ function world({ facts = FACTS, readSite, questions = QUESTIONS, hang = null, cl
 }
 async function project(o = {}, user = {}) {
   const userId = o.user_id || new mongoose.Types.ObjectId();
-  await mongoose.connection.collection('users').updateOne({ _id: userId }, { $set: { isActive: true, lastLogin: new Date(), ...user } }, { upsert: true });
+  await mongoose.connection.collection('users').updateOne({ _id: userId }, { $set: { email: `${userId}@example.test`, isActive: true, lastLogin: new Date(), ...user } }, { upsert: true });
   const p = new SeoProject({ user_id: userId, project_name: `p${Math.random()}`, main_url: 'https://smile.example/', language: 'en', ...o });
   await p.save({ validateBeforeSave: false });
   return p;
@@ -282,5 +282,37 @@ describe('monthly repeats and editing', () => {
     await assert.rejects(edit(kept), /changed in the meantime/);
     await assert.rejects(edit(kept.slice(0, 2), 2), (e) => e.details.issues[0].code === 'QUESTION_COUNT_INVALID');
     await assert.rejects(edit([...kept, { text: 'Is Smile Clinic the best dentist in Houston?' }], 2), (e) => e.details.issues[0].code === 'BRAND_IN_VISIBILITY_QUESTION');
+  });
+});
+
+describe('staged launch: only the projects on the list', () => {
+  const listed = (ids, on = '') => Object.freeze({ ...getAutoConfig({ AI_VISIBILITY_AUTO_ENABLED: on, AI_VISIBILITY_AUTO_PROJECTS: ids }), parallel: 12 });
+  test('the list is read strictly', () => {
+    const id = 'A'.repeat(24);
+    assert.deepEqual(listed(` ${id}, *, all, 123, ${id};${'b'.repeat(24)}`).projects, ['a'.repeat(24), 'b'.repeat(24)]);
+    assert.deepEqual([listed('').projects.length, listed('').enabled], [0, false]);
+  });
+  test('main switch off: a listed project runs once, a project beside it does nothing, and nobody is repeated', async (t) => {
+    if (skip(t)) return;
+    const w = world(); const chosen = await project(); const other = await project({ main_url: 'https://other.example/' });
+    const cfg = listed(String(chosen._id)); const deps = { ...w.deps(), config: cfg };
+    assert.equal(await enqueueFirstRun({ projectId: other._id, userId: other.user_id }, { config: cfg, now: w.now }), null);
+    assert.equal(await enqueueListed({ config: cfg, now: w.now }), 1);
+    assert.equal(await enqueueListed({ config: cfg, now: w.now }), 0, 'once');
+    await queue(other, w); // a job left over from somewhere is not touched either
+    await sweep(deps);
+    assert.deepEqual([(await job(chosen)).status, (await job(other)).status, w.calls.profile], ['done', 'waiting', 1]);
+    assert.equal(await GoogleAioRun.countDocuments({ projectId: other._id }), 0);
+    w.clock.t += 40 * 86_400_000;
+    assert.equal(await enqueueRepeats({ config: cfg, now: w.now }), 0);
+    assert.equal(await enqueueListed({ config: cfg, now: w.now }), 0, 'not again a month later');
+  });
+  test('taking a project off the list pauses it; an empty list does nothing at all', async (t) => {
+    if (skip(t)) return;
+    const w = world(); const p = await project(); await enqueueListed({ config: listed(String(p._id)), now: w.now });
+    assert.equal(await sweep({ ...w.deps(), config: listed('') }), 0);
+    assert.equal(await sweep({ ...w.deps(), config: listed('c'.repeat(24)) }), 0);
+    assert.deepEqual([(await job(p)).status, w.calls.profile], ['waiting', 0]);
+    assert.equal(await enqueueListed({ config: listed(''), now: w.now }), 0);
   });
 });
