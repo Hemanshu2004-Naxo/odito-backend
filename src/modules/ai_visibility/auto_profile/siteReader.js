@@ -57,7 +57,10 @@ async function getPage(url, { fetchPage, limits, signal }) {
   const timer = AbortSignal.timeout(limits.pageTimeoutMs);
   const both = AbortSignal.any([timer, signal]);
   try {
-    const res = await fetchPage(url, { timeoutMs: limits.pageTimeoutMs, maxBytes: limits.maxBytes, signal: both });
+    // The race also ends what a signal cannot stop, such as a name server that never answers.
+    const work = fetchPage(url, { timeoutMs: limits.pageTimeoutMs, maxBytes: limits.maxBytes, signal: both });
+    work.catch(() => {});
+    const res = await Promise.race([work, new Promise((_, reject) => { const end = () => reject(new SafeFetchError(SSRF_ERROR.TIMEOUT, 'time limit')); if (both.aborted) end(); else both.addEventListener('abort', end, { once: true }); })]);
     if (res.status !== 200) return { failure: { status: BLOCKED_HTTP.has(res.status) ? SITE_STATUS.BLOCKED : SITE_STATUS.UNREACHABLE, code: `HTTP_${res.status}` } };
     const page = readPage(res.body, res.finalUrl);
     if (looksLikeChallenge(page)) return { failure: { status: SITE_STATUS.BLOCKED, code: 'CHALLENGE_PAGE' } };
@@ -102,13 +105,13 @@ export async function readSite(url, { fetchPage = safeFetch, render = null, limi
   return result(SITE_STATUS.OK, { pages: clean, spam, rendered });
 }
 
-/** The shared Chromium under the same address checks (navigationPolicy re-checks every request the page makes). */
-export async function renderWithBrowser(url, { signal } = {}) {
+/** The shared Chromium under the same address checks: navigationPolicy decides each request, and pinnedProxy checks and pins every connection. */
+export async function renderWithBrowser(url, { signal, service = null, guard } = {}) {
   const [{ getPdfBrowserService }, { createNavigationPolicy }] = await Promise.all([
     import('../../pdf/render/pdfBrowserService.js'), import('../../ai-investigation/render/navigationPolicy.js'),
   ]);
-  const policy = createNavigationPolicy({ siteUrl: url, maxRequests: 150, maxBytes: 8 * 1024 * 1024 });
-  return getPdfBrowserService().inspectPage(url, { policy, signal, timeoutMs: 20_000, settleMs: 3_000, maxHtmlBytes: 2 * 1024 * 1024 });
+  const policy = createNavigationPolicy({ siteUrl: url, ...(guard ? { guard } : {}), maxRequests: 150, maxBytes: 8 * 1024 * 1024 });
+  return (service || getPdfBrowserService()).inspectPage(url, { policy, signal, timeoutMs: 20_000, settleMs: 3_000, maxHtmlBytes: 2 * 1024 * 1024 });
 }
 
 export default { readSite, choosePages, renderWithBrowser, SITE_STATUS };

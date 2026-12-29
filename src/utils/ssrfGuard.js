@@ -56,6 +56,7 @@ const V4_BLOCKED = [
   ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
   ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15],
   ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
+  ['168.63.129.16', 32], // public range, but it is Azure's platform address inside a virtual machine
 ];
 
 const v4ToInt = (ip) => ip.split('.').reduce((acc, part) => ((acc << 8) + Number(part)) >>> 0, 0);
@@ -93,7 +94,7 @@ function isBlockedV6(ip) {
   if (allZeroUntil(7) && (h[7] === 0 || h[7] === 1)) return true;          // :: and ::1
   if (allZeroUntil(5) && h[5] === 0xffff) return isBlockedV4(v4FromHextets(h[6], h[7])); // ::ffff:a.b.c.d (mapped)
   if (allZeroUntil(6)) return isBlockedV4(v4FromHextets(h[6], h[7]));       // ::a.b.c.d (deprecated compatible)
-  if (h[0] === 0x64 && h[1] === 0xff9b) return isBlockedV4(v4FromHextets(h[6], h[7])); // NAT64
+  if (h[0] === 0x64 && h[1] === 0xff9b && h.slice(2, 6).every((x) => x === 0)) return isBlockedV4(v4FromHextets(h[6], h[7])); // NAT64
   if (h[0] === 0x2002) return isBlockedV4(v4FromHextets(h[1], h[2]));       // 6to4
   if ((h[0] & 0xfe00) === 0xfc00) return true;                              // unique local
   if ((h[0] & 0xffc0) === 0xfe80) return true;                              // link-local
@@ -101,9 +102,10 @@ function isBlockedV6(ip) {
   if (h[0] === 0x2001 && h[1] === 0x0db8) return true;                      // documentation
   if (h[0] === 0x2001 && h[1] === 0) return true;                           // Teredo tunnelling (embeds an IPv4 server + client)
   if ((h[0] & 0xffc0) === 0xfec0) return true;                              // deprecated site-local
-  if (h[0] === 0x64 && h[1] === 0xff9b && h[2] === 1) return true;          // local-use NAT64 (64:ff9b:1::/48)
-  if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true; // discard prefix
-  return false;
+  if (h[0] === 0x2001 && (h[1] & 0xffe0) === 0x20) return true;             // ORCHID (2001:20::/27), not routed
+  if (h[0] === 0x3fff && h[1] < 0x1000) return true;                        // documentation (3fff::/20)
+  // Everything else outside 2000::/3 is not public: local-use NAT64 (64:ff9b:1::/48), ::ffff:0:a.b.c.d, discard-only, segment routing, unassigned.
+  return (h[0] & 0xe000) !== 0x2000;
 }
 
 /** True when an IP literal is not a public unicast address (or cannot be parsed). */

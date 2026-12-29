@@ -8,9 +8,9 @@
  *   - heavy/irrelevant resource types are not fetched (images, media, fonts, websockets, event sources, pings)
  *   - hard caps on request count and total transferred bytes: a page cannot trigger unbounded subresource traffic
  *
- * Chromium resolves DNS itself, so a connection cannot be pinned the way plain fetches are. That residual window is closed AFTER the fact:
- * every response's actual remote IP is checked (`recordResponse`); if any was non-public the whole render is discarded as a violation.
- * (A single GET may have reached an internal address in that case; nothing from it is ever used or returned.)
+ * The browser service sends all traffic of the page through utils/pinnedProxy.js, which applies the same `guard` to every connection and
+ * connects to the address it checked, so a second DNS answer or a WebSocket cannot reach an internal host. `recordResponse` stays for callers
+ * that connect without that proxy: a response from a non-public address discards the whole render.
  */
 
 import { resolveSafeTarget, isBlockedIp, SafeFetchError } from '../../../utils/ssrfGuard.js';
@@ -58,6 +58,9 @@ export function createNavigationPolicy({ siteUrl, guard = resolveSafeTarget, isB
   }
 
   return {
+    /** For the proxy of the browser service: checked again for every connection. */
+    guard, maxBytes,
+
     /** @param {{ url: string, method?: string, resourceType?: string, isNavigation?: boolean }} req */
     async check({ url, method = 'GET', resourceType = 'other', isNavigation = false }) {
       counts.total += 1;

@@ -1,6 +1,7 @@
 import puppeteer from 'puppeteer';
 import { resolveChromePath } from './chromePath.js';
 import { launchUntrustedBrowser } from '../../../utils/launchUntrustedBrowser.js';
+import { createPinnedProxy } from '../../../utils/pinnedProxy.js';
 import { FONT_FACE_CHECKS } from './fonts.js';
 
 /**
@@ -212,18 +213,22 @@ export function createPdfBrowserService({
    *           signal?: AbortSignal, timeoutMs?: number, settleMs?: number, maxHtmlBytes?: number, userAgent?: string }} opts
    *   `policy.check({url, method, resourceType, isNavigation}) -> {allow, reason?}` is awaited for EVERY request, including each redirect hop;
    *   a denied request is aborted before it is sent. See ai-investigation/render/navigationPolicy.js.
+   *   Below that, all traffic of the page goes through its own pinnedProxy, which checks every connection again with `policy.guard` and
+   *   connects to the address it checked: it also covers what request interception never sees (WebSockets) and a name that changes its IP.
    */
   async function inspectPage(url, { policy, signal, timeoutMs = inspectTimeout, settleMs = 4000, maxHtmlBytes = 3 * 1024 * 1024, userAgent = 'Mozilla/5.0 (compatible; OditoInvestigator/1.0)' } = {}) {
     if (!policy) throw new PdfRenderError('A navigation policy is required.', 'RENDER_POLICY_REQUIRED', 500);
     await acquireInspect(signal);
-    let context = null; let page = null; const t0 = Date.now();
+    let context = null; let page = null; let proxy = null; const t0 = Date.now();
     let onAbort = null;
     try {
       const b = await getBrowser();
       const timings = {};
       let mainBlocked = null; let mainStatus = null; let navError = null;
+      proxy = await createPinnedProxy({ guard: policy.guard, maxBytes: 2 * (policy.maxBytes || 8 * 1024 * 1024) });
       const work = (async () => {
-        context = await b.createBrowserContext();
+        // "<-loopback>": without it Chrome skips the proxy for localhost and link-local addresses.
+        context = await b.createBrowserContext({ proxyServer: proxy.url, proxyBypassList: ['<-loopback>'] });
         page = await context.newPage();
         // Pop-ups / new tabs opened by the page are closed immediately (registered AFTER the main page exists, so it is never one of them).
         const mainTarget = page.target();
@@ -259,10 +264,6 @@ export function createPdfBrowserService({
           if (req.isNavigationRequest() && req.frame() === page.mainFrame() && !mainBlocked) mainBlocked = decision.reason;
           req.abort('blockedbyclient').catch(() => {});
         });
-        page.on('response', (res) => {
-          try { policy.recordResponse({ url: res.url(), remoteAddress: res.remoteAddress()?.ip }); } catch { /* ignore */ }
-        });
-
         const tNav = Date.now();
         let response = null;
         try {
@@ -312,6 +313,7 @@ export function createPdfBrowserService({
       if (onAbort) signal?.removeEventListener?.('abort', onAbort);
       await page?.close().catch(() => {});
       await context?.close().catch(() => {});
+      await proxy?.close().catch(() => {});
       releaseInspect();
       touchIdle();
     }
