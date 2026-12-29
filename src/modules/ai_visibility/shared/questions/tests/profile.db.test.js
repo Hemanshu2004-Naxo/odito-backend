@@ -85,8 +85,11 @@ describe('profile API: GET / PUT', () => {
     assert.deepEqual([stored.industry, stored.sub_industry, stored.target_city, stored.location_source], ['healthcare', 'eye hospital', 'Mumbai', 'user_entered']);
     assert.deepEqual(stored.visibility_profile.services, ['Cataract surgery', 'Retina care']);
     assert.equal(stored.description, 'keep me'); // untouched
-    assert.equal(r.body.data.completeness.ready, true);
+    assert.deepEqual([r.body.data.completeness.ready, r.body.data.completeness.missingRequired], [false, ['country']], 'everything is there except the country');
     assert.deepEqual(r.body.data.resolved.targetCities, ['Mumbai']);
+    const withCountry = res();
+    await updateProfile({ project: stored, body: { country: 'IN' } }, withCountry);
+    assert.deepEqual([withCountry.body.data.completeness.ready, withCountry.body.data.completeness.missingRequired], [true, []]);
 
     const profile = await buildBusinessProfile(String(p._id), { loadSocialProfile: async () => null });
     const set = await generateQuestionSet(profile, noAi);

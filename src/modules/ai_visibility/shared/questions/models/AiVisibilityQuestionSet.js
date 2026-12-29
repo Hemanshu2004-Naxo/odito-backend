@@ -23,13 +23,17 @@ const questionSchema = new mongoose.Schema({
   brandNamed: { type: Boolean, default: false },
   semanticKey: { type: String, default: null },
   validationStatus: { type: String, enum: ['passed', 'user_edited'], default: 'passed' },
+  // Automatic questions: which of the six kinds, whether it is asked in the city or the country, and the profile facts it uses.
+  type: { type: String, default: null },
+  level: { type: String, enum: ['city', 'country', null], default: null },
+  facts: { type: [String], default: undefined },
   service: { type: String, default: null },
   location: { type: String, default: null },
   language: { type: String, default: 'en' },
   templateId: { type: String, default: null },
   priority: { type: String, enum: PRIORITIES, default: 'medium' },
   selectionReason: { type: String, default: '' },
-  source: { type: String, enum: ['template', 'openai', 'user'], default: 'template' },
+  source: { type: String, enum: ['template', 'openai', 'user', 'claude'], default: 'template' },
   enabled: { type: Boolean, default: true },
 }, { _id: false });
 
@@ -44,6 +48,10 @@ const questionSetSchema = new mongoose.Schema({
   language: { type: String, default: 'en' },
   generatedBy: { type: String, enum: Object.values(GENERATED_BY), required: true },
   fallbackReason: { type: String, default: null },
+  // Automatic sets: where the questions are asked, fixed with the set so its runs stay comparable; and the version it was edited from.
+  market: { type: mongoose.Schema.Types.Mixed, default: null },
+  autoApproved: { type: Boolean, default: false },
+  editedFromVersion: { type: Number, default: null },
   model: { type: String, default: null },
   questions: { type: [questionSchema], default: [] },
   missingBusinessInformation: { type: [String], default: [] },

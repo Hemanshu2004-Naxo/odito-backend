@@ -33,7 +33,10 @@ export const INDUSTRY_VALUES = Object.freeze(new Set(INDUSTRIES.map((i) => i.val
 export const isIndustryValue = (v) => typeof v === 'string' && INDUSTRY_VALUES.has(v);
 export const industryLabel = (v) => INDUSTRIES.find((i) => i.value === v)?.label || null;
 
-/** Where a project's target city came from. Only `user_entered` and `google_places` are confirmed. */
-export const LOCATION_SOURCES = Object.freeze(['user_entered', 'google_places', 'website_inferred']);
+/**
+ * Where a project's target city came from. `user_entered` and `google_places` are confirmed; `website_evidence` was read on the website with a
+ * quote that code checked (AI Visibility auto-fill) and may be used; `website_inferred` is only a suggestion.
+ */
+export const LOCATION_SOURCES = Object.freeze(['user_entered', 'google_places', 'website_inferred', 'website_evidence']);
 
 export default { INDUSTRIES, INDUSTRY_VALUES, isIndustryValue, industryLabel, LOCATION_SOURCES };

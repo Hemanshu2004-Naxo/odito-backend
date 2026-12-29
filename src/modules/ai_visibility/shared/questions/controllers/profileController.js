@@ -5,6 +5,8 @@ import { LoggerUtil } from '../../../../../utils/LoggerUtil.js';
 import { INDUSTRIES, isIndustryValue } from '../../../../../config/industries.js';
 import { normalizeBusinessProfile } from '../../services/businessProfileService.js';
 import { sanitizeFact } from '../../utils/text.js';
+import { autoFillDto, markUserFields } from '../../../auto_profile/autoProfileService.js';
+import { resumeAfterInput } from '../../../auto_profile/autoRunService.js';
 import { sanitizeList, buildQuestionInputs } from '../services/questionInputs.js';
 
 /**
@@ -33,6 +35,12 @@ const loadSocial = async (id) => {
   try { return await SocialBusinessProfile.findOne({ project_id: id }).select('services competitors').lean(); } catch { return null; }
 };
 
+/** The profile plus where its automatic values were read (null when the website was never read for this project). */
+async function withSources(project) {
+  const social = await loadSocial(project._id);
+  return { ...toProfileDto(project, social), autoFill: await autoFillDto(project, social).catch(() => null) };
+}
+
 /** The view model the profile screen renders. Exported for tests. */
 export function toProfileDto(project, social) {
   const profile = normalizeBusinessProfile({ project, socialProfile: social });
@@ -44,6 +52,10 @@ export function toProfileDto(project, social) {
   if (!profile.business.subIndustry) missingProfile.push('sub_industry');
   if (project.seo_scope === 'local' && !profile.market.city) missingProfile.push('target_city');
   if (!profile.market.countryCode) missingProfile.push('country');
+  // Without these no question can be written, or no search can be placed: they block "Ready for questions".
+  const missingRequired = [];
+  if (!inputs.categories.length && !inputs.services.length) missingRequired.push('business_or_services');
+  if (!profile.market.countryCode) missingRequired.push('country');
   return {
     project: {
       name: profile.business.name,
@@ -84,10 +96,11 @@ export function toProfileDto(project, social) {
     },
     completeness: {
       missingProfile,
+      missingRequired,
       missingForQuestions: missing,
       conflicts: profile.market.conflicts,
       warnings: profile.warnings,
-      ready: !profile.warnings.includes('location_conflict') && inputs.categories.length + inputs.services.length > 0,
+      ready: !profile.warnings.includes('location_conflict') && missingRequired.length === 0,
     },
     profileHash: profile.profileHash,
     industries: INDUSTRIES,
@@ -98,7 +111,7 @@ export async function getProfile(req, res) {
   try {
     const project = await loadProject(req.project._id);
     if (!project) return res.status(404).json(ResponseUtil.error('Project not found', 404));
-    return res.json(ResponseUtil.success(toProfileDto(project, await loadSocial(project._id))));
+    return res.json(ResponseUtil.success(await withSources(project)));
   } catch (error) {
     LoggerUtil.error('AI Visibility profile: load failed', { projectId: String(req.project?._id) });
     return res.status(500).json(ResponseUtil.error('Could not load the business profile', 500));
@@ -161,13 +174,15 @@ export async function updateProfile(req, res) {
     if (Object.keys(errors).length) return res.status(422).json(ResponseUtil.error('Some details could not be saved', 422, { code: 'INVALID_PROFILE', fields: errors }));
     if (!Object.keys(set).length) return res.status(400).json(ResponseUtil.error('Nothing to save', 400, { code: 'NO_CHANGES' }));
     if (Object.keys(set).some((k) => k.startsWith('visibility_profile.'))) set['visibility_profile.updated_at'] = new Date();
+    await markUserFields(req.project._id, Object.keys(set).filter((k) => !['location_source', 'visibility_profile.updated_at'].includes(k)));
     const updated = await SeoProject.findOneAndUpdate(
       { _id: req.project._id, user_id: req.project.user_id, is_deleted: { $ne: true } },
       { $set: set },
       { returnDocument: 'after', runValidators: true },
     ).lean();
     if (!updated) return res.status(404).json(ResponseUtil.error('Project not found', 404));
-    return res.json(ResponseUtil.success(toProfileDto(updated, await loadSocial(updated._id)), 'Business profile saved'));
+    await resumeAfterInput(req.project._id).catch(() => {}); // an automatic run may be waiting for this answer
+    return res.json(ResponseUtil.success(await withSources(updated), 'Business profile saved'));
   } catch (error) {
     LoggerUtil.error('AI Visibility profile: save failed', { projectId: String(req.project?._id), name: error?.name });
     if (error?.name === 'ValidationError') return res.status(422).json(ResponseUtil.error('Some details could not be saved', 422, { code: 'INVALID_PROFILE' }));

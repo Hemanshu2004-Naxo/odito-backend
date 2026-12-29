@@ -1,9 +1,11 @@
+import crypto from 'crypto';
 import AiVisibilityQuestionSet from '../models/AiVisibilityQuestionSet.js';
 import { VisibilityError, VISIBILITY_ERROR } from '../../errors/visibilityErrors.js';
-import { QUESTION_STATUS, GROUPS, MAX_DRAFTS_PER_DAY, QUESTION_LIMITS } from '../config/questionConfig.js';
+import { QUESTION_STATUS, GROUPS, GENERATED_BY, MAX_DRAFTS_PER_DAY, QUESTION_LIMITS } from '../config/questionConfig.js';
 import { generateQuestionSet } from './questionGenerationService.js';
 import { validateQuestion } from '../validators/questionValidator.js';
-import { normalizeForMatching } from '../../services/brandMatchingService.js';
+import { normalizeForMatching, findMentions } from '../../services/brandMatchingService.js';
+import { MIN_QUESTIONS_PER_RUN, MAX_QUESTIONS_PER_RUN } from '../../../google_aio_visibility/config/googleAioConfig.js';
 import { cleanText } from '../../utils/text.js';
 
 /**
@@ -48,7 +50,10 @@ export async function createDraft({ profile, userId = null, maxVisibility = null
         inputs: generated.inputs,
         language: generated.language,
         generatedBy: generated.generatedBy,
-        fallbackReason: generated.fallbackReason,
+        fallbackReason: generated.fallbackReason ?? null,
+        market: generated.market ?? null,
+        autoApproved: Boolean(generated.autoApproved),
+        editedFromVersion: generated.editedFromVersion ?? null,
         model: generated.model,
         questions: generated.questions,
         missingBusinessInformation: generated.missingBusinessInformation,
@@ -143,6 +148,42 @@ export async function approveQuestionSet({ projectId, setId, userId = null, now 
   return Model.findOne({ _id: setId, projectId }).lean();
 }
 
+/**
+ * Edit the approved AUTOMATIC set: the full new list of 3 to 6 questions becomes a new approved version, the old one is archived, so runs
+ * of different versions are never mixed. A question whose text is unchanged keeps its id. `version` = the version the customer was editing.
+ * @throws {VisibilityError} QUESTION_SET_NOT_FOUND | QUESTION_SET_STATE | QUESTION_SET_INVALID (issues: [{ index, code }])
+ */
+export async function editApprovedSet({ projectId, version, questions, profile, userId = null }, deps = {}) {
+  const Model = deps.Model || AiVisibilityQuestionSet;
+  const set = await getApprovedQuestionSet(projectId, { Model });
+  if (!set) throw notFound();
+  if (set.generatedBy !== GENERATED_BY.CLAUDE) throw stateError('This question set is changed by creating a new draft.');
+  if (set.version !== version) throw stateError('The questions were changed in the meantime. Reload the page and try again.');
+  const invalid = (issues) => new VisibilityError(VISIBILITY_ERROR.QUESTION_SET_INVALID, 'Some questions cannot be used', { issues });
+  if (!Array.isArray(questions) || questions.length < MIN_QUESTIONS_PER_RUN || questions.length > MAX_QUESTIONS_PER_RUN) throw invalid([{ code: 'QUESTION_COUNT_INVALID', min: MIN_QUESTIONS_PER_RUN, max: MAX_QUESTIONS_PER_RUN }]);
+  const issues = [];
+  const seen = new Set();
+  const next = questions.map((input, index) => {
+    const text = cleanText(typeof input?.text === 'string' ? input.text : '', QUESTION_LIMITS.maxLength + 50) || '';
+    const before = set.questions.find((q) => q.id === input?.id) || null;
+    if (before && before.text === text) { seen.add(normalizeForMatching(text)); return before; }
+    const inCity = Boolean(set.market?.city) && findMentions(text, [set.market.city]).length > 0;
+    const question = {
+      id: crypto.randomUUID(), group: GROUPS.VISIBILITY, intent: before?.intent || 'discovery', type: before?.type || null, text, source: 'user', validationStatus: 'user_edited',
+      level: inCity ? 'city' : 'country', location: inCity ? set.market.city : null, language: set.language, priority: 'medium', enabled: true,
+    };
+    for (const code of validateQuestion(question, { profile, inputs: set.inputs, userEdited: true })) issues.push({ index, code });
+    const key = normalizeForMatching(text);
+    if (key && seen.has(key)) issues.push({ index, code: 'DUPLICATE_QUESTION' });
+    seen.add(key);
+    return question;
+  });
+  if (issues.length) throw invalid(issues);
+  if (next.length === set.questions.length && next.every((q, i) => q === set.questions[i])) throw invalid([{ code: 'NO_CHANGES' }]);
+  const draft = await createDraft({ profile, userId }, { ...deps, generate: async () => ({ ...set, profileHash: profile.profileHash, questions: next, editedFromVersion: set.version, autoApproved: false }) });
+  return approveQuestionSet({ projectId, setId: draft._id, userId, ...(deps.now ? { now: deps.now } : {}) }, { Model });
+}
+
 /** A draft the owner does not want: kept as history, never executed. */
 export async function discardDraft({ projectId, setId, now = () => new Date() }, { Model = AiVisibilityQuestionSet } = {}) {
   const res = await Model.updateOne({ _id: setId, projectId, status: QUESTION_STATUS.DRAFT }, { $set: { status: QUESTION_STATUS.ARCHIVED, archivedAt: now() } });
@@ -153,4 +194,4 @@ export async function discardDraft({ projectId, setId, now = () => new Date() },
   return Model.findOne({ _id: setId, projectId }).lean();
 }
 
-export default { createDraft, listQuestionSets, getQuestionSet, getApprovedQuestionSet, updateDraftQuestion, approveQuestionSet, discardDraft };
+export default { createDraft, listQuestionSets, getQuestionSet, getApprovedQuestionSet, updateDraftQuestion, editApprovedSet, approveQuestionSet, discardDraft };

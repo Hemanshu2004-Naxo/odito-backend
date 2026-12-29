@@ -32,6 +32,9 @@ export function toQuestionSetDto(set, { currentProfileHash = null } = {}) {
     generatorVersion: set.generatorVersion,
     generatedBy: set.generatedBy,
     fallbackReason: set.fallbackReason ?? null,
+    automatic: set.generatedBy === 'claude',
+    editedFromVersion: set.editedFromVersion ?? null,
+    market: set.market ? { split: set.market.split, city: set.market.city ?? null, countryName: set.market.countryName, countryCode: set.market.countryCode } : null,
     model: set.model ?? null,
     language: set.language ?? 'en',
     inputs: set.inputs ?? null,
@@ -42,7 +45,7 @@ export function toQuestionSetDto(set, { currentProfileHash = null } = {}) {
     profileChanged: currentProfileHash ? currentProfileHash !== set.profileHash : null,
     questions: (set.questions || []).map((q) => ({
       id: q.id, group: q.group, text: q.text, intent: q.intent, topic: q.topic ?? null, brandNamed: q.brandNamed ?? q.group === 'brand_reputation',
-      validationStatus: q.validationStatus ?? 'passed', service: q.service ?? null, location: q.location ?? null,
+      validationStatus: q.validationStatus ?? 'passed', type: q.type ?? null, level: q.level ?? null, facts: q.facts ?? [], service: q.service ?? null, location: q.location ?? null,
       language: q.language, templateId: q.templateId ?? null, priority: q.priority, selectionReason: q.selectionReason, source: q.source, enabled: q.enabled,
     })),
     counts: {
@@ -149,6 +152,19 @@ export async function approve(req, res) {
   }
 }
 
+/** Save an edited list of the automatic questions as a new version. Body: { version, questions: [{ id?, text }] }. */
+export async function editApproved(req, res) {
+  try {
+    const { version, questions } = req.body && typeof req.body === 'object' ? req.body : {};
+    if (!Number.isInteger(version) || !Array.isArray(questions) || questions.length > 20) return fail(res, 400, 'version and questions are required');
+    const profile = await buildBusinessProfile(req.project._id);
+    const set = await sets.editApprovedSet({ projectId: req.project._id, version, questions, profile, userId: req.user?._id || null });
+    return res.json(ResponseUtil.success(toQuestionSetDto(set, { currentProfileHash: profile.profileHash }), 'Questions saved as a new version'));
+  } catch (error) {
+    return handleError(res, error, req, 'save the questions');
+  }
+}
+
 export async function discard(req, res) {
   try {
     if (!objectIdOr404(res, req.params.setId, 'Question set')) return undefined;
@@ -167,4 +183,4 @@ export function getQuestionBank(_req, res) {
   }));
 }
 
-export default { generateQuestions, listQuestionSets, getApproved, getQuestionSetById, updateQuestion, approve, discard, getQuestionBank };
+export default { generateQuestions, listQuestionSets, getApproved, getQuestionSetById, updateQuestion, approve, editApproved, discard, getQuestionBank };

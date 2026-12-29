@@ -205,6 +205,9 @@ export function buildGenerationReport({ visibility, source, templateStats, model
  */
 export async function generateQuestionSet(profile, { provider = new OpenAiPromptProvider(), config = getQuestionConfig(), maxVisibility = null } = {}) {
   // Contradictory location data must be resolved by the customer first: questions are never built on a guessed target city.
+  if (!profile.market.countryCode) {
+    throw new VisibilityError(VISIBILITY_ERROR.INSUFFICIENT_PROFILE, 'Choose the target country in the business profile first', { code: 'PROFILE_COUNTRY_MISSING' });
+  }
   if ((profile.warnings || []).includes('location_conflict')) {
     throw new VisibilityError(VISIBILITY_ERROR.INSUFFICIENT_PROFILE, 'Confirm the target city in the business profile: the project has two different cities on record', { code: 'PROFILE_LOCATION_CONFLICT', conflicts: profile.market.conflicts });
   }

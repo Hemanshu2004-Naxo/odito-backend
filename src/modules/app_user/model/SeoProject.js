@@ -85,7 +85,7 @@ const seoProjectSchema = new mongoose.Schema({
   // How target_city / location were obtained. Only user_entered and google_places count as confirmed.
   location_source: {
     type: String,
-    enum: ['user_entered', 'google_places', 'website_inferred', null],
+    enum: ['user_entered', 'google_places', 'website_inferred', 'website_evidence', null],
     default: null
   },
 

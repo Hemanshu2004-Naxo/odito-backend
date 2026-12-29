@@ -22,7 +22,7 @@ export const GROUPS = Object.freeze({ VISIBILITY: 'visibility', BRAND_REPUTATION
 export const BRAND_INTENT = 'brand_reputation';
 
 export const QUESTION_STATUS = Object.freeze({ DRAFT: 'draft', APPROVED: 'approved', ARCHIVED: 'archived' });
-export const GENERATED_BY = Object.freeze({ OPENAI: 'openai', TEMPLATE: 'template', TEMPLATE_FALLBACK: 'template_fallback' });
+export const GENERATED_BY = Object.freeze({ OPENAI: 'openai', TEMPLATE: 'template', TEMPLATE_FALLBACK: 'template_fallback', CLAUDE: 'claude' });
 export const PRIORITIES = Object.freeze(['high', 'medium', 'low']);
 
 export const QUESTION_LIMITS = Object.freeze({ minLength: 15, maxLength: 300, maxQuestions: 50, maxBrandQuestions: 5 });

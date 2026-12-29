@@ -2,7 +2,7 @@ import express from 'express';
 import auth from '../../../../user/middleware/auth.js';
 import { validateProjectAccess } from '../../../../../middleware/auth.middleware.js';
 import {
-  generateQuestions, listQuestionSets, getApproved, getQuestionSetById, updateQuestion, approve, discard, getQuestionBank,
+  generateQuestions, listQuestionSets, getApproved, getQuestionSetById, updateQuestion, approve, editApproved, discard, getQuestionBank,
 } from '../controllers/questionSetController.js';
 import { getProfile, updateProfile } from '../controllers/profileController.js';
 
@@ -20,6 +20,7 @@ router.put('/projects/:id/profile', validateProjectAccess(), updateProfile);
 router.post('/projects/:id/question-sets', validateProjectAccess(), generateQuestions);
 router.get('/projects/:id/question-sets', validateProjectAccess(), listQuestionSets);
 router.get('/projects/:id/question-sets/approved', validateProjectAccess(), getApproved);
+router.put('/projects/:id/question-sets/approved/questions', validateProjectAccess(), editApproved);
 router.get('/projects/:id/question-sets/:setId', validateProjectAccess(), getQuestionSetById);
 router.patch('/projects/:id/question-sets/:setId/questions/:questionId', validateProjectAccess(), updateQuestion);
 router.post('/projects/:id/question-sets/:setId/approve', validateProjectAccess(), approve);
