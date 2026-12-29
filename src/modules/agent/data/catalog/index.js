@@ -20,6 +20,7 @@ export const EXCLUDED_COLLECTIONS = Object.freeze([
   'jobs', 'job_groups', 'url_selections', 'seo_scan_runs', 'seo_provider_requests', 'seo_audit_url_pool', 'seo_page_failures',
   'serp_standard_control', 'serp_standard_tasks', 'verification_batches', 'page_verification_runs', 'audit_fix_logs',
   'dataforseo_api_cache', 'pagespeed_cache', 'competitor_enrichment_usage', 'competitor_local_usage', 'social_ai_usage', 'social_cleanup_records',
+  'ai_visibility_auto_profiles', 'ai_visibility_auto_runs', 'ai_visibility_spend_days', 'ai_visibility_spend_reservations',
   // agent internals
   'agent_changes', 'agent_runs', 'agent_run_steps', 'agent_tool_calls', 'agent_tool_policies', 'agent_usage_counters',
   'agent_review_reply_drafts', 'agent_search_console_cache', 'agent_index_status_cache',

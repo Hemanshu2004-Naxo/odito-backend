@@ -7,6 +7,11 @@ import * as evidenceService from '../services/evidenceService.js';
 import { startManualRun, previewRun } from '../services/startRunService.js';
 import { retryFailedQuestions } from '../services/retryFailedService.js';
 import { QUESTIONS_PER_RUN } from '../config/googleAioConfig.js';
+import { settleRun } from '../workers/runWorker.js';
+import { accountSpendToday } from '../services/spendLimits.js';
+import { buildInsights } from '../analysis/insights.js';
+import { autoRunDto, markViewed } from '../../auto_profile/autoRunService.js';
+import { claudeLocationOf } from '../claude/claudePlace.js';
 
 /**
  * Google AI Overview Visibility HTTP handlers. Mounted behind `auth` + validateProjectAccess() (req.project is proven to belong to
@@ -18,6 +23,12 @@ import { QUESTIONS_PER_RUN } from '../config/googleAioConfig.js';
 
 const MAX_PAGE_SIZE = 50;
 const DEFAULT_PAGE_SIZE = 10;
+
+/** The daily spending limits. The response carries `availableAt`, so the page can say when the next run is possible. */
+const LIMIT_REFUSALS = {
+  ACCOUNT_DAILY_LIMIT: [429, 'Your account has reached its daily limit for AI Visibility runs.'],
+  SYSTEM_DAILY_LIMIT: [429, 'AI Visibility is very busy today. New runs are possible again tomorrow.'],
+};
 
 const REFUSALS = {
   DISABLED: [503, 'Google AI Overview Visibility is not enabled'],
@@ -36,6 +47,7 @@ const REFUSALS = {
   LOCATION_LOOKUP_FAILED: [503, null],
   INVALID_LANGUAGE_CODE: [422, 'The project language is not valid for Google search.'],
   PROJECT_DAILY_LIMIT: [429, null],
+  ...LIMIT_REFUSALS,
 };
 
 const fail = (res, status, message, details = null) => res.status(status).json(ResponseUtil.error(message, status, details));
@@ -72,6 +84,8 @@ export function toSummaryDto(run) {
     questionStats: run.questionStats || null,
     questionSetId: run.questionSetId ? String(run.questionSetId) : null,
     questionSetVersion: run.questionSetVersion ?? null,
+    questionCount: run.questionSnapshot?.length ?? run.progress?.total ?? null,
+    trigger: run.trigger?.source ?? 'manual',
     selectionMode: run.selectionMode ?? null,
     location: run.serp ? { code: run.serp.locationCode, name: run.serp.locationName ?? null, languageCode: run.serp.languageCode, device: run.serp.device, os: run.serp.os } : null,
     metrics: run.metrics ?? null,
@@ -100,7 +114,7 @@ export function toDetailDto(run) {
       ownedHost: run.target.targetHost ?? null,
     } : null,
     market: run.market ?? null,
-    questions: (run.questionSnapshot || []).map((q, i) => ({ position: i + 1, questionId: q.questionId, intent: q.intent, question: q.text, service: q.service ?? null, location: q.location ?? null, language: q.language })),
+    questions: (run.questionSnapshot || []).map((q, i) => ({ position: i + 1, questionId: q.questionId, intent: q.intent, question: q.text, type: q.type ?? null, level: q.level ?? null, service: q.service ?? null, location: q.location ?? null, language: q.language })),
     policy: run.policy ?? null,
   };
 }
@@ -128,7 +142,7 @@ export function toOverviewDto(run) {
     competitors: m.competitors || [],
     cost: m.cost ?? null,
     limitations: m.limitations || [],
-    // Claude's figures for the same five questions (null when the run did not ask Claude). Kept apart: they never change a Google figure.
+    // Claude's figures for the same questions (null when the run did not ask Claude). Kept apart: they never change a Google figure.
     claude: m.claude ?? null,
     sampled: true,
   };
@@ -140,6 +154,7 @@ export function observationOf(e) {
   if (e.status === 'failed') return 'request_failed';
   if (e.status === 'skipped') return 'not_sent';
   if (e.status === 'cancelled') return 'cancelled';
+  if (e.status === 'waiting') return 'waiting';
   return 'pending';
 }
 
@@ -167,6 +182,8 @@ export function toClaudeEvidenceDto(c, { detail = false } = {}) {
   const dto = {
     status: c.status,
     model: c.modelName ?? null,
+    // Where Claude was told to search from; { set: false } = "Claude location not set". null = no request on record.
+    searchLocation: claudeLocationOf(c.request),
     attempts: c.attempts ?? 0,
     brandMentioned: a?.mention?.mentioned ?? null,
     mentionStatus: a?.mention?.status ?? null,
@@ -176,6 +193,10 @@ export function toClaudeEvidenceDto(c, { detail = false } = {}) {
     referenceCount: refs.length,
     ownedPages: a?.ownedPages || [],
     competitors: (a?.competitors || []).map((x) => ({ name: x.name, mentioned: x.mentioned, cited: x.cited })),
+    companies: Array.isArray(c.companies) ? c.companies.map((x) => x.name) : null,
+    searched: a?.searched ?? null,
+    foundNotCited: a?.retrievedNotCited ?? null,
+    matchedName: a?.mention?.matchedName ?? null,
     analysisStatus: c.analysisStatus ?? null,
     retrievedAt: c.datetime ?? c.completedAt ?? null,
     cost: c.cost ?? null,
@@ -220,6 +241,8 @@ export function toEvidenceDto(e, { detail = false } = {}) {
     position: e.position,
     question: e.questionText,
     intent: e.intent ?? null,
+    type: e.type ?? null,
+    level: e.level ?? null,
     service: e.service ?? null,
     location: { code: e.locationCode ?? null, name: e.locationName ?? null },
     language: e.languageCode ?? e.language,
@@ -231,12 +254,14 @@ export function toEvidenceDto(e, { detail = false } = {}) {
     aiOverviewPresent: e.status === 'succeeded' ? Boolean(e.aiOverview?.present) : null,
     brandMentioned: a?.mention?.mentioned ?? null,
     mentionStatus: a?.mention?.status ?? null,
+    matchedName: a?.mention?.matchedName ?? null,
     mentionExcerpt: a?.mention?.excerpt ?? null,
     websiteCited: a?.ownedCited ?? null,
     referencesStatus: a?.referencesStatus ?? null,
     referenceCount: refs.length,
     ownedPages: a?.ownedPages || [],
     competitors: (a?.competitors || []).map((c) => ({ name: c.name, mentioned: c.mentioned, cited: c.cited })),
+    companies: Array.isArray(e.companies) ? e.companies.map((c) => c.name) : null,
     analysisStatus: e.analysisStatus ?? null,
     retrievedAt: e.serp?.datetime ?? e.completedAt ?? null,
     cost: e.cost ?? null,
@@ -265,7 +290,7 @@ export function toEvidenceDto(e, { detail = false } = {}) {
     references: refs.map((r) => ({ url: r.url, host: r.host ?? null, title: r.title ?? null, source: r.source ?? null, snippet: r.snippet ?? null, kind: r.kind, isOwned: Boolean(r.isOwned) })),
     rejectedReferences: e.aiOverview?.rejectedReferences ?? 0,
     serp: e.serp ? { checkUrl: e.serp.checkUrl ?? null, itemsCount: e.serp.itemsCount ?? null } : null,
-    request: e.request ? { endpoint: 'serp/google/organic/live/advanced', ...e.request } : null,
+    request: e.request ? { endpoint: e.task ? 'serp/google/organic/task_post' : 'serp/google/organic/live/advanced', ...e.request } : null,
     // What the provider said (HTTP status, task code and message, attempts, durations). Never credentials or headers.
     diagnostics: e.diagnostics ? {
       httpStatus: e.diagnostics.httpStatus ?? null, providerCode: e.diagnostics.providerCode ?? null, providerMessage: e.diagnostics.providerMessage ?? null,
@@ -286,7 +311,7 @@ export async function startRun(req, res) {
       if (!Array.isArray(body.questionIds) || body.questionIds.length > 20 || body.questionIds.some((id) => typeof id !== 'string' || !id || id.length > 100)) return fail(res, 400, 'questionIds must be a list of question ids');
       questionIds = body.questionIds;
     }
-    // Claude is opt-in (five more paid requests): only an explicit boolean true asks for it.
+    // Claude is opt-in (one more paid request per question): only an explicit boolean true asks for it.
     if (body.includeClaude !== undefined && typeof body.includeClaude !== 'boolean') return fail(res, 400, 'includeClaude must be true or false');
     const result = await startManualRun({ projectId: req.project._id, userId: req.project.user_id, questionIds, device, includeClaude: body.includeClaude === true });
     if (result.scheduled) return res.status(202).json(ResponseUtil.success(toSummaryDto(result.run), 'Google AI Overview run queued'));
@@ -313,11 +338,11 @@ export async function getQuestionSelection(req, res) {
     const { set, selection, location, locationError, serp } = preview;
     return res.json(ResponseUtil.success({
       ready: !locationError,
-      required: QUESTIONS_PER_RUN,
+      required: selection.snapshot.length,
       questionSetId: String(set._id),
       questionSetVersion: set.version,
       mode: selection.mode,
-      questions: selection.snapshot.map((q, i) => ({ position: i + 1, questionId: q.questionId, intent: q.intent, question: q.text, service: q.service, location: q.location })),
+      questions: selection.snapshot.map((q, i) => ({ position: i + 1, questionId: q.questionId, intent: q.intent, question: q.text, type: q.type ?? null, level: q.level ?? null, service: q.service, location: q.location })),
       excludedCount: selection.excluded.length,
       location: location ? { code: location.locationCode, name: location.locationName, method: location.method } : null,
       languageCode: serp?.languageCode ?? null,
@@ -338,7 +363,18 @@ export async function getSummary(req, res) {
     // While the failed questions of a finished run are being retried that run is `running`, but its previous metrics are still the
     // truthful answer: keep showing them (as a partial run) instead of falling back to an older run or an empty page.
     const retrying = active && active.retryCount > 0 && active.metrics ? { ...active, status: 'partial' } : null;
-    return res.json(ResponseUtil.success({ latest: toSummaryDto(latest), active: toSummaryDto(active), overview: toOverviewDto(retrying || finished) }));
+    // Only what the page needs to say when the next run is possible; the amounts themselves stay on the server.
+    const spend = await accountSpendToday({ userId: req.project.user_id });
+    const limit = { reached: spend.used >= spend.limit, availableAt: spend.resetsAt };
+    const auto = await autoRunDto(req.project).catch(() => null);
+    if (auto) markViewed(req.project._id).catch(() => {});
+    const shown = retrying || finished;
+    const overview = toOverviewDto(shown);
+    if (overview) {
+      const [docs, comparable] = await Promise.all([evidenceService.loadForInsights({ runId: shown._id }), runs.countFinishedRuns({ projectId: req.project._id, questionSetVersion: shown.questionSetVersion })]);
+      Object.assign(overview, buildInsights(docs), { trigger: shown.trigger?.source ?? 'manual', comparableRuns: comparable });
+    }
+    return res.json(ResponseUtil.success({ auto, latest: toSummaryDto(latest), active: toSummaryDto(active), overview, limit }));
   } catch (error) {
     LoggerUtil.error('Google AI Overview visibility: summary failed', { projectId: String(req.project?._id) });
     return fail(res, 500, 'Could not load the visibility summary');
@@ -372,6 +408,7 @@ export async function cancelRun(req, res) {
   try {
     if (!objectIdOr404(res, req.params.runId, 'Run')) return undefined;
     const { result, run } = await runs.requestCancel({ projectId: req.project._id, runId: req.params.runId });
+    if (result === 'cancelled') await settleRun(run);
     if (result === 'not_found') return fail(res, 404, 'Run not found');
     if (result === 'not_cancellable') return fail(res, 409, 'This run has already finished');
     return res.status(result === 'cancelled' ? 200 : 202).json(ResponseUtil.success(toSummaryDto(run), result === 'cancelled' ? 'Run cancelled' : 'Cancellation requested'));
@@ -386,10 +423,11 @@ const RETRY_REFUSALS = {
   RUN_NOT_FOUND: [404, 'Run not found'],
   RUN_NOT_RETRYABLE: [409, 'Only a finished run with failed questions can be retried'],
   NO_FAILED_QUESTIONS: [409, 'This run has no failed questions to retry'],
+  ...LIMIT_REFUSALS,
   RETRY_LIMIT_REACHED: [429, 'The failed questions of this run have already been retried the maximum number of times'],
 };
 
-/** Re-send ONLY the failed questions of a finished run (same run, same five questions); answered questions are never re-sent. */
+/** Re-send ONLY the failed questions of a finished run (same run, same questions); answered questions are never re-sent. */
 export async function retryFailed(req, res) {
   try {
     if (!objectIdOr404(res, req.params.runId, 'Run')) return undefined;
@@ -397,7 +435,7 @@ export async function retryFailed(req, res) {
     if (result.scheduled) return res.status(202).json(ResponseUtil.success(toSummaryDto(result.run), 'Retrying the failed questions'));
     if (result.reason === 'ACTIVE_RUN_EXISTS') return res.status(409).json({ ...ResponseUtil.error('A visibility run is already in progress for this project', 409), data: toSummaryDto(result.run) });
     const refusal = RETRY_REFUSALS[result.reason];
-    if (refusal) return fail(res, refusal[0], refusal[1], { code: result.reason });
+    if (refusal) return fail(res, refusal[0], refusal[1], { code: result.reason, ...(result.details || {}) });
     return fail(res, 500, 'Could not retry the failed questions');
   } catch (error) {
     LoggerUtil.error('Google AI Overview visibility: retry failed', { projectId: String(req.project?._id), code: error?.code });
@@ -405,7 +443,7 @@ export async function retryFailed(req, res) {
   }
 }
 
-/** The (at most five) evidence rows of one run, without overview text. */
+/** The evidence rows of one run, without overview text. */
 export async function listRunEvidence(req, res) {
   try {
     if (!objectIdOr404(res, req.params.runId, 'Run')) return undefined;
@@ -448,7 +486,9 @@ export async function getTrend(req, res) {
     const range = parseRange(req.query);
     if (range.error) return fail(res, 400, range.error);
     const items = await runs.listFinishedRunsInRange({ projectId: req.project._id, from: range.from, to: range.to });
+    const basis = (m) => (m?.denominator ? { count: m.count, denominator: m.denominator } : null);
     const points = items.map((r) => ({
+      counts: r.metrics ? { mention: basis(r.metrics.brandMention), citation: basis(r.metrics.websiteCitation), claudeMention: basis(r.metrics.claude?.brandMention), claudeCitation: basis(r.metrics.claude?.websiteCitation) } : null,
       runId: String(r._id), at: r.completedAt ?? r.createdAt, status: r.status, questionSetVersion: r.questionSetVersion,
       aiOverviewRate: r.metrics?.aiOverview?.rate ?? null, brandMentionRate: r.metrics?.brandMention?.rate ?? null,
       websiteCitationRate: r.metrics?.websiteCitation?.rate ?? null, uniqueCitedPages: r.metrics?.uniqueCitedPages?.count ?? null,

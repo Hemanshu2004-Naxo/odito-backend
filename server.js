@@ -95,6 +95,7 @@ import { startAgentChangeScheduler } from './src/modules/agent/service/changeSch
 import { startAgentRunRecoveryScheduler } from './src/modules/agent/service/agentRunRecovery.js';
 import { startPluginFixNoticeScheduler } from './src/modules/external_integration/service/pluginFixNotices.js';
 import { startWeeklyPlanScheduler } from './src/modules/weekly_tasks/scheduler/weeklyPlanScheduler.js';
+import { startAutoVisibilityScheduler } from './src/modules/ai_visibility/auto_profile/autoScheduler.js';
 import { startGoogleAioVisibilityScheduler } from './src/modules/ai_visibility/google_aio_visibility/workers/recoveryScheduler.js';
 import { startReviewSnapshotScheduler } from './src/services/google/business_profile/businessProfileReviewSnapshotScheduler.js';
 import { startSeoScanWorker } from './src/modules/dataforseo-api/seo_data/worker/seoScanWorker.js';
@@ -326,6 +327,7 @@ const startServer = async () => {
 
   // Google AI Overview Visibility: same recovery model (queued runs, expired leases). OFF unless GOOGLE_AIO_VISIBILITY_ENABLED=true.
   startGoogleAioVisibilityScheduler();
+  startAutoVisibilityScheduler();
   // AI Campaign Builder — Phase 8 automation: every 15 minutes, scans for
   // enabled automation policies whose scheduled window has arrived and runs
   // them (observe/recommend/execute per policy). Global kill switch:

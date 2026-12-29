@@ -143,6 +143,8 @@ const CASCADE_REGISTRY = [
   // Google AI Overview Visibility (own collections; never mixed with the ChatGPT ones above).
   { category: 'ai', collection: 'google_aio_visibility_runs', field: 'projectId' },
   { category: 'ai', collection: 'google_aio_visibility_evidence', field: 'projectId' },
+  { category: 'ai', collection: 'ai_visibility_auto_profiles', field: 'projectId' },
+  { category: 'ai', collection: 'ai_visibility_auto_runs', field: 'projectId' },
 
   // 9. Jobs (8 = screenshot metadata, handled separately below — it needs
   // file cleanup before its documents can be deleted)

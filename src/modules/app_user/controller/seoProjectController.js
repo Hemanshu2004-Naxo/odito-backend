@@ -1,4 +1,5 @@
 import { ResponseUtil } from '../../../utils/ResponseUtil.js';
+import { startAutoVisibilityOnCreate } from '../../ai_visibility/auto_profile/autoRunService.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 import SeoProject from '../model/SeoProject.js';
 import { JobService } from '../../jobs/service/jobService.js';
@@ -290,6 +291,8 @@ const createSeoProject = async (req, res) => {
 
     // After the response: queue the Domain Overview collection on the SEO scan queue, so the page has saved data on the first visit.
     queueCollectionOnCreate(savedProject, req.user._id);
+    // AI Visibility fills its profile, writes its questions and runs on its own (off by default; separate from the audit).
+    startAutoVisibilityOnCreate(savedProject, req.user._id);
 
   } catch (error) {
     LoggerUtil.error('Error creating SEO project', error, { userId: req.user?._id });
