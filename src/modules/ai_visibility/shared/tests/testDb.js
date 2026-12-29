@@ -3,6 +3,11 @@ import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 
 dotenv.config();
+// Many test runs share one database and one day: the system limit must not stop them (limit tests pass their own numbers).
+// No test may reach a paid provider: without credentials a forgotten stub is refused instead of billed.
+for (const k of ['DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD', 'ANTHROPIC_API_KEY']) delete process.env[k];
+process.env.AI_VISIBILITY_SYSTEM_DAILY_LIMIT = '1000000';
+process.env.AI_VISIBILITY_SYSTEM_DAILY_ALERT = '1000000';
 
 /**
  * Isolated database for AI Visibility integration tests. The name is forced (never the dev/prod database from MONGO_URI) and

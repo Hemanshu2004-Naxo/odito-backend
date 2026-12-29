@@ -1,4 +1,5 @@
 import { analyzeOverview } from '../analysis/overviewAnalysis.js';
+import { hostBelongsTo } from '../analysis/ownNames.js';
 
 /**
  * Brand / domain / competitor analysis of ONE Claude answer. Pure. It is the same analysis as for a Google AI Overview, on the same
@@ -16,7 +17,18 @@ export const CLAUDE_ANALYSIS_VERSION = 'claude_analysis_v1';
  * @param {object} target  the run's measurement target (brandNames, competitors, targetHost, ownedHosts ...)
  */
 export function analyzeClaudeResponse(answer, target) {
-  return { ...analyzeOverview({ text: answer.text, markdown: answer.markdown, references: answer.references }, target), analysisVersion: CLAUDE_ANALYSIS_VERSION };
+  const base = analyzeOverview({ text: answer.text, markdown: answer.markdown, references: answer.references }, target);
+  const found = Array.isArray(answer.searchResults) ? answer.searchResults : null; // null = not recorded
+  const calls = answer.usage?.webSearchCalls;
+  const ownFound = found ? found.some((p) => p?.host && hostBelongsTo(p.host, target.ownedHosts)) : null;
+  return {
+    ...base,
+    analysisVersion: CLAUDE_ANALYSIS_VERSION,
+    // false = Claude answered from memory: that is "no search", not "website not cited".
+    searched: base.references.length || found?.length || calls > 0 ? true : calls === 0 ? false : null,
+    // The website was among the pages Claude found, but it is not among the sources it cites.
+    retrievedNotCited: ownFound === null ? null : ownFound && base.ownedCited !== true,
+  };
 }
 
 export default { analyzeClaudeResponse, CLAUDE_ANALYSIS_VERSION };

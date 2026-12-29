@@ -1,5 +1,5 @@
 import { resolveSerpDevice, DEFAULT_SERP_DEVICE } from '../../../ranking/services/serpDevices.js';
-import { getGoogleAioConfig } from '../config/googleAioConfig.js';
+import { getGoogleAioConfig, MAX_QUESTION_LENGTH } from '../config/googleAioConfig.js';
 
 /**
  * Request construction for POST /v3/serp/google/organic/live/advanced. Pure.
@@ -35,11 +35,14 @@ export function buildSerpSettings({ locationCode, languageCode, device = DEFAULT
   };
 }
 
+/** The run's settings with the place this question is asked in (its own, or the run's when it has none). */
+export const serpFor = (run, question) => ({ ...run.serp, locationCode: question?.locationCode ?? run.serp.locationCode });
+
 /** The request body (ONE task) for one question. */
 export function buildGoogleAioRequest({ question, serp, tag }) {
   const keyword = typeof question === 'string' ? question.trim() : '';
   if (!keyword) throw new RequestConfigError('EMPTY_QUESTION', 'The question is empty');
-  if (keyword.length > 700) throw new RequestConfigError('QUESTION_TOO_LONG', 'The question exceeds the provider limit of 700 characters');
+  if (keyword.length > MAX_QUESTION_LENGTH) throw new RequestConfigError('QUESTION_TOO_LONG', `The question exceeds the limit of ${MAX_QUESTION_LENGTH} characters`);
   return {
     keyword,
     location_code: serp.locationCode,
@@ -58,4 +61,4 @@ export function requestMetadata(body) {
   return { method: 'POST', ...rest };
 }
 
-export default { buildSerpSettings, buildGoogleAioRequest, requestMetadata, RequestConfigError };
+export default { buildSerpSettings, serpFor, buildGoogleAioRequest, requestMetadata, RequestConfigError };

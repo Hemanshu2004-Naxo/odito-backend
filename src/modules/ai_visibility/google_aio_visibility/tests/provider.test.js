@@ -4,7 +4,7 @@ import { buildGoogleAioRequest, buildSerpSettings, requestMetadata, RequestConfi
 import { parseGoogleAioResponse, extractAiOverview, parseProviderDatetime } from '../provider/responseParser.js';
 import { classifyProviderError, GoogleAioProviderError, GOOGLE_AIO_ERROR } from '../provider/providerErrors.js';
 import { fetchGoogleAiOverview, computeRetryDelayMs } from '../provider/googleAioProvider.js';
-import { getGoogleAioConfig, GOOGLE_AIO_ENDPOINT, QUESTIONS_PER_RUN } from '../config/googleAioConfig.js';
+import { getGoogleAioConfig, GOOGLE_AIO_ENDPOINTS, QUESTIONS_PER_RUN } from '../config/googleAioConfig.js';
 import { DataForSeoService } from '../../../ranking/services/DataForSeoService.js';
 
 import { aioItem, organic, serpResponse } from './fixtures.js';
@@ -13,7 +13,7 @@ const serp = buildSerpSettings({ locationCode: 1007740, languageCode: 'en', devi
 
 describe('request construction', () => {
   test('the endpoint is the Google Organic SERP live/advanced URL', () => {
-    assert.equal(GOOGLE_AIO_ENDPOINT, 'https://api.dataforseo.com/v3/serp/google/organic/live/advanced');
+    assert.deepEqual(GOOGLE_AIO_ENDPOINTS, { live: 'serp/google/organic/live/advanced', queue: 'serp/google/organic/task_post' });
   });
   test('transport posts ONE task to the organic live/advanced endpoint', async () => {
     // postOnce is not exported: assert the method exists and is wired to the SERP_ORGANIC endpoint by a stubbed axios-free check of its source

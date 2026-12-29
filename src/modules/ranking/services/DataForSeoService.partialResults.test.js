@@ -279,9 +279,11 @@ describe('classification and configuration', () => {
     assert.equal(classifyDataForSeoError({ isApiError: true, apiStatusCode: 40200, apiStatusMessage: 'Payment Required.', message: 'x' }).retryable, false);
   });
 
-  test('other DataForSEO callers still treat 40106 as an error (opt-in only for organic rankings)', async () => {
+  test('other DataForSEO callers still treat 40106 as an error (opt-in only for organic rankings and the AI Overview call, which checks the overview itself)', async () => {
     mock.method(axios, 'post', async () => serpResponse({ code: 40106, items: organicItems(5) }));
-    await assert.rejects(() => DataForSeoService.postGoogleOrganicLiveAdvanced({ keyword: 'q' }), (e) => e.taskStatusCode === 40106);
+    await assert.rejects(() => DataForSeoService.postClaudeLlmResponsesLive({ user_prompt: 'q' }), (e) => e.taskStatusCode === 40106);
+    await assert.rejects(() => DataForSeoService.postRankedKeywords({ target: 'x.example' }), (e) => e.taskStatusCode === 40106);
+    assert.equal((await DataForSeoService.postGoogleOrganicLiveAdvanced({ keyword: 'q' })).tasks[0].status_code, 40106);
   });
 
   test('depth is configurable (10..100) and defaults to 100', () => {

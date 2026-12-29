@@ -7,6 +7,7 @@
  *   40101 "internal se server error"                  -> the SEARCH ENGINE failed to process this one request. NOT authentication.
  *   40102 "no search results"                         -> that search produced no SERP at all
  *   40103 "task execution failed, please try to resubmit" -> transient, resubmit
+ *   40106 "completed with partial results" (billed) -> an answer when it carries a usable overview; otherwise asked ONCE more, then failed
  * An earlier version mapped 40100 AND 40101 to a fatal auth error; one transient 40101 then aborted the whole run. 40101 is now a
  * retryable, non-fatal, per-question failure.
  * Which code a given real failure carried is only known for evidence recorded after diagnostics were added (diagnostics.providerCode).
@@ -27,13 +28,14 @@ export const GOOGLE_AIO_ERROR = Object.freeze({
   NO_SEARCH_RESULTS: 'GOOGLE_AIO_NO_SEARCH_RESULTS',
   REQUEST_REJECTED: 'GOOGLE_AIO_REQUEST_REJECTED',
   TASK_FAILED: 'GOOGLE_AIO_TASK_FAILED',
+  PARTIAL_RESULTS: 'GOOGLE_AIO_PARTIAL_RESULTS',
   MALFORMED_RESPONSE: 'GOOGLE_AIO_MALFORMED_RESPONSE',
   UNEXPECTED: 'GOOGLE_AIO_UNEXPECTED_ERROR',
 });
 const E = GOOGLE_AIO_ERROR;
 
 /** Transient: the same question may be sent again (bounded by maxRetries). */
-const RETRYABLE = new Set([E.RATE_LIMITED, E.TIMEOUT, E.NETWORK, E.UNAVAILABLE, E.SEARCH_ENGINE_ERROR, E.TASK_EXECUTION_FAILED]);
+const RETRYABLE = new Set([E.RATE_LIMITED, E.TIMEOUT, E.NETWORK, E.UNAVAILABLE, E.SEARCH_ENGINE_ERROR, E.TASK_EXECUTION_FAILED, E.PARTIAL_RESULTS]);
 /**
  * Problems with the ACCOUNT (credentials, balance, spending limit, restriction), documented system-level limits: every further request
  * would fail the same way, so the run stops dispatching and records the remaining questions as NOT SENT with this as the reason.
@@ -46,6 +48,7 @@ const BY_PROVIDER_CODE = new Map([
   [40101, E.SEARCH_ENGINE_ERROR],
   [40102, E.NO_SEARCH_RESULTS],
   [40103, E.TASK_EXECUTION_FAILED],
+  [40106, E.PARTIAL_RESULTS],
   [40104, E.ACCOUNT_RESTRICTED], // account not verified
   [40200, E.INSUFFICIENT_CREDITS],
   [40210, E.INSUFFICIENT_CREDITS],
@@ -67,7 +70,7 @@ const BY_PROVIDER_CODE = new Map([
 const clean = (v, max = 300) => (typeof v === 'string' ? v.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) || null : null);
 
 export class GoogleAioProviderError extends Error {
-  constructor(code, { httpStatus = null, providerCode = null, providerMessage = null, taskId = null, retryAfterMs = null, attempts = 1, attemptLog = [] } = {}) {
+  constructor(code, { httpStatus = null, providerCode = null, providerMessage = null, taskId = null, retryAfterMs = null, attempts = 1, attemptLog = [], cost = null } = {}) {
     super(code);
     this.name = 'GoogleAioProviderError';
     this.code = code;
@@ -80,6 +83,8 @@ export class GoogleAioProviderError extends Error {
     this.retryAfterMs = retryAfterMs;
     this.attempts = attempts;
     this.attemptLog = attemptLog;
+    // What the provider says this failed request cost; null = not reported (it may still have been billed).
+    this.cost = typeof cost === 'number' ? cost : null;
   }
 }
 
@@ -103,7 +108,7 @@ export function classifyProviderError(err) {
   const providerMessage = err?.taskStatusMessage ?? err?.apiStatusMessage ?? err?.response?.data?.status_message ?? null;
   const retryAfterMs = parseRetryAfterMs(err?.response?.headers);
   const message = String(err?.message || '').toLowerCase();
-  const make = (code) => new GoogleAioProviderError(code, { httpStatus, providerCode, providerMessage, taskId: err?.taskId, retryAfterMs });
+  const make = (code) => new GoogleAioProviderError(code, { httpStatus, providerCode, providerMessage, taskId: err?.taskId, retryAfterMs, cost: err?.taskCost });
 
   if (httpStatus != null) {
     if (httpStatus === 401 || httpStatus === 403) return make(E.AUTH);

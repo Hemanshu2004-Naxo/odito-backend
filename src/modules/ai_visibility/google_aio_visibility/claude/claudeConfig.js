@@ -5,8 +5,8 @@ import { googleAio } from '../../../../config/llmModels.js';
  * Claude LLM Responses configuration (DataForSEO AI Optimization, Claude, Live). Server-side only, read lazily from the environment;
  * nothing here can come from a request body or from provider output.
  *
- * Claude is an OPT-IN add-on to a Google AI Overview run: when the run asks for it, every one of its five questions is also sent to
- * Claude with web search on, so one run makes five extra paid requests. `allowed` is the operator's kill switch (default on): with it
+ * Claude is an OPT-IN add-on to a Google AI Overview run: when the run asks for it, every one of its questions is also sent to
+ * Claude with web search on, so a run makes one extra paid request per question. `allowed` is the operator's kill switch (default on): with it
  * off, a run that asks for Claude is simply run without it.
  */
 
@@ -44,8 +44,8 @@ export function getClaudeConfig(env = process.env) {
     retryMaxDelayMs: base.retryMaxDelayMs,
     costUnit: base.costUnit,
     maxConcurrent: posInt(env.GOOGLE_AIO_CLAUDE_MAX_CONCURRENT, base.maxConcurrentQuestions),
-    // Shared with the Google part of the run: once the KNOWN cost of the whole run reaches this, no further question is sent.
-    maxRunCost: base.maxRunCost,
+    // Reserved before each Claude request (highest price measured: $0.0128). The cap itself is the run's, shared with Google.
+    callReserve: 0.04,
   });
 }
 

@@ -1,7 +1,6 @@
 import mongoose from 'mongoose';
 import GoogleAioRun from '../models/GoogleAioRun.js';
 import GoogleAioEvidence from '../models/GoogleAioEvidence.js';
-import { QUESTIONS_PER_RUN } from '../config/googleAioConfig.js';
 import { analyzeOverview, ANALYSIS_VERSION } from '../analysis/overviewAnalysis.js';
 import { computeRunMetrics } from '../analysis/metrics.js';
 import { analyzeClaudeResponse, CLAUDE_ANALYSIS_VERSION } from '../claude/claudeAnalysis.js';
@@ -65,7 +64,7 @@ export async function reanalyseRun({ runId, projectId = null }, { Model = Google
     }
     const c = d.claude;
     if (c?.status === 'succeeded' && (c.text || c.markdown)) {
-      const analysis = analyzeClaudeResponse({ text: c.text, markdown: c.markdown, references: c.references || [] }, target);
+      const analysis = analyzeClaudeResponse({ text: c.text, markdown: c.markdown, references: c.references || [], searchResults: c.searchResults, usage: c.usage }, target);
       set['claude.analysis'] = analysis;
       set['claude.analysisStatus'] = 'analysed';
       set['claude.analysisVersion'] = CLAUDE_ANALYSIS_VERSION;
@@ -77,7 +76,7 @@ export async function reanalyseRun({ runId, projectId = null }, { Model = Google
   }
 
   const fresh = await EvidenceModel.find({ runId: run._id }).sort({ position: 1 }).lean();
-  const metrics = computeRunMetrics(fresh, target, { questionsPlanned: QUESTIONS_PER_RUN, costUnit });
+  const metrics = computeRunMetrics(fresh, target, { questionsPlanned: run.questionSnapshot.length, costUnit });
   const claude = computeClaudeMetrics(fresh, target, { costUnit });
   const next = claude ? { ...metrics, claude } : metrics;
   await Model.updateOne({ _id: run._id }, { $set: { target, metrics: next, reanalysedAt: now() } });

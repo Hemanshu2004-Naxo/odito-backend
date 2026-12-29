@@ -31,6 +31,9 @@ export function computeRunMetrics(docs, target = {}, { questionsPlanned = QUESTI
   const withoutOverview = succeeded.filter((d) => d.aiOverview?.present === false).length;
   const analysed = withOverview.filter((d) => d.analysis?.contentStatus === 'analysed');
   const mentioned = analysed.filter((d) => d.analysis?.mention?.mentioned === true);
+  // A look-alike name is neither a yes nor a no: shown apart, not in the score.
+  const possible = analysed.filter((d) => d.analysis?.mention?.status === 'possible').length;
+  const scored = analysed.length - possible;
   const ambiguous = analysed.filter((d) => d.analysis?.mention?.status === 'ambiguous').length;
   const inspected = withOverview.filter((d) => d.analysis?.referencesStatus === 'available');
   const citing = inspected.filter((d) => d.analysis?.ownedCited === true);
@@ -77,7 +80,7 @@ export function computeRunMetrics(docs, target = {}, { questionsPlanned = QUESTI
     questions: { planned: questionsPlanned, answered: succeeded.length, failed, skipped, cancelled, pending: Math.max(0, questionsPlanned - docs.filter((d) => ['succeeded', 'failed', 'skipped', 'cancelled'].includes(d.status)).length) },
     partial: succeeded.length < questionsPlanned,
     aiOverview: { count: withOverview.length, noOverviewCount: withoutOverview, denominator: succeeded.length, rate: rate(withOverview.length, succeeded.length) },
-    brandMention: { count: mentioned.length, ambiguous, denominator: analysed.length, rate: target.brandMatchReliable === false ? null : rate(mentioned.length, analysed.length) },
+    brandMention: { count: mentioned.length, ambiguous, possible, denominator: scored, rate: target.brandMatchReliable === false ? null : rate(mentioned.length, scored) },
     websiteCitation: { count: citing.length, denominator: inspected.length, rate: rate(citing.length, inspected.length), excluded: withOverview.length - inspected.length },
     uniqueCitedPages: { count: pages.size, pages: [...pages], citationOccurrences: occurrences },
     competitors,

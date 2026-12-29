@@ -1,10 +1,10 @@
-import { QUESTIONS_PER_RUN } from '../config/googleAioConfig.js';
-import { GROUPS } from '../../shared/questions/config/questionConfig.js';
+import { QUESTIONS_PER_RUN, MIN_QUESTIONS_PER_RUN, MAX_QUESTIONS_PER_RUN } from '../config/googleAioConfig.js';
+import { GROUPS, GENERATED_BY } from '../../shared/questions/config/questionConfig.js';
 import { validateQuestion } from '../../shared/questions/validators/questionValidator.js';
 import { normalizeForMatching } from '../../shared/services/brandMatchingService.js';
 
 /**
- * Choose the exactly-five questions of one Google AI Overview run from the project's APPROVED question set (the existing, versioned
+ * Choose the questions of one Google AI Overview run from the project's APPROVED question set (the existing, versioned
  * review/approve workflow is preserved: nothing outside an approved set can be sent).
  *
  * Eligible = enabled, unbranded `visibility` question that is still valid for the CURRENT business profile (so a competitor or alias
@@ -14,7 +14,8 @@ import { normalizeForMatching } from '../../shared/services/brandMatchingService
  * is taken (priority high > medium > low, then the set's own order) until five are chosen; if a round does not fill five, further
  * rounds continue. Questions are never invented or padded: fewer than five eligible questions is a refusal.
  *
- * The caller may instead name exactly five question ids from the set; they must all be eligible.
+ * An AUTOMATIC set (generatedBy 'claude') has 3 to 6 questions and all of them are asked, in the set's own order.
+ * The caller may instead name 3 to 6 question ids from the set; they must all be eligible.
  */
 
 // Local and generic discovery lead because AI Overviews appear mostly on informational / "which ... in <city>" searches.
@@ -40,7 +41,7 @@ export function eligibleQuestions(set, profile) {
     if (!q.enabled) { excluded.push({ questionId: q.id, reason: 'DISABLED' }); return; }
     const text = typeof q.text === 'string' ? q.text.trim() : '';
     if (!text) { excluded.push({ questionId: q.id, reason: 'EMPTY_QUESTION' }); return; }
-    const issues = validateQuestion({ ...q, text }, { profile, inputs: set.inputs || {}, userEdited: q.source === 'user' });
+    const issues = validateQuestion({ ...q, text }, { profile, inputs: set.inputs || {}, userEdited: ['user', 'claude'].includes(q.source) });
     if (issues.length) { excluded.push({ questionId: q.id, reason: issues[0] }); return; }
     const key = normalizeForMatching(text);
     if (seen.has(key)) { excluded.push({ questionId: q.id, reason: 'DUPLICATE_QUESTION' }); return; }
@@ -74,7 +75,7 @@ function autoPick(eligible) {
  * @param {object} set      the approved question set (lean document)
  * @param {object} profile  current business profile (buildBusinessProfile)
  * @param {{questionIds?:string[]|null}} [opts]
- * @returns {{snapshot:object[], excluded:object[], mode:'auto'|'user'}}   snapshot has EXACTLY five entries
+ * @returns {{snapshot:object[], excluded:object[], mode:'auto'|'user'}}   snapshot has 3 to 6 entries
  * @throws {QuestionSelectionError}
  */
 export function selectQuestions(set, profile, { questionIds = null } = {}) {
@@ -87,8 +88,8 @@ export function selectQuestions(set, profile, { questionIds = null } = {}) {
     if (!Array.isArray(questionIds) || questionIds.some((id) => typeof id !== 'string' || !id)) {
       throw new QuestionSelectionError('QUESTION_IDS_INVALID', 'questionIds must be a list of question ids');
     }
-    if (questionIds.length !== QUESTIONS_PER_RUN) {
-      throw new QuestionSelectionError('QUESTION_COUNT_INVALID', `Exactly ${QUESTIONS_PER_RUN} questions must be selected (received ${questionIds.length}).`, { required: QUESTIONS_PER_RUN, received: questionIds.length });
+    if (questionIds.length < MIN_QUESTIONS_PER_RUN || questionIds.length > MAX_QUESTIONS_PER_RUN) {
+      throw new QuestionSelectionError('QUESTION_COUNT_INVALID', `Select ${MIN_QUESTIONS_PER_RUN} to ${MAX_QUESTIONS_PER_RUN} questions (received ${questionIds.length}).`, { required: MIN_QUESTIONS_PER_RUN, max: MAX_QUESTIONS_PER_RUN, received: questionIds.length });
     }
     if (new Set(questionIds).size !== questionIds.length) throw new QuestionSelectionError('DUPLICATE_QUESTION', 'The same question was selected more than once.');
     const byId = new Map(eligible.map((q) => [q.id, q]));
@@ -98,14 +99,16 @@ export function selectQuestions(set, profile, { questionIds = null } = {}) {
     }
     chosen = questionIds.map((id) => byId.get(id));
     // Distinct after normalisation (the set already de-duplicates, but two ids could carry the same text in an old set).
-    if (new Set(chosen.map((q) => normalizeForMatching(q.text))).size !== QUESTIONS_PER_RUN) throw new QuestionSelectionError('DUPLICATE_QUESTION', 'Two selected questions have the same text.');
+    if (new Set(chosen.map((q) => normalizeForMatching(q.text))).size !== chosen.length) throw new QuestionSelectionError('DUPLICATE_QUESTION', 'Two selected questions have the same text.');
   } else {
-    chosen = autoPick(eligible);
-    if (chosen.length < QUESTIONS_PER_RUN) {
+    const automatic = set.generatedBy === GENERATED_BY.CLAUDE;
+    const required = automatic ? MIN_QUESTIONS_PER_RUN : QUESTIONS_PER_RUN;
+    chosen = automatic ? eligible.slice(0, MAX_QUESTIONS_PER_RUN) : autoPick(eligible);
+    if (chosen.length < required) {
       throw new QuestionSelectionError(
         'NOT_ENOUGH_QUESTIONS',
-        `The approved question set has only ${chosen.length} usable question${chosen.length === 1 ? '' : 's'}; ${QUESTIONS_PER_RUN} are required. Enable more questions or generate a new set.`,
-        { required: QUESTIONS_PER_RUN, available: chosen.length, excluded: excluded.slice(0, 20) },
+        `The approved question set has only ${chosen.length} usable question${chosen.length === 1 ? '' : 's'}; ${required} are required. Enable more questions or generate a new set.`,
+        { required, available: chosen.length, excluded: excluded.slice(0, 20) },
       );
     }
   }
@@ -120,6 +123,8 @@ export function selectQuestions(set, profile, { questionIds = null } = {}) {
     language: q.language || 'en',
     templateId: q.templateId ?? null,
     priority: q.priority || 'medium',
+    ...(q.type ? { type: q.type } : {}),
+    ...(q.level ? { level: q.level } : {}),
   }));
   return { snapshot, excluded, mode };
 }

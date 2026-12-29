@@ -6,14 +6,17 @@ import { getGoogleAioConfig } from '../config/googleAioConfig.js';
 import { emitGoogleAioEvent } from './events.js';
 import { kick } from '../workers/runWorker.js';
 import * as claudeEv from '../claude/claudeEvidence.js';
+import { committedCost } from './evidenceService.js';
+import { reserveSpend, settleSpend } from './spendLimits.js';
+import { isCollectable, resumeWaiting } from './queueEvidence.js';
 
 /**
  * Retry ONLY the questions of a finished run whose request failed.
  *
- * It re-opens the SAME run (same five questions, same target, same market) rather than creating a new one: the failed evidence
+ * It re-opens the SAME run (same questions, same target, same market) rather than creating a new one: the failed evidence
  * documents go back to `pending`, the run goes back to `queued`, and the existing worker then sends exactly the pending questions
  * (succeeded / skipped / cancelled ones are never touched or re-billed). When it finishes, the run's metrics are recomputed from all
- * five stored results, so the dashboard figures include the recovered answers.
+ * stored results, so the dashboard figures include the recovered answers.
  *
  * Order matters for safety: the run is moved first, conditionally. The partial unique index "one active run per project" refuses the
  * move when another run is in progress, and nothing has been changed yet. A crash between the two writes is harmless: the worker finds
@@ -41,7 +44,7 @@ export async function retryFailedQuestions({ projectId, runId, now = () => new D
   const run = await Run.findOne({ _id: oid(runId), projectId: oid(projectId) }).lean();
   if (!run) return refuse('RUN_NOT_FOUND');
   const failedClaude = await claudeEv.listFailedClaude({ runId: run._id, Model: Evidence });
-  // A completed run (all five Google answers in) is retryable only because of Claude failures.
+  // A completed run (all Google answers in) is retryable only because of Claude failures.
   const retryableStatuses = failedClaude.length ? [...RETRYABLE_RUN_STATUSES, 'completed'] : RETRYABLE_RUN_STATUSES;
   if (!retryableStatuses.includes(run.status)) {
     const active = ['queued', 'running'].includes(run.status);
@@ -52,6 +55,14 @@ export async function retryFailedQuestions({ projectId, runId, now = () => new D
   const failed = await Evidence.find({ runId: run._id, status: 'failed' }).lean();
   if (!failed.length && !failedClaude.length) return refuse('NO_FAILED_QUESTIONS', { run });
 
+  // The retry may spend what is left under the run's cap; that much is reserved for today first.
+  const base = await committedCost({ runId: run._id, Model: Evidence });
+  const left = Math.max(0, Math.round(((run.policy?.spendCap ?? config.maxRunCost) - base) * 1e6) / 1e6);
+  const spendId = `${run._id}:r${(run.retryCount || 0) + 1}`;
+  const spend = await (deps.reserve || reserveSpend)({ id: spendId, userId: String(run.userId), projectId, amount: left, base, now: now() });
+  if (!spend.ok) return refuse(spend.code, { run, details: { availableAt: spend.availableAt } });
+  const release = () => (deps.settle || settleSpend)({ id: spendId, total: base }).catch(() => {});
+
   let moved;
   try {
     moved = await Run.findOneAndUpdate(
@@ -61,7 +72,7 @@ export async function retryFailedQuestions({ projectId, runId, now = () => new D
       {
         $set: {
           status: 'queued', attempts: 0, lockedBy: null, 'lease.expiresAt': null, cancelRequested: false,
-          failureCode: null, failureMessage: null, failedAt: null, 'progress.stage': 'queued',
+          failureCode: null, failureMessage: null, failedAt: null, outage: null, 'progress.stage': 'queued',
           'progress.completed': Math.max(0, (run.progress?.total ?? run.questionSnapshot.length) - failed.length),
         },
         $inc: { retryCount: 1 },
@@ -69,20 +80,24 @@ export async function retryFailedQuestions({ projectId, runId, now = () => new D
       { returnDocument: 'after' },
     ).lean();
   } catch (error) {
+    await release();
     if (!isDuplicateKey(error)) throw error;
     const activeRun = await Run.findOne({ projectId: oid(projectId), status: { $in: ['queued', 'running'] } }).lean();
     return refuse('ACTIVE_RUN_EXISTS', { run: activeRun });
   }
-  if (!moved) return refuse('RUN_NOT_RETRYABLE', { run });
+  if (!moved) { await release(); return refuse('RUN_NOT_RETRYABLE', { run }); }
 
   const at = now();
   for (const e of failed) {
+    if (isCollectable(e)) { await resumeWaiting({ doc: e, at, Model: Evidence }); continue; } // its task exists: collect it, do not buy another
     await Evidence.updateOne(
       { _id: e._id, status: 'failed' },
       {
         $push: { retryHistory: { failedAt: e.completedAt ?? null, retriedAt: at, errorCode: e.errorCode ?? null, errorClass: e.errorClass ?? null, attempts: e.attempts ?? 0, diagnostics: e.diagnostics ?? null } },
+        // The failed round was paid for: it keeps counting against the run's cap after `cost` is cleared.
+        $inc: { costHeld: e.cost ?? 0 },
         $set: {
-          status: 'pending', lockedBy: null, attempts: 0, serp: {}, request: null, providerRequestId: null, cost: null, costStatus: 'unknown', costUnit: null,
+          status: 'pending', lockedBy: null, attempts: 0, task: null, serp: {}, request: null, providerRequestId: null, cost: null, costStatus: 'unknown', costUnit: null,
           diagnostics: null, skipCause: null, errorCode: null, errorClass: null, retryable: null, startedAt: null, completedAt: null, durationMs: null,
           analysis: null, analysisStatus: null, analysisVersion: null,
           aiOverview: { present: null, asyncRequested: null, asynchronous: null, text: null, markdown: null, elements: [], references: [], rejectedReferences: 0 },

@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import SeoProject from '../../../app_user/model/SeoProject.js';
 import SocialBusinessProfile from '../../../social_meta/model/SocialBusinessProfile.js';
 import { VisibilityError, VISIBILITY_ERROR } from '../errors/visibilityErrors.js';
+import { streetOf } from '../../google_aio_visibility/analysis/ownNames.js';
 import { cleanText, sanitizeFact, normalizeKey } from '../utils/text.js';
 import { assessNameReliability, normalizeForMatching } from './brandMatchingService.js';
 import { deriveTargetHost } from './citationNormalizationService.js';
@@ -283,6 +284,8 @@ export function normalizeBusinessProfile({ project, socialProfile = null }) {
       name,
       nameSource,
       nameVerified,
+      // Identifies the business when an answer uses a look-alike name (analysis/ownNames.js); never sent to a provider.
+      streets: [verified.formattedAddress, verified.address].map(streetOf).filter(Boolean),
       nameReliability: name ? assessNameReliability(name, [industry, indLabel, ...services].filter(Boolean)) : { reliable: false, reason: 'empty' },
       // A derived alias is only used when it can be matched reliably on its own: "Eye Hospital" (from "Eye Hospital of Mumbai") would
       // "match" every answer that merely describes the category, so it is dropped rather than inflating mentions.

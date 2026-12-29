@@ -34,7 +34,7 @@ after(async () => { if (up) await dropTestCollections(COLLECTIONS); await discon
 beforeEach(async () => { if (up) await dropTestCollections(COLLECTIONS); });
 
 const oid = () => new mongoose.Types.ObjectId();
-const ENV = { GOOGLE_AIO_VISIBILITY_ENABLED: 'true', GOOGLE_AIO_VISIBILITY_MAX_CONCURRENT_QUESTIONS: '2', GOOGLE_AIO_VISIBILITY_MAX_RETRIES: '1', GOOGLE_AIO_VISIBILITY_LEASE_MS: '60000' };
+const ENV = { GOOGLE_AIO_VISIBILITY_ENABLED: 'true', GOOGLE_AIO_VISIBILITY_METHOD: 'live', GOOGLE_AIO_VISIBILITY_MAX_CONCURRENT_QUESTIONS: '2', GOOGLE_AIO_VISIBILITY_MAX_RETRIES: '1', GOOGLE_AIO_VISIBILITY_LEASE_MS: '60000' };
 const cfg = (o = {}) => getGoogleAioConfig({ ...ENV, ...o });
 const ccfg = (o = {}) => getClaudeConfig({ ...ENV, ...o });
 const LOCATIONS = [{ location_code: 1007740, location_name: 'Nashik,Maharashtra,India', country_iso_code: 'IN', location_type: 'City' }];

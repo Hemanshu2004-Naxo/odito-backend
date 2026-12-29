@@ -209,6 +209,17 @@ export function getAgentAllowance(planId) {
 }
 
 /**
+ * What AI Visibility may spend per day for an account on this plan, in USD: optional PLANS[planId].aiVisibility.maxSpendPerDay.
+ * null (no plan, unknown plan, nothing set, not a positive number) = the configured default (AI_VISIBILITY_ACCOUNT_DAILY_LIMIT).
+ * @param {string|null|undefined} planId
+ * @returns {number|null}
+ */
+export function getAiVisibilityDailyLimit(planId) {
+  const cap = (planId && PLANS[planId])?.aiVisibility?.maxSpendPerDay;
+  return Number.isFinite(cap) && cap > 0 ? cap : null;
+}
+
+/**
  * @param {string} planId
  * @param {string} featureKey - one of the keys under PLANS[planId].features
  * @returns {boolean}

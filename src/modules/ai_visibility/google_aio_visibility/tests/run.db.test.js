@@ -30,7 +30,7 @@ after(async () => { if (up) await dropTestCollections(COLLECTIONS); await discon
 beforeEach(async () => { if (up) await dropTestCollections(COLLECTIONS); });
 
 const oid = () => new mongoose.Types.ObjectId();
-const cfg = (o = {}) => getGoogleAioConfig({ GOOGLE_AIO_VISIBILITY_ENABLED: 'true', GOOGLE_AIO_VISIBILITY_MAX_CONCURRENT_QUESTIONS: '1', GOOGLE_AIO_VISIBILITY_LEASE_MS: '60000', GOOGLE_AIO_VISIBILITY_MAX_CLAIMS: '3', ...o });
+const cfg = (o = {}) => getGoogleAioConfig({ GOOGLE_AIO_VISIBILITY_ENABLED: 'true', GOOGLE_AIO_VISIBILITY_METHOD: 'live', GOOGLE_AIO_VISIBILITY_MAX_CONCURRENT_QUESTIONS: '1', GOOGLE_AIO_VISIBILITY_LEASE_MS: '60000', GOOGLE_AIO_VISIBILITY_MAX_CLAIMS: '3', ...o });
 const profileFor = (projectId, over) => ({ ...makeProfile(over), projectId: String(projectId) });
 const LOCATIONS = [
   { location_code: 2356, location_name: 'India', country_iso_code: 'IN', location_type: 'Country' },
@@ -103,13 +103,13 @@ describe('starting a run: exactly five questions, verified location', () => {
     const { res } = await startRun(oid(), {}, { device: 'mobile' });
     assert.deepEqual([res.run.serp.device, res.run.serp.os], ['mobile', 'android']);
   });
-  test('the database refuses a run whose snapshot is not exactly five questions', async (t) => {
+  test('the database refuses a run whose snapshot has not 3 to 6 different questions', async (t) => {
     if (!up) return t.skip('MongoDB not available');
     const q = (i) => ({ questionId: `q${i}`, intent: 'discovery', text: `Which eye hospitals in Nashik number ${i}?` });
     const base = { projectId: oid(), userId: oid(), questionSetId: oid(), questionSetVersion: 1, selectionMode: 'auto', serp: { locationCode: 1, languageCode: 'en', device: 'desktop', os: 'windows', depth: 10, loadAsyncAiOverview: true } };
-    await assert.rejects(() => runs.createRun({ ...base, questionSnapshot: [1, 2, 3, 4].map(q) }), /exactly 5/);
-    await assert.rejects(() => runs.createRun({ ...base, questionSnapshot: [1, 2, 3, 4, 5, 6].map(q) }), /exactly 5/);
-    await assert.rejects(() => runs.createRun({ ...base, questionSnapshot: [1, 2, 3, 4, 4].map(q) }), /exactly 5/);
+    await assert.rejects(() => runs.createRun({ ...base, questionSnapshot: [1, 2].map(q) }), /3 to 6/);
+    await assert.rejects(() => runs.createRun({ ...base, questionSnapshot: [1, 2, 3, 4, 5, 6, 7].map(q) }), /3 to 6/);
+    await assert.rejects(() => runs.createRun({ ...base, questionSnapshot: [1, 2, 3, 4, 4].map(q) }), /3 to 6/);
   });
   test('refusals: disabled, no approved set, unresolvable city, wrong question count, second active run', async (t) => {
     if (!up) return t.skip('MongoDB not available');
@@ -120,7 +120,7 @@ describe('starting a run: exactly five questions, verified location', () => {
     assert.equal((await startManualRun({ projectId, userId: oid() }, startDeps(projectId, { config: cfg({ GOOGLE_AIO_VISIBILITY_ENABLED: 'false' }) }).deps)).reason, 'DISABLED');
     assert.equal((await startManualRun({ projectId, userId: oid() }, startDeps(projectId, { loadLocations: async () => [LOCATIONS[0]] }).deps)).reason, 'LOCATION_NOT_FOUND');
     assert.equal(await GoogleAioRun.countDocuments({ projectId }), 0, 'a refused start creates nothing');
-    const fewer = await startManualRun({ projectId, userId: oid(), questionIds: ['a', 'b', 'c'] }, startDeps(projectId).deps);
+    const fewer = await startManualRun({ projectId, userId: oid(), questionIds: ['a', 'b'] }, startDeps(projectId).deps);
     assert.equal(fewer.reason, 'QUESTION_COUNT_INVALID');
     assert.equal((await startManualRun({ projectId, userId: oid() }, startDeps(projectId).deps)).scheduled, true);
     assert.equal((await startManualRun({ projectId, userId: oid() }, startDeps(projectId).deps)).reason, 'ACTIVE_RUN_EXISTS');

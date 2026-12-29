@@ -1,0 +1,108 @@
+import { normalizeForMatching } from '../../shared/services/brandMatchingService.js';
+import { maskCitationMarkup } from '../../shared/services/answerAnalysisService.js';
+import { normalizeHost } from '../../shared/services/citationNormalizationService.js';
+
+/**
+ * Whether an answer names THIS business (rules v2, code only):
+ *   mentioned  its name as whole words (capitals, accents, hyphens, joined words and a possessive s do not matter), or its exact domain
+ *   possible   a look-alike: one letter different ("Infinite Global" for "Infiniite Global"). It becomes "mentioned" only when the same
+ *              answer has the business's own domain or street address. Otherwise it is shown and left out of the score.
+ */
+export const OWN_RULES = 2;
+
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const compact = (s) => s.replace(/ /g, '');
+const HOSTS = /(?<![a-z0-9.@-])((?:[a-z0-9-]+\.)+[a-z]{2,})(?![a-z0-9-]|\.[a-z0-9])/gi;
+
+/** The exact domain or a real subdomain of it. Never "contains": infiniteglobal.com and infiniiteglobal.com.evil.io are other sites. */
+export function hostBelongsTo(host, ownedHosts) {
+  const h = normalizeHost(host);
+  return Boolean(h) && (ownedHosts || []).some((o) => { const own = normalizeHost(o); return Boolean(own) && (h === own || h.endsWith(`.${own}`)); });
+}
+
+/** One letter added, missing or changed. */
+export function oneLetterApart(a, b) {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+  const [x, y] = [a.slice(i), b.slice(i)];
+  if (x.length === y.length) return x.slice(1) === y.slice(1);
+  return x.length > y.length ? x.slice(1) === y : x === y.slice(1);
+}
+
+/** Position of the first whole-word match in normalised text, or -1. */
+export function indexOfName(normalised, name) {
+  const words = normalizeForMatching(name).split(' ').filter(Boolean);
+  if (!words.length) return -1;
+  if (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]/.test(words[0])) return compact(normalised).indexOf(words.join(''));
+  const m = new RegExp(`(?<![\\p{L}\\p{N}])${words.map(esc).join(' ?')}s?(?![\\p{L}\\p{N}])`, 'u').exec(normalised);
+  return m ? m.index : -1;
+}
+
+function lookAlike(normalised, name) {
+  const target = compact(normalizeForMatching(name));
+  if (target.length < 8) return null; // short names have too many one-letter neighbours
+  const n = normalizeForMatching(name).split(' ').length;
+  const words = [...normalised.matchAll(/\S+/g)];
+  for (let i = 0; i < words.length; i += 1) {
+    for (const size of n > 1 ? [n, 1] : [n]) {
+      const part = words.slice(i, i + size);
+      if (part.length < size) continue;
+      const found = part.map((w) => w[0]).join('');
+      if (oneLetterApart(found, target) && found !== `${target}s`) return { text: part.map((w) => w[0]).join(' '), index: part[0].index };
+    }
+  }
+  return null;
+}
+
+/**
+ * @param {string} prose
+ * @param {{ brandNames: string[], brandMatchReliable?: boolean, competitors?: string[], ownedHosts?: string[], streets?: string[] }} target
+ * @param {{ ownCited: boolean }} facts
+ */
+export function detectOwnName(prose, target, { ownCited = false } = {}) {
+  const text = String(prose || '');
+  const domainInText = [...text.matchAll(HOSTS)].some((m) => hostBelongsTo(m[1], target.ownedHosts));
+  // A website address is not a company name: "infiniiteglobal.com.evil.io" must not match through its first word. A lower-case ending is
+  // required, so a missing space ("services.Infiniite Global") is not mistaken for an address. A business named like a domain stays.
+  const asName = new Set((target.brandNames || []).map((n) => normalizeForMatching(n)));
+  const prose2 = maskCitationMarkup(text).replace(HOSTS, (h) => (/\.[a-z]{2,}$/.test(h) && !asName.has(normalizeForMatching(h)) ? ' '.repeat(h.length) : h));
+  let normalised = normalizeForMatching(prose2);
+  // A longer name of another company that contains ours ("Apollo Spectra" for "Apollo") is that company, not us.
+  for (const c of target.competitors || []) {
+    const other = normalizeForMatching(c);
+    if (other && (target.brandNames || []).some((n) => ` ${other} `.includes(` ${normalizeForMatching(n)} `) && other !== normalizeForMatching(n))) normalised = ` ${normalised} `.split(` ${other} `).join(` ${'#'.repeat(other.length)} `).trim();
+  }
+  const names = (target.brandNames || []).filter(Boolean);
+  const usable = names.filter((_, i) => !(i === 0 && target.brandMatchReliable === false));
+  const hit = usable.map((name) => ({ name, index: indexOfName(normalised, name) })).filter((x) => x.index >= 0).sort((a, b) => a.index - b.index)[0];
+  if (hit) return { status: 'mentioned', matchedName: hit.name, reason: 'NAME', index: hit.index };
+  const generic = target.brandMatchReliable === false && names[0] && indexOfName(normalised, names[0]) >= 0 ? { text: names[0], index: indexOfName(normalised, names[0]) } : null;
+  const near = generic || usable.map((n) => lookAlike(normalised, n)).find(Boolean) || null;
+  const address = (target.streets || []).some((s) => indexOfName(normalised, s) >= 0);
+  if (domainInText) return { status: 'mentioned', matchedName: near?.text || null, reason: 'DOMAIN_IN_TEXT', index: near?.index ?? null };
+  if (near && (ownCited || address)) return { status: 'mentioned', matchedName: near.text, reason: ownCited ? 'LOOK_ALIKE_CONFIRMED_BY_DOMAIN' : 'LOOK_ALIKE_CONFIRMED_BY_ADDRESS', index: near.index };
+  if (near) return { status: 'possible', matchedName: near.text, reason: generic ? 'GENERIC_BUSINESS_NAME' : 'LOOK_ALIKE_NAME', index: near.index };
+  return { status: 'not_mentioned', matchedName: null, reason: null, index: null };
+}
+
+const NOT_A_STREET = /^(January|February|March|April|June|July|August|September|October|November|December|Years?|Clients?|Projects?|Reviews?|United)$/i;
+const STREET_WORD = /^\s+(?:[\p{L}'-]+\s+)?(?:st|street|dr|drive|ave|avenue|blvd|boulevard|rd|road|ln|lane|way|pkwy|parkway|hwy|highway|ct|court|pl|place|sq|square|fwy|freeway)\b/iu;
+
+/**
+ * "7111 Harwin Dr, Houston, TX" -> "7111 Harwin": house number and the first word of the street, which identifies an address. A postcode with
+ * the city or country after it ("TX 77036 United States", "1010 Wien") is shared by thousands of businesses, so a longer number counts
+ * only at the start of the text or in front of a street word.
+ */
+export function streetOf(address) {
+  const text = String(address || '');
+  for (const m of text.matchAll(/(?<![\p{L}\p{N}])(\d{2,5})\s+((?:[NSEW]\.?\s+)?\p{Lu}[\p{L}'-]{3,})/gu)) {
+    if (NOT_A_STREET.test(m[2])) continue;
+    const street = STREET_WORD.test(text.slice(m.index + m[0].length));
+    const leads = /(?:^|:)\s*$/.test(text.slice(0, m.index));
+    if (street || (m[1].length < 4) || (leads && m[1].length === 4)) return `${m[1]} ${m[2]}`;
+  }
+  return null;
+}
+
+export default { OWN_RULES, detectOwnName, hostBelongsTo, indexOfName, oneLetterApart, streetOf };

@@ -92,9 +92,11 @@ describe('user-chosen questions', () => {
   test('wrong count, duplicate ids, unknown ids and brand questions are refused', async () => {
     const profile = makeProfile();
     const set = await approvedSet(profile);
-    const ids = visibility(set).slice(0, 6).map((q) => q.id);
+    const ids = visibility(set).slice(0, 7).map((q) => q.id);
     const code = (questionIds) => { try { selectQuestions(set, profile, { questionIds }); } catch (e) { return e.code; } return null; };
-    assert.equal(code(ids.slice(0, 4)), 'QUESTION_COUNT_INVALID');
+    assert.equal(code(ids.slice(0, 2)), 'QUESTION_COUNT_INVALID');
+    assert.equal(code(ids.slice(0, 3)), null);
+    assert.equal(code(ids.slice(0, 6)), null);
     assert.equal(code(ids), 'QUESTION_COUNT_INVALID');
     assert.equal(code([ids[0], ids[0], ids[1], ids[2], ids[3]]), 'DUPLICATE_QUESTION');
     assert.equal(code([...ids.slice(0, 4), 'nope']), 'QUESTION_NOT_ELIGIBLE');

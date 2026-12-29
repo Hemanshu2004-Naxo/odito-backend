@@ -3,10 +3,12 @@ import * as claudeEv from './claudeEvidence.js';
 import { analyzeClaudeResponse, CLAUDE_ANALYSIS_VERSION } from './claudeAnalysis.js';
 import { claudeRequestMetadata } from './claudeRequestBuilder.js';
 import { CLAUDE_ERROR } from './claudeErrors.js';
+import { cityForQuestion } from './claudePlace.js';
+import { failedCostFields, heldAfter } from '../services/runBudget.js';
 
 /**
- * The Claude step of a Google AI Overview run: after the five Google questions have settled, each of them (that Google actually sent)
- * is asked to Claude, with the same approved text, bounded concurrency and the same cost guard. It NEVER changes what the Google part of
+ * The Claude step of a Google AI Overview run: after the Google questions have settled, each of them (that Google actually sent)
+ * is asked to Claude, with the same approved text, bounded concurrency and the same run budget (services/runBudget.js). It NEVER changes what the Google part of
  * the run recorded and it never fails the run: a Claude failure is recorded on that question's `claude` part (with the provider's own
  * diagnostics) and the run still finishes as Google says it did.
  *
@@ -63,7 +65,7 @@ export function buildClaudeSuccessPatch({ result, target, config, now }) {
 }
 
 /** The persisted result of one failed Claude question: why, exactly as the provider reported it (no credentials, no headers). */
-export function buildClaudeFailurePatch({ error, startedAt, now }) {
+export function buildClaudeFailurePatch({ error, startedAt, now, costUnit = null }) {
   const code = error?.code && String(error.code).startsWith('CLAUDE_') ? error.code : CLAUDE_ERROR.UNEXPECTED;
   return {
     status: 'failed', attempts: error?.attempts || 1, errorCode: code, errorClass: errorClassOf(error), retryable: Boolean(error?.retryable),
@@ -71,18 +73,18 @@ export function buildClaudeFailurePatch({ error, startedAt, now }) {
       httpStatus: error?.httpStatus ?? null, providerCode: error?.providerCode ?? null, providerMessage: error?.providerMessage ?? null,
       taskIdReturned: Boolean(error?.taskIdReturned), attemptLog: error?.attemptLog || [], durationMs: error?.durationMs ?? null,
     },
-    // A failed request may still have been billed: its cost is unknown, never zero.
-    costStatus: 'unknown', completedAt: now, durationMs: Math.max(0, now.getTime() - new Date(startedAt).getTime()),
+    // Without a price from the provider the cost is unknown, never zero: a failed request may still have been billed.
+    ...failedCostFields(error, costUnit), completedAt: now, durationMs: Math.max(0, now.getTime() - new Date(startedAt).getTime()),
   };
 }
 
 /**
  * Ask every settled question of the run to Claude. Never throws for a provider problem.
- * @param {{ run: object, d: object, state: {lost:boolean, cancel:boolean, fatal:string|null}, googleSpent: number }} input
+ * @param {{ run: object, d: object, state: {lost:boolean, cancel:boolean, fatal:string|null}, budget: object }} input
  *   d = the worker's resolved deps (config, claudeConfig, fetchClaude, now, workerId, EvidenceModel)
  * @returns {Promise<{ lost: boolean, fatal: string|null }>}
  */
-export async function runClaudePass({ run, d, state, googleSpent = 0 }) {
+export async function runClaudePass({ run, d, state, budget }) {
   const cc = d.claudeConfig;
   const runId = String(run._id);
   const withEv = d.EvidenceModel ? { Model: d.EvidenceModel } : {};
@@ -93,29 +95,41 @@ export async function runClaudePass({ run, d, state, googleSpent = 0 }) {
 
   // The provider account already reported a problem on a Google question: Claude uses the same account, so nothing more is sent.
   const local = { fatal: state.fatal || null, costStop: false };
-  let spent = googleSpent + (await claudeEv.claudeSpent({ runId, ...withEv }));
   const countryIso = run.market?.countryCode || null;
   const byId = new Map(run.questionSnapshot.map((q) => [q.questionId, q]));
 
   const runOne = async (questionId) => {
     if (state.lost || state.cancel || local.fatal) return;
-    if (cc.maxRunCost > 0 && spent >= cc.maxRunCost) { local.costStop = true; return; }
-    const claimed = await claudeEv.claimClaude({ runId, questionId, workerId: d.workerId, now: d.now(), ...withEv });
-    if (!claimed) return; // not pending any more: another owner has it or it is already final
+    const reserve = cc.callReserve;
+    if (!budget.tryReserve(reserve)) { local.costStop = true; return; }
+    let held = reserve;
+    const claimed = await claudeEv.claimClaude({ runId, questionId, workerId: d.workerId, hold: reserve, now: d.now(), ...withEv });
+    if (!claimed) { budget.settle(reserve, 0); return; } // not pending any more: another owner has it or it is already final
     const startedAt = claimed.claude?.startedAt || d.now();
 
+    const beforeRetry = async () => {
+      if (!budget.tryReserve(reserve)) return false;
+      held += reserve;
+      return claudeEv.addClaudeHold({ runId, questionId, workerId: d.workerId, hold: reserve, ...withEv });
+    };
+
     let patch;
+    let outcome;
     try {
-      // The EXACT approved text is sent; the market's country only steers Claude's web search.
-      const result = await d.fetchClaude({ question: byId.get(questionId).text, countryIso }, { config: cc });
-      if (typeof result.cost === 'number') spent += result.cost;
+      // The EXACT approved text is sent; the country, and the city of a city question, only steer Claude's web search.
+      const question = byId.get(questionId);
+      const result = await d.fetchClaude({ question: question.text, countryIso, city: cityForQuestion(question, run.market) }, { config: cc, beforeRetry });
+      outcome = result;
       patch = buildClaudeSuccessPatch({ result, target: run.target, config: cc, now: d.now() });
     } catch (error) {
+      outcome = error;
       if (error?.fatal) local.fatal = String(error.code);
-      patch = buildClaudeFailurePatch({ error, startedAt, now: d.now() });
+      patch = buildClaudeFailurePatch({ error, startedAt, now: d.now(), costUnit: cc.costUnit });
       LoggerUtil.warn(`${SERVICE}: question failed`, { runId, questionId, code: patch.errorCode, httpStatus: error?.httpStatus ?? null, providerCode: error?.providerCode ?? null, attempts: patch.attempts });
     }
-    const written = await claudeEv.saveClaudeResult({ runId, questionId, workerId: d.workerId, patch, ...withEv });
+    const stillHeld = heldAfter({ attemptLog: outcome?.attemptLog, finalCost: outcome?.cost, savedCost: patch.cost, reserve });
+    budget.settle(held, stillHeld + (patch.cost ?? 0));
+    const written = await claudeEv.saveClaudeResult({ runId, questionId, workerId: d.workerId, patch, release: held - stillHeld, ...withEv });
     if (!written) state.lost = true;
   };
 

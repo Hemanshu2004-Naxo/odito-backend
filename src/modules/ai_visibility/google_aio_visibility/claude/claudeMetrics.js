@@ -32,6 +32,9 @@ export function computeClaudeMetrics(docs, target = {}, { costUnit = 'USD' } = {
 
   const analysed = succeeded.filter((d) => d.claude.analysis?.contentStatus === 'analysed');
   const mentioned = analysed.filter((d) => d.claude.analysis?.mention?.mentioned === true);
+  // A look-alike name is neither a yes nor a no: shown apart, not in the score.
+  const possible = analysed.filter((d) => d.claude.analysis?.mention?.status === 'possible').length;
+  const scored = analysed.length - possible;
   const ambiguous = analysed.filter((d) => d.claude.analysis?.mention?.status === 'ambiguous').length;
   const inspected = succeeded.filter((d) => d.claude.analysis?.referencesStatus === 'available');
   const citing = inspected.filter((d) => d.claude.analysis?.ownedCited === true);
@@ -76,7 +79,7 @@ export function computeClaudeMetrics(docs, target = {}, { costUnit = 'USD' } = {
     model: succeeded.find((d) => d.claude.modelName)?.claude.modelName ?? null,
     questions: { planned, answered: succeeded.length, failed, skipped, pending: Math.max(0, planned - settled) },
     partial: succeeded.length < planned,
-    brandMention: { count: mentioned.length, ambiguous, denominator: analysed.length, rate: target.brandMatchReliable === false ? null : rate(mentioned.length, analysed.length) },
+    brandMention: { count: mentioned.length, ambiguous, possible, denominator: scored, rate: target.brandMatchReliable === false ? null : rate(mentioned.length, scored) },
     websiteCitation: { count: citing.length, denominator: inspected.length, rate: rate(citing.length, inspected.length), excluded: succeeded.length - inspected.length },
     uniqueCitedPages: { count: pages.size, pages: [...pages], citationOccurrences: occurrences },
     competitors,

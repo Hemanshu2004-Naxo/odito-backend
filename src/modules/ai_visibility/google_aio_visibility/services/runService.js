@@ -17,9 +17,10 @@ const oid = (v) => (v instanceof mongoose.Types.ObjectId ? v : new mongoose.Type
  * Create a queued run. The partial unique index refuses a second active run for the project.
  * @returns {Promise<{created:true,run:object}|{created:false,activeRun:object}>}
  */
-export async function createRun({ projectId, userId, questionSetId, questionSetVersion, selectionMode, questionSnapshot, serp, policy, options = null }, { Model = GoogleAioRun } = {}) {
+export async function createRun({ id = undefined, trigger = 'manual', projectId, userId, questionSetId, questionSetVersion, selectionMode, questionSnapshot, serp, policy, options = null }, { Model = GoogleAioRun } = {}) {
   try {
     const doc = await Model.create({
+      ...(id ? { _id: oid(id) } : {}), trigger: { source: trigger },
       projectId: oid(projectId), userId: oid(userId), questionSetId: oid(questionSetId), questionSetVersion, selectionMode,
       questionSnapshot, serp, policy, options: { claude: Boolean(options?.claude) },
       status: 'queued',
@@ -68,7 +69,7 @@ export async function renewLease({ runId, workerId, now = new Date(), config = g
   return { owned: Boolean(doc), cancelRequested: Boolean(doc?.cancelRequested) };
 }
 
-export const countLiveRunning = ({ now = new Date(), Model = GoogleAioRun } = {}) => Model.countDocuments({ status: 'running', 'lease.expiresAt': { $gte: now } });
+export const countLiveRunning = ({ now = new Date(), Model = GoogleAioRun } = {}) => Model.countDocuments({ status: 'running', lockedBy: { $ne: null }, 'lease.expiresAt': { $gte: now } });
 
 /** Store the measurement target and market (owner only, once). A recovered run keeps the target it started with. */
 export async function setTarget({ runId, workerId, target, market, Model = GoogleAioRun }) {
@@ -81,6 +82,18 @@ export async function updateProgress({ runId, workerId, completed, total, stage,
   if (totalCost) set.totalCost = totalCost;
   if (questionStats) set.questionStats = questionStats;
   await Model.updateOne({ _id: oid(runId), lockedBy: workerId, status: 'running' }, { $set: set });
+}
+
+/**
+ * Put a run aside while DataForSEO works on it (owner only). It stays `running`, nobody owns it, and it becomes claimable again at
+ * `resumeAt`. Waiting is not a crash, so it does not use up the claim budget.
+ */
+export async function parkRun({ runId, workerId, resumeAt, stage, outage = null, Model = GoogleAioRun }) {
+  const res = await Model.updateOne(
+    { _id: oid(runId), lockedBy: workerId, status: 'running' },
+    { $set: { lockedBy: null, 'lease.expiresAt': resumeAt, 'progress.stage': stage, outage }, $inc: { attempts: -1 } },
+  );
+  return res.modifiedCount === 1;
 }
 
 /** Finalize (owner only). Releases the lease. Returns the final document or null when ownership was lost. */
@@ -164,8 +177,11 @@ export const listFinishedRunsInRange = ({ projectId, from = null, to = null, lim
   return Model.find(q).select('status createdAt completedAt questionSetVersion metrics').sort({ createdAt: 1 }).limit(limit).lean();
 };
 
+/** Finished runs of one question set version: only those can be compared with each other. */
+export const countFinishedRuns = ({ projectId, questionSetVersion, Model = GoogleAioRun }) => Model.countDocuments({ projectId: oid(projectId), questionSetVersion, status: { $in: ['completed', 'partial'] } });
+
 export async function countRunsSince({ projectId, since, Model = GoogleAioRun }) {
   return Model.countDocuments({ projectId: oid(projectId), createdAt: { $gte: since } });
 }
 
-export default { createRun, claimRun, renewLease, setTarget, updateProgress, finalizeRun, findExhausted, finalizeAbandoned, requestCancel, getRun, getLatestRun, getLatestFinishedRun, getActiveRun, listRuns, countLiveRunning };
+export default { createRun, claimRun, parkRun, renewLease, setTarget, updateProgress, finalizeRun, findExhausted, finalizeAbandoned, requestCancel, getRun, getLatestRun, getLatestFinishedRun, getActiveRun, listRuns, countLiveRunning };

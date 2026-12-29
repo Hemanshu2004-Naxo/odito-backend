@@ -5,7 +5,7 @@ import GoogleAioEvidence from '../models/GoogleAioEvidence.js';
  * Evidence persistence for Google AI Overview runs. One document per (run, question); every state change is a conditional update so a
  * question is sent by exactly one worker and its result can never be overwritten.
  *
- *   ensureEvidence   idempotent: creates the five pending documents ($setOnInsert, unique index)
+ *   ensureEvidence   idempotent: creates the pending documents ($setOnInsert, unique index)
  *   claimQuestion    pending -> running (atomic; null when someone else has it or it is final)
  *   saveResult       running -> succeeded | failed, only for the worker that claimed it
  *   skipQuestion / skipPending   pending -> skipped, with the reason
@@ -22,8 +22,8 @@ export async function ensureEvidence({ run, retainUntil = null, Model = GoogleAi
       update: {
         $setOnInsert: {
           provider: 'google_aio', runId: run._id, projectId: run.projectId, questionSetId: run.questionSetId, questionSetVersion: run.questionSetVersion,
-          questionId: q.questionId, position: i + 1, questionText: q.text, intent: q.intent, service: q.service ?? null, language: q.language || 'en',
-          locationCode: run.serp.locationCode, locationName: run.serp.locationName ?? null, languageCode: run.serp.languageCode, device: run.serp.device, os: run.serp.os,
+          questionId: q.questionId, position: i + 1, questionText: q.text, intent: q.intent, type: q.type ?? null, level: q.level ?? null, service: q.service ?? null, language: q.language || 'en',
+          locationCode: q.locationCode ?? run.serp.locationCode, locationName: (q.locationCode ? q.locationName : run.serp.locationName) ?? null, languageCode: run.serp.languageCode, device: run.serp.device, os: run.serp.os,
           status: 'pending', attempts: 0, retainUntil,
         },
       },
@@ -33,17 +33,33 @@ export async function ensureEvidence({ run, retainUntil = null, Model = GoogleAi
   await Model.bulkWrite(ops, { ordered: false });
 }
 
-export const claimQuestion = ({ runId, questionId, workerId, now = new Date(), Model = GoogleAioEvidence }) => Model.findOneAndUpdate(
+export const claimQuestion = ({ runId, questionId, workerId, hold = 0, now = new Date(), Model = GoogleAioEvidence }) => Model.findOneAndUpdate(
   { runId: oid(runId), questionId, status: 'pending' },
-  { $set: { status: 'running', lockedBy: workerId, startedAt: now } },
+  { $set: { status: 'running', lockedBy: workerId, startedAt: now }, $inc: { costHeld: hold } },
   { returnDocument: 'after' },
 ).lean();
 
-/** Persist ONE result (owner only, only while the question is still `running` and claimed by this worker). */
-export async function saveResult({ runId, questionId, workerId, patch, Model = GoogleAioEvidence }) {
+/** Reserve money for one more request of a question this worker is running. */
+export async function addHold({ runId, questionId, workerId, hold, Model = GoogleAioEvidence }) {
+  const res = await Model.updateOne({ runId: oid(runId), questionId, status: 'running', lockedBy: workerId }, { $inc: { costHeld: hold } });
+  return res.modifiedCount === 1;
+}
+
+/** All money that counts against the run's cap so far, Google and Claude: known costs plus everything still held. */
+export async function committedCost({ runId, Model = GoogleAioEvidence }) {
+  const n = (f) => ({ $ifNull: [f, 0] });
+  const rows = await Model.aggregate([
+    { $match: { runId: oid(runId) } },
+    { $group: { _id: null, amount: { $sum: { $add: [n('$cost'), n('$costHeld'), n('$claude.cost'), n('$claude.costHeld')] } } } },
+  ]);
+  return Math.round((rows[0]?.amount ?? 0) * 1e6) / 1e6;
+}
+
+/** Persist ONE result (owner only, only while the question is still `running` and claimed by this worker). `release` = held money now settled. */
+export async function saveResult({ runId, questionId, workerId, patch, release = 0, Model = GoogleAioEvidence }) {
   const res = await Model.updateOne(
     { runId: oid(runId), questionId, status: 'running', lockedBy: workerId },
-    { $set: { ...patch, lockedBy: null } },
+    { $set: { ...patch, lockedBy: null }, $inc: { costHeld: -release } },
   );
   return res.modifiedCount === 1;
 }
@@ -61,15 +77,25 @@ export const skipPending = ({ runId, errorCode, errorClass, skipCause = null, st
 
 /** A new owner takes over: questions the previous (dead) owner had `running` go back to `pending`. */
 export const resetInterrupted = ({ runId, Model = GoogleAioEvidence }) => Model.updateMany(
-  { runId: oid(runId), status: 'running' },
+  // A question with a queue tag was being POSTED: it is looked up by that tag (googleQueueStep.confirmPosts), never simply sent again.
+  { runId: oid(runId), status: 'running', 'task.tag': null },
   { $set: { status: 'pending', lockedBy: null }, $inc: { attempts: 0 } },
 );
 
 /** No owner will ever come back: record the interrupted questions as failed. */
-export const failInterrupted = ({ runId, now = new Date(), Model = GoogleAioEvidence }) => Model.updateMany(
-  { runId: oid(runId), status: 'running' },
-  { $set: { status: 'failed', lockedBy: null, errorCode: 'WORKER_INTERRUPTED', errorClass: 'retryable', retryable: true, costStatus: 'unknown', completedAt: now } },
-);
+export const failInterrupted = async ({ runId, now = new Date(), Model = GoogleAioEvidence }) => {
+  // A queued task is still collectable: the retry of this question collects it for free (queueEvidence.isCollectable).
+  await Model.updateMany(
+    { runId: oid(runId), status: 'waiting' },
+    [{ $set: { status: 'failed', lockedBy: null, errorCode: 'GOOGLE_AIO_TASK_TIMEOUT', errorClass: 'retryable', retryable: true, costStatus: 'reported', completedAt: { $literal: now },
+      cost: { $add: [{ $ifNull: ['$task.paid', 0] }, { $ifNull: ['$task.cost', 0] }] }, costHeld: 0 } }],
+    { updatePipeline: true },
+  );
+  return Model.updateMany(
+    { runId: oid(runId), status: 'running' },
+    { $set: { status: 'failed', lockedBy: null, errorCode: 'WORKER_INTERRUPTED', errorClass: 'retryable', retryable: true, costStatus: 'unknown', completedAt: now } },
+  );
+};
 
 export const listPending = ({ runId, Model = GoogleAioEvidence }) => Model.find({ runId: oid(runId), status: 'pending' }).sort({ position: 1 }).select('questionId position').lean();
 
@@ -93,12 +119,16 @@ export async function getRunCounters({ runId, Model = GoogleAioEvidence }) {
   return { stats, cost: { amount: known > 0 ? Math.round(amount * 1e6) / 1e6 : null, unknownCount } };
 }
 
+/** Everything the results page counts, without the answer texts. */
+export const loadForInsights = ({ runId, Model = GoogleAioEvidence }) => Model.find({ runId: oid(runId) }).sort({ position: 1 })
+  .select('position level locationName status companies analysis aiOverview.present aiOverview.references.host aiOverview.references.isOwned claude.status claude.analysis claude.companies claude.references.host claude.references.isOwned').lean();
+
 export const loadForMetrics = ({ runId, Model = GoogleAioEvidence }) => Model.find({ runId: oid(runId) }).sort({ position: 1 }).lean();
 
 // ── read side (always project-scoped) ──
 export function listEvidence({ projectId, runId, status = null, Model = GoogleAioEvidence }) {
   const filter = { projectId: oid(projectId), runId: oid(runId) };
-  if (['succeeded', 'failed', 'skipped', 'cancelled', 'pending', 'running'].includes(status)) filter.status = status;
+  if (['succeeded', 'failed', 'skipped', 'cancelled', 'pending', 'running', 'waiting'].includes(status)) filter.status = status;
   return Model.find(filter).sort({ position: 1 }).lean();
 }
 
@@ -111,4 +141,4 @@ export const listQuestionHistory = ({ projectId, questionId, limit = 20, Model =
   Model.find({ projectId: oid(projectId), questionId, status: { $in: FINAL } }).sort({ createdAt: -1 }).limit(limit).lean()
 );
 
-export default { ensureEvidence, claimQuestion, saveResult, skipQuestion, skipPending, resetInterrupted, failInterrupted, listPending, getRunCounters, loadForMetrics, listEvidence, getEvidence, listQuestionHistory };
+export default { ensureEvidence, claimQuestion, addHold, committedCost, saveResult, skipQuestion, skipPending, resetInterrupted, failInterrupted, listPending, getRunCounters, loadForInsights, loadForMetrics, listEvidence, getEvidence, listQuestionHistory };

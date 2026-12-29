@@ -5,7 +5,8 @@ import mongoose from 'mongoose';
  * the unique index makes "no duplicate processing" a database guarantee, and a question is only ever sent after its document is
  * atomically moved pending -> running by the worker that owns the run.
  *
- * Status vocabulary:  pending | running | succeeded | failed | skipped
+ * Status vocabulary:  pending | running | waiting | succeeded | failed | skipped
+ *   waiting    posted to the DataForSEO queue; `task.id` is saved and the answer has not been collected yet.
  *   succeeded  the SERP request returned a valid response. `aiOverview.present` says whether Google showed an AI Overview:
  *              true = captured, false = Google showed none (a valid observation, NOT an error).
  *   failed     the request itself did not produce a valid response (auth, timeout, rate limit, malformed ...): errorCode/errorClass.
@@ -54,6 +55,8 @@ const claudeSchema = new mongoose.Schema({
   searchResults: { type: [searchResultSchema], default: undefined },
   searchResultsRejected: { type: Number, default: 0 },
   rawSearchResults: { type: [mongoose.Schema.Types.Mixed], default: undefined }, // the provider's search_results as received (plain values, capped)
+  // The other businesses this answer names ([{ name, index }], confirmed in the text by code). Missing = not looked for.
+  companies: { type: [new mongoose.Schema({ name: String, index: Number }, { _id: false })], default: undefined },
   usage: { type: mongoose.Schema.Types.Mixed, default: null }, // inputTokens, outputTokens, webSearchCalls
   datetime: { type: Date, default: null },
   analysis: { type: mongoose.Schema.Types.Mixed, default: null },
@@ -64,6 +67,8 @@ const claudeSchema = new mongoose.Schema({
   cost: { type: Number, default: null },
   costStatus: { type: String, enum: ['reported', 'unknown'], default: 'unknown' },
   costUnit: { type: String, default: null },
+  // Money counted against the run's cap but not in `cost`: a request in flight, one without a known price, or an earlier failed round.
+  costHeld: { type: Number, default: 0 },
   diagnostics: { type: mongoose.Schema.Types.Mixed, default: null },
   skipCause: { type: String, default: null },
   errorCode: { type: String, default: null },
@@ -82,9 +87,11 @@ const evidenceSchema = new mongoose.Schema({
   questionSetId: { type: mongoose.Schema.Types.ObjectId, required: true },
   questionSetVersion: { type: Number, required: true },
   questionId: { type: String, required: true },
-  position: { type: Number, required: true, min: 1, max: 5 }, // 1-based place in the run's five
+  position: { type: Number, required: true, min: 1, max: 6 }, // 1-based place in the run
   questionText: { type: String, required: true },
   intent: { type: String, default: null },
+  type: { type: String, default: null },
+  level: { type: String, default: null }, // asked in the city or the country (automatic questions)
   service: { type: String, default: null },
   language: { type: String, default: 'en' },
 
@@ -95,7 +102,9 @@ const evidenceSchema = new mongoose.Schema({
   device: { type: String, default: null },
   os: { type: String, default: null },
 
-  status: { type: String, enum: ['pending', 'running', 'succeeded', 'failed', 'skipped', 'cancelled'], default: 'pending', required: true },
+  status: { type: String, enum: ['pending', 'running', 'waiting', 'succeeded', 'failed', 'skipped', 'cancelled'], default: 'pending', required: true },
+  // The queued DataForSEO task of this question (null for the live method). Fields and money rules: services/queueEvidence.js.
+  task: { type: mongoose.Schema.Types.Mixed, default: null },
   lockedBy: { type: String, default: null },
   attempts: { type: Number, default: 0 },
 
@@ -115,6 +124,8 @@ const evidenceSchema = new mongoose.Schema({
     references: { type: [referenceSchema], default: [] },
     rejectedReferences: { type: Number, default: 0 }, // references dropped because their URL was not a safe http(s) URL
   },
+  // The other businesses this answer names ([{ name, index }], confirmed in the text by code). Missing = not looked for.
+  companies: { type: [new mongoose.Schema({ name: String, index: Number }, { _id: false })], default: undefined },
   analysis: { type: mongoose.Schema.Types.Mixed, default: null },
   analysisVersion: { type: String, default: null },
   analysisStatus: { type: String, enum: ['analysed', 'failed', null], default: null },
@@ -124,6 +135,8 @@ const evidenceSchema = new mongoose.Schema({
   cost: { type: Number, default: null },
   costStatus: { type: String, enum: ['reported', 'unknown'], default: 'unknown' },
   costUnit: { type: String, default: null },
+  // Money counted against the run's cap but not in `cost`: a request in flight, one without a known price, or an earlier failed round.
+  costHeld: { type: Number, default: 0 },
 
   // Provider diagnostics (never a credential or header): httpStatus, providerCode, providerMessage, taskIdReturned, attemptLog[], durationMs.
   diagnostics: { type: mongoose.Schema.Types.Mixed, default: null },

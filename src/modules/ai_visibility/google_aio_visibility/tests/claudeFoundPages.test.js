@@ -96,7 +96,11 @@ describe('found pages are never citations or mentions', () => {
   test('the analysis of an answer is identical with and without found pages', () => {
     const text = 'Try Gleneagles for cataract surgery.';
     const ann = [{ title: 'G', url: 'https://www.gleneagleshospitals.co.in/x' }];
-    assert.deepEqual(analyzeClaudeResponse(withFound(text, OWNED_FOUND, ann), TARGET), analyzeClaudeResponse(withFound(text, undefined, ann), TARGET));
+    // Only the separate "found, not cited" note may differ.
+    const { retrievedNotCited: yes, ...withPages } = analyzeClaudeResponse(withFound(text, OWNED_FOUND, ann), TARGET);
+    const { retrievedNotCited: unknown, ...without } = analyzeClaudeResponse(withFound(text, undefined, ann), TARGET);
+    assert.deepEqual(withPages, without);
+    assert.deepEqual([yes, unknown], [true, false]);
   });
 
   test('your website among the found pages is NOT a citation, and a brand name in a found page title is NOT a mention', () => {

@@ -3,6 +3,7 @@ import { LoggerUtil } from '../../../../utils/LoggerUtil.js';
 import { getGoogleAioConfig } from '../config/googleAioConfig.js';
 import * as runs from '../services/runService.js';
 import { drainQueue, finalizeExhaustedRun } from './runWorker.js';
+import { settleFinishedRuns } from '../services/spendReconcile.js';
 
 /**
  * Recovery sweep for Google AI Overview Visibility (every minute by default, on every instance; every take-over is one conditional
@@ -34,6 +35,7 @@ export async function runOnce({ config = getGoogleAioConfig(), now = () => new D
   if (!config.enabled) return summary;
   try { summary.finalizedExhausted = await finalizeExhaustedRuns({ config, now, Model, EvidenceModel }); } catch (e) { LoggerUtil.error(`${SERVICE}: exhausted-run sweep failed`, { message: e?.message?.slice(0, 200) }); }
   try { summary.started = await drain({ config, now, ...(Model ? { Model } : {}), ...(EvidenceModel ? { EvidenceModel } : {}) }); } catch (e) { LoggerUtil.error(`${SERVICE}: drain failed`, { message: e?.message?.slice(0, 200) }); }
+  try { await settleFinishedRuns({ now: now(), ...(Model ? { Model } : {}), ...(EvidenceModel ? { EvidenceModel } : {}) }); } catch (e) { LoggerUtil.error(`${SERVICE}: spending reconciliation failed`, { message: e?.message?.slice(0, 200) }); }
   if (summary.finalizedExhausted || summary.started) LoggerUtil.info(`${SERVICE}: sweep`, summary);
   return summary;
 }

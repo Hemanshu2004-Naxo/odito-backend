@@ -172,6 +172,7 @@ async function postOnce(url, payload, { timeoutMs = 60_000, acceptTaskCodes = nu
         isApiError: true, isTaskError: true, taskStatusCode: task.status_code,
         taskStatusMessage: typeof task.status_message === 'string' ? task.status_message.slice(0, 300) : null,
         taskId: typeof task.id === 'string' ? task.id : null,
+        taskCost: typeof task.cost === 'number' ? task.cost : null,
       }
     );
   }
@@ -480,11 +481,12 @@ export const DataForSeoService = {
 
   /**
    * Google Organic SERP Live Advanced for AI Overview Visibility: ONE attempt, no retry here (every request is billed; the caller owns
-   * the retry policy). `body` is the single task object; it is wrapped in the array the API expects. Neither the request (it carries
+   * the retry policy). `body` is the single task object; it is wrapped in the array the API expects. 40106 (completed with partial results,
+   * billed) is returned, not thrown: the caller decides whether the overview in it is usable. Neither the request (it carries
    * the question) nor credentials are logged. Errors keep err.response, err.code, err.apiStatusCode and err.taskStatusCode.
    */
   postGoogleOrganicLiveAdvanced(body, { timeoutMs = 90_000 } = {}) {
-    return postOnce(ENDPOINTS.SERP_ORGANIC_ADVANCED, [body], { timeoutMs });
+    return postOnce(ENDPOINTS.SERP_ORGANIC_ADVANCED, [body], { timeoutMs, acceptTaskCodes: new Set([DFS_TASK_CODES.PARTIAL]) });
   },
 
   /**

@@ -22,17 +22,17 @@ function getLimiter(size) {
 }
 
 /**
- * @param {{question:string, countryIso?:string|null}} input
- * @param {{config?:object, send?:Function, sleep?:Function, random?:Function}} [deps]
+ * @param {{question:string, countryIso?:string|null, city?:string|null}} input
+ * @param {{config?:object, send?:Function, sleep?:Function, random?:Function, beforeRetry?:() => Promise<boolean>}} [deps]
  * @returns {Promise<object>} parsed answer + { request: <body sent>, attempts, attemptLog, durationMs }
  * @throws {GoogleAioProviderError} with a CLAUDE_* code and .attempts = number of requests actually sent
  */
-export async function fetchClaudeResponse({ question, countryIso = null }, deps = {}) {
+export async function fetchClaudeResponse({ question, countryIso = null, city = null }, deps = {}) {
   const config = deps.config || getClaudeConfig();
   const send = deps.send || ((body, opts) => DataForSeoService.postClaudeLlmResponsesLive(body, opts));
   const sleep = deps.sleep || defaultSleep;
   const random = deps.random || Math.random;
-  const body = buildClaudeRequest({ question, countryIso, config });
+  const body = buildClaudeRequest({ question, countryIso, city, config });
 
   return getLimiter(config.maxConcurrent)(async () => {
     const maxAttempts = 1 + Math.max(0, config.maxRetries);
@@ -45,16 +45,17 @@ export async function fetchClaudeResponse({ question, countryIso = null }, deps 
       try {
         const data = await send(body, { timeoutMs: config.timeoutMs });
         const parsed = parseClaudeResponse(data);
-        attemptLog.push({ attempt, outcome: 'ok', httpStatus: 200, providerCode: 20000, durationMs: Date.now() - t0 });
-        return { ...parsed, request: body, attempts: attempt, attemptLog, durationMs: Date.now() - started };
+        attemptLog.push({ attempt, outcome: 'ok', httpStatus: 200, providerCode: 20000, cost: parsed.cost ?? null, durationMs: Date.now() - t0 });
+        const paidBefore = attemptLog.reduce((t, a) => t + (a.outcome === 'ok' ? 0 : a.cost ?? 0), 0);
+        return { ...parsed, cost: typeof parsed.cost === 'number' ? Math.round((parsed.cost + paidBefore) * 1e6) / 1e6 : null, request: body, attempts: attempt, attemptLog, durationMs: Date.now() - started };
       } catch (raw) {
         const error = toClaudeError(raw);
         error.attempts = attempt;
-        attemptLog.push({ attempt, outcome: error.code, httpStatus: error.httpStatus, providerCode: error.providerCode, providerMessage: error.providerMessage, durationMs: Date.now() - t0 });
+        attemptLog.push({ attempt, outcome: error.code, httpStatus: error.httpStatus, providerCode: error.providerCode, providerMessage: error.providerMessage, cost: error.cost, durationMs: Date.now() - t0 });
         error.attemptLog = attemptLog;
         error.durationMs = Date.now() - started;
         lastError = error;
-        if (!error.retryable || attempt >= maxAttempts) throw error;
+        if (!error.retryable || attempt >= maxAttempts || (deps.beforeRetry && !(await deps.beforeRetry()))) throw error;
         await sleep(computeRetryDelayMs(error, attempt, config, random));
       }
     }

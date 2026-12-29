@@ -31,7 +31,7 @@ after(async () => { if (up) await dropTestCollections(COLLECTIONS); await discon
 beforeEach(async () => { if (up) await dropTestCollections(COLLECTIONS); });
 
 const oid = () => new mongoose.Types.ObjectId();
-const cfg = (o = {}) => getGoogleAioConfig({ GOOGLE_AIO_VISIBILITY_ENABLED: 'true', GOOGLE_AIO_VISIBILITY_MAX_CONCURRENT_QUESTIONS: '2', GOOGLE_AIO_VISIBILITY_MAX_RETRIES: '1', GOOGLE_AIO_VISIBILITY_LEASE_MS: '60000', ...o });
+const cfg = (o = {}) => getGoogleAioConfig({ GOOGLE_AIO_VISIBILITY_ENABLED: 'true', GOOGLE_AIO_VISIBILITY_METHOD: 'live', GOOGLE_AIO_VISIBILITY_MAX_CONCURRENT_QUESTIONS: '2', GOOGLE_AIO_VISIBILITY_MAX_RETRIES: '1', GOOGLE_AIO_VISIBILITY_LEASE_MS: '60000', ...o });
 const LOCATIONS = [{ location_code: 1007740, location_name: 'Nashik,Maharashtra,India', country_iso_code: 'IN', location_type: 'City' }];
 const nashik = { project: { verified_business: { placeId: 'p1', name: 'ASG Eye Hospital', city: 'Nashik', state: 'Maharashtra', countryCode: 'IN' }, target_city: 'Nashik', location_source: 'user_entered', location: 'Nashik, Maharashtra' } };
 const profileFor = (projectId) => ({ ...makeProfile(nashik), projectId: String(projectId) });

@@ -6,7 +6,7 @@ import GoogleAioEvidence from '../models/GoogleAioEvidence.js';
  * is ONE conditional update, so a question is sent to Claude by exactly one worker and its result can never be overwritten.
  *
  *   ensureClaude       idempotent: gives every document of the run a `claude` part in state `pending`
- *   claimClaude        pending -> running (atomic), only once Google has settled the question (succeeded or failed)
+ *   claimClaude        pending -> running (atomic); Google may still be working on the question, but must not have refused it
  *   saveClaudeResult   running -> succeeded | failed, only for the worker that claimed it
  *   skipUnsentClaude / skipPendingClaude   pending -> skipped, with the reason
  *   resetInterruptedClaude / failInterruptedClaude   recovery of questions a dead worker had `running`
@@ -16,7 +16,6 @@ import GoogleAioEvidence from '../models/GoogleAioEvidence.js';
  */
 
 const oid = (v) => (v instanceof mongoose.Types.ObjectId ? v : new mongoose.Types.ObjectId(String(v)));
-const GOOGLE_SETTLED = ['succeeded', 'failed'];
 const GOOGLE_UNSENT = ['skipped', 'cancelled'];
 const prefixed = (patch) => Object.fromEntries(Object.entries(patch).map(([k, v]) => [`claude.${k}`, v]));
 
@@ -26,21 +25,27 @@ export const ensureClaude = ({ runId, Model = GoogleAioEvidence }) => Model.upda
 );
 
 export const listClaudePending = ({ runId, Model = GoogleAioEvidence }) => Model.find(
-  { runId: oid(runId), 'claude.status': 'pending', status: { $in: GOOGLE_SETTLED } },
+  { runId: oid(runId), 'claude.status': 'pending', status: { $nin: GOOGLE_UNSENT } },
 ).sort({ position: 1 }).select('questionId position').lean();
 
-export const claimClaude = ({ runId, questionId, workerId, now = new Date(), Model = GoogleAioEvidence }) => Model.findOneAndUpdate(
-  { runId: oid(runId), questionId, 'claude.status': 'pending', status: { $in: GOOGLE_SETTLED } },
-  { $set: { 'claude.status': 'running', 'claude.lockedBy': workerId, 'claude.startedAt': now } },
+export const claimClaude = ({ runId, questionId, workerId, hold = 0, now = new Date(), Model = GoogleAioEvidence }) => Model.findOneAndUpdate(
+  { runId: oid(runId), questionId, 'claude.status': 'pending', status: { $nin: GOOGLE_UNSENT } },
+  { $set: { 'claude.status': 'running', 'claude.lockedBy': workerId, 'claude.startedAt': now }, $inc: { 'claude.costHeld': hold } },
   { returnDocument: 'after' },
 ).lean();
 
 /** Persist ONE Claude result (owner only, only while it is still `running` and claimed by this worker). */
-export async function saveClaudeResult({ runId, questionId, workerId, patch, Model = GoogleAioEvidence }) {
+export async function saveClaudeResult({ runId, questionId, workerId, patch, release = 0, Model = GoogleAioEvidence }) {
   const res = await Model.updateOne(
     { runId: oid(runId), questionId, 'claude.status': 'running', 'claude.lockedBy': workerId },
-    { $set: { ...prefixed(patch), 'claude.lockedBy': null } },
+    { $set: { ...prefixed(patch), 'claude.lockedBy': null }, $inc: { 'claude.costHeld': -release } },
   );
+  return res.modifiedCount === 1;
+}
+
+/** Reserve money for one more request of a Claude question this worker is running. */
+export async function addClaudeHold({ runId, questionId, workerId, hold, Model = GoogleAioEvidence }) {
+  const res = await Model.updateOne({ runId: oid(runId), questionId, 'claude.status': 'running', 'claude.lockedBy': workerId }, { $inc: { 'claude.costHeld': hold } });
   return res.modifiedCount === 1;
 }
 
@@ -77,6 +82,8 @@ export const resetFailedClaude = ({ doc, at = new Date(), Model = GoogleAioEvide
   { _id: doc._id, 'claude.status': 'failed' },
   {
     $push: { 'claude.retryHistory': { failedAt: doc.claude.completedAt ?? null, retriedAt: at, errorCode: doc.claude.errorCode ?? null, errorClass: doc.claude.errorClass ?? null, attempts: doc.claude.attempts ?? 0, diagnostics: doc.claude.diagnostics ?? null } },
+    // The failed round was paid for: it keeps counting against the run's cap after `cost` is cleared.
+    $inc: { 'claude.costHeld': doc.claude.cost ?? 0 },
     $set: {
       'claude.status': 'pending', 'claude.lockedBy': null, 'claude.attempts': 0, 'claude.text': null, 'claude.markdown': null, 'claude.references': [], 'claude.rejectedReferences': 0,
       'claude.fanOutQueries': [], 'claude.searchResults': [], 'claude.searchResultsRejected': 0, 'claude.rawSearchResults': null, 'claude.usage': null, 'claude.modelName': null, 'claude.analysis': null, 'claude.analysisStatus': null, 'claude.analysisVersion': null,
@@ -86,13 +93,14 @@ export const resetFailedClaude = ({ doc, at = new Date(), Model = GoogleAioEvide
   },
 );
 
-/** The KNOWN Claude spend of a run so far (for the cost guard). */
-export async function claudeSpent({ runId, Model = GoogleAioEvidence }) {
-  const rows = await Model.aggregate([
-    { $match: { runId: oid(runId), 'claude.cost': { $type: 'number' } } },
-    { $group: { _id: null, amount: { $sum: '$claude.cost' } } },
-  ]);
-  return rows[0]?.amount ?? 0;
+/**
+ * DataForSEO could not be reached (never refused, never answered): the question waits and is asked again, at most twice, instead of failing.
+ * @returns {Promise<number>} how many questions wait
+ */
+export async function requeueUnreachable({ runId, at = new Date(), maxRounds = 2, Model = GoogleAioEvidence }) {
+  const docs = (await listFailedClaude({ runId, Model })).filter((e) => ['CLAUDE_NETWORK', 'CLAUDE_PROVIDER_UNAVAILABLE'].includes(e.claude.errorCode) && (e.claude.retryHistory || []).length < maxRounds);
+  for (const doc of docs) await resetFailedClaude({ doc, at, Model });
+  return docs.length;
 }
 
-export default { ensureClaude, listClaudePending, claimClaude, saveClaudeResult, skipUnsentClaude, skipPendingClaude, resetInterruptedClaude, failInterruptedClaude, listFailedClaude, resetFailedClaude, claudeSpent };
+export default { requeueUnreachable, ensureClaude, listClaudePending, claimClaude, saveClaudeResult, skipUnsentClaude, skipPendingClaude, resetInterruptedClaude, failInterruptedClaude, listFailedClaude, resetFailedClaude, addClaudeHold };

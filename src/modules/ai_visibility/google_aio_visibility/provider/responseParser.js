@@ -14,12 +14,14 @@ import { GoogleAioProviderError, GOOGLE_AIO_ERROR } from './providerErrors.js';
  * The docs page describes the container under the name `knowledge_graph_ai_overview_item`; the top-level SERP item type is the plain
  * "ai_overview" (listed among the item types). Anything not recognised is skipped, never guessed.
  *
- * Three outcomes are kept apart on purpose:
+ * Outcomes kept apart on purpose:
  *   malformed response   -> throws MALFORMED_RESPONSE (a provider/transport problem, recorded as a failed question)
  *   no ai_overview item  -> { aiOverview: null }  (a VALID observation: Google showed no AI Overview)
+ *   40106 (partial results) without a usable overview -> throws PARTIAL_RESULTS: the page was not fully read, so "no overview" is unknown
  *   ai_overview present  -> { aiOverview: {...} } with whatever text and references could be extracted
  */
 
+const PARTIAL_CODE = 40106;
 const MAX_TEXT = 20_000;
 const MAX_REFERENCES = 100;
 const str = (v, max = 500) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
@@ -121,11 +123,17 @@ export function extractAiOverview(item) {
 /**
  * Validate the envelope and normalize the SERP.
  * @returns {{requestId:string|null, cost:number|null, datetime:Date|null, checkUrl:string|null, itemsCount:number, itemTypes:Object<string,number>, aiOverview:object|null}}
- * @throws {GoogleAioProviderError} MALFORMED_RESPONSE when there is no task, no result object, or `items` is not a list/null
+ * @throws {GoogleAioProviderError} MALFORMED_RESPONSE when there is no task, no result object, or `items` is not a list/null; PARTIAL_RESULTS for 40106 without a usable overview
  */
 export function parseGoogleAioResponse(data) {
   const task = obj(data?.tasks?.[0]);
   const result = Array.isArray(task?.result) ? obj(task.result[0]) : null;
+  if (task?.status_code === PARTIAL_CODE) {
+    const partial = arr(result?.items).find((i) => obj(i)?.type === 'ai_overview');
+    if (!partial || !extractAiOverview(partial).hasContent) {
+      throw new GoogleAioProviderError(GOOGLE_AIO_ERROR.PARTIAL_RESULTS, { providerCode: PARTIAL_CODE, providerMessage: task.status_message, taskId: task.id, cost: finite(task.cost) });
+    }
+  }
   if (!task || !result) throw new GoogleAioProviderError(GOOGLE_AIO_ERROR.MALFORMED_RESPONSE);
   if (result.items != null && !Array.isArray(result.items)) throw new GoogleAioProviderError(GOOGLE_AIO_ERROR.MALFORMED_RESPONSE);
 
@@ -136,6 +144,7 @@ export function parseGoogleAioResponse(data) {
   const aioItem = items.find((i) => i.type === 'ai_overview');
   return {
     requestId: typeof task.id === 'string' ? task.id : null,
+    providerCode: Number.isInteger(task.status_code) ? task.status_code : null,
     // Only the task cost: a missing cost stays null, never 0.
     cost: finite(task.cost),
     datetime: parseProviderDatetime(result.datetime),

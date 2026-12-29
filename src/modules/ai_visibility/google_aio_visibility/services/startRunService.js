@@ -2,23 +2,26 @@ import { LoggerUtil } from '../../../../utils/LoggerUtil.js';
 import AiVisibilityQuestionSet from '../../shared/questions/models/AiVisibilityQuestionSet.js';
 import { QUESTION_STATUS } from '../../shared/questions/config/questionConfig.js';
 import { buildBusinessProfile } from '../../shared/services/businessProfileService.js';
-import { getGoogleAioConfig, QUESTIONS_PER_RUN } from '../config/googleAioConfig.js';
+import { getGoogleAioConfig, GOOGLE_AIO_ENDPOINTS, PRIORITY } from '../config/googleAioConfig.js';
 import { selectQuestions, QuestionSelectionError } from '../selection/questionSelection.js';
-import { resolveLocation, LocationConfigError } from '../location/locationResolver.js';
+import { resolveLocation, LocationConfigError, LOCATION_ERROR } from '../location/locationResolver.js';
 import { buildSerpSettings, RequestConfigError } from '../provider/requestBuilder.js';
 import { getClaudeConfig, CLAUDE_ENDPOINT_PATH } from '../claude/claudeConfig.js';
+import mongoose from 'mongoose';
+import { getAutoConfig } from '../../auto_profile/config.js';
 import * as runs from './runService.js';
+import { reserveSpend, settleSpend } from './spendLimits.js';
 import { emitGoogleAioEvent } from './events.js';
 import { kick } from '../workers/runWorker.js';
 
 /**
- * Starting a run (user-initiated; there is no automatic trigger for paid Google SERP requests). Everything that can be checked
+ * Starting a run, by the user or by the automatic flow (auto_profile/autoRunService.js). Everything that can be checked
  * WITHOUT a paid request is checked here, so a bad configuration is refused with a clear reason before anything is queued:
  *
- *   enabled -> daily limit -> profile (no city conflict) -> approved question set -> EXACTLY five valid unique questions
+ *   enabled -> daily limit -> profile (no city conflict) -> approved question set -> 3 to 6 valid unique questions
  *   -> verified location code -> device/language -> create (one active run per project) -> kick
  *
- * A client can only name a device and (optionally) exactly five question ids from the approved set. Location, language, depth and
+ * A client can only name a device and (optionally) the question ids from the approved set. Location, language, depth and
  * every limit come from the stored profile and server configuration.
  */
 
@@ -58,7 +61,8 @@ export async function previewRun({ projectId, questionIds = null, device = 'desk
   let location;
   let location_error = null;
   try {
-    location = await resolveLocation(profile.market, { loadLocations: deps.loadLocations });
+    if (resolved.set.market) ({ location, snapshot: selection.snapshot } = await placeQuestions(selection.snapshot, resolved.set.market, deps));
+    else location = await resolveLocation(profile.market, { loadLocations: deps.loadLocations });
   } catch (error) {
     if (!(error instanceof LocationConfigError)) throw error;
     location_error = { code: error.code, message: error.message, details: error.details };
@@ -75,12 +79,35 @@ export async function previewRun({ projectId, questionIds = null, device = 'desk
   return { ok: true, set: resolved.set, profile, selection, location, locationError: location_error, serp };
 }
 
+/**
+ * Automatic sets ask some questions in the city and some in the country; the set says which. A city Google does not list (or lists more
+ * than once) is asked from the whole country: the question still names the city, and the stored location says where it was asked from.
+ */
+async function placeQuestions(snapshot, market, deps) {
+  const opts = { loadLocations: deps.loadLocations };
+  const country = await resolveLocation({ effectiveScope: 'national', countryCode: market.countryCode }, opts);
+  let city = null;
+  if (market.city && snapshot.some((q) => q.level === 'city')) {
+    try {
+      city = await resolveLocation({ effectiveScope: 'local', city: market.city, state: market.state, countryCode: market.countryCode }, opts);
+    } catch (error) {
+      if (![LOCATION_ERROR.NOT_FOUND, LOCATION_ERROR.AMBIGUOUS].includes(error?.code)) throw error;
+      city = { ...country, method: 'country_for_city' };
+    }
+  }
+  const at = (q) => (q.level === 'city' && city ? city : country);
+  return { location: city || country, snapshot: snapshot.map((q) => ({ ...q, locationCode: at(q).locationCode, locationName: at(q).locationName })) };
+}
+
 /** DataForSEO language codes are primary subtags ("en", "hi"). The set's language is what the questions are actually written in. */
 const languageOf = (set, profile) => String(set.language || profile.market.language || 'en').toLowerCase().slice(0, 2);
 
-export async function startManualRun({ projectId, userId, questionIds = null, device = 'desktop', includeClaude = false }, deps = {}) {
+/** The most a run may cost: the run cap, or less when it has only Google questions (each may be sent up to three times). */
+export const spendCapOf = ({ questions, useClaude, config }) => Math.round((useClaude ? config.maxRunCost : Math.min(config.maxRunCost, questions * config.callReserve * 3)) * 1e6) / 1e6;
+
+export async function startManualRun({ projectId, userId, questionIds = null, device = 'desktop', includeClaude = false, trigger = 'manual', runId = null, alreadySpent = 0 }, deps = {}) {
   const config = deps.config || getGoogleAioConfig();
-  // Claude is an opt-in add-on (five more paid requests). If the operator has switched it off, the run is simply a Google-only run.
+  // Claude is an opt-in add-on (one more paid request per question). If the operator has switched it off, the run is simply a Google-only run.
   const claudeConfig = deps.claudeConfig || getClaudeConfig();
   const useClaude = Boolean(includeClaude) && claudeConfig.allowed;
   const now = deps.now || (() => new Date());
@@ -94,25 +121,42 @@ export async function startManualRun({ projectId, userId, questionIds = null, de
   if (preview.locationError) return refuse(preview.locationError.code, { message: preview.locationError.message, details: preview.locationError.details });
 
   const { set, selection, serp, location } = preview;
-  // Defence in depth: the schema enforces this too, but a wrong count must never reach the database.
-  if (selection.snapshot.length !== QUESTIONS_PER_RUN) return refuse('QUESTION_COUNT_INVALID', { details: { required: QUESTIONS_PER_RUN, received: selection.snapshot.length } });
+  // The money is reserved before anything is queued, so runs that start together cannot pass a daily limit.
+  // The automatic flow chooses the id beforehand, so a restart finds its run instead of starting a second one.
+  const id = runId ? new mongoose.Types.ObjectId(String(runId)) : new mongoose.Types.ObjectId();
+  const spendCap = Math.max(0, Math.round((spendCapOf({ questions: selection.snapshot.length, useClaude, config }) - alreadySpent) * 1e6) / 1e6);
+  const spend = await (deps.reserve || reserveSpend)({ id: String(id), userId: String(userId), projectId, amount: spendCap, now: now() });
+  if (!spend.ok) return refuse(spend.code, { details: { availableAt: spend.availableAt } });
 
-  const created = await runs.createRun({
-    projectId, userId, questionSetId: set._id, questionSetVersion: set.version, selectionMode: selection.mode, questionSnapshot: selection.snapshot,
+  const created = await createOrRelease(id, () => runs.createRun({
+    id, trigger, projectId, userId, questionSetId: set._id, questionSetVersion: set.version, selectionMode: selection.mode, questionSnapshot: selection.snapshot,
     serp: { ...serp, locationName: location.locationName, locationMethod: location.method },
     policy: {
-      questionsPerRun: QUESTIONS_PER_RUN, endpoint: 'serp/google/organic/live/advanced', maxRetries: config.maxRetries, timeoutMs: config.timeoutMs,
+      // Listing the businesses named in the answers belongs to the automatic flow; it is off while that is off.
+      findCompanies: trigger !== 'manual' || getAutoConfig().enabled,
+      questionsPerRun: selection.snapshot.length, endpoint: GOOGLE_AIO_ENDPOINTS[config.method], method: config.method, priority: trigger === 'manual' ? PRIORITY.HIGH : PRIORITY.NORMAL, spendCap, maxRetries: config.maxRetries, timeoutMs: config.timeoutMs,
       maxConcurrentQuestions: config.maxConcurrentQuestions, maxRunCost: config.maxRunCost, costUnit: config.costUnit,
       claude: useClaude ? { endpoint: CLAUDE_ENDPOINT_PATH, model: claudeConfig.modelName, maxOutputTokens: claudeConfig.maxOutputTokens, temperature: claudeConfig.temperature, webSearch: claudeConfig.webSearch } : null,
     },
     options: { claude: useClaude },
-  }, { Model: deps.Model });
+  }, { Model: deps.Model }), deps);
   if (!created.created) return refuse('ACTIVE_RUN_EXISTS', { run: created.activeRun });
 
-  LoggerUtil.info('Google AI Overview visibility: run queued', { projectId: String(projectId), device: serp.device, locationCode: serp.locationCode, questions: QUESTIONS_PER_RUN, claude: useClaude });
+  LoggerUtil.info('Google AI Overview visibility: run queued', { projectId: String(projectId), device: serp.device, locationCode: serp.locationCode, questions: selection.snapshot.length, trigger, claude: useClaude });
   (deps.emit || emitGoogleAioEvent)('started', created.run);
   (deps.kick || kick)(String(created.run._id));
   return { scheduled: true, reason: null, run: created.run };
+}
+
+/** Whatever stops the run from being created gives the reserved money back. */
+async function createOrRelease(id, create, deps) {
+  let created = null;
+  try {
+    created = await create();
+    return created;
+  } finally {
+    if (!created?.created) await (deps.settle || settleSpend)({ id: String(id), total: 0 }).catch(() => {});
+  }
 }
 
 export default { startManualRun, previewRun, resolveApprovedQuestionSet, checkRunLimits };

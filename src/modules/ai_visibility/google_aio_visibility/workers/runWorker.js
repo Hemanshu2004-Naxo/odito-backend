@@ -1,12 +1,14 @@
 import os from 'os';
 import crypto from 'crypto';
 import { LoggerUtil } from '../../../../utils/LoggerUtil.js';
-import { getGoogleAioConfig, QUESTIONS_PER_RUN } from '../config/googleAioConfig.js';
+import { getGoogleAioConfig, MIN_QUESTIONS_PER_RUN, MAX_QUESTIONS_PER_RUN, MAX_QUESTION_LENGTH } from '../config/googleAioConfig.js';
 import { fetchGoogleAiOverview } from '../provider/googleAioProvider.js';
 import { GOOGLE_AIO_ERROR } from '../provider/providerErrors.js';
 import * as runs from '../services/runService.js';
 import * as evidence from '../services/evidenceService.js';
 import { emitGoogleAioEvent } from '../services/events.js';
+import { createRunBudget, failedCostFields, heldAfter } from '../services/runBudget.js';
+import { OWN_RULES, streetOf } from '../analysis/ownNames.js';
 import { analyzeOverview, ANALYSIS_VERSION } from '../analysis/overviewAnalysis.js';
 import { computeRunMetrics } from '../analysis/metrics.js';
 import { computeClaudeMetrics } from '../claude/claudeMetrics.js';
@@ -14,7 +16,12 @@ import { fetchClaudeResponse } from '../claude/claudeProvider.js';
 import { getClaudeConfig } from '../claude/claudeConfig.js';
 import { runClaudePass, skipClaudeDisabled } from '../claude/claudeStep.js';
 import * as claudeEv from '../claude/claudeEvidence.js';
-import { requestMetadata } from '../provider/requestBuilder.js';
+import { createQueueClient } from '../provider/queueClient.js';
+import AutoProfile from '../../auto_profile/models/AiVisibilityAutoProfile.js';
+import { createQueueStep } from './googleQueueStep.js';
+import { runCompaniesPass, companyCostOf } from './companiesStep.js';
+import { settleSpend, spendIdOf } from '../services/spendLimits.js';
+import { requestMetadata, serpFor } from '../provider/requestBuilder.js';
 import { buildBusinessProfile, deriveDomainAliases } from '../../shared/services/businessProfileService.js';
 import { findMentions, normalizeForMatching, assessNameReliability } from '../../shared/services/brandMatchingService.js';
 import { normalizeHost } from '../../shared/services/citationNormalizationService.js';
@@ -24,10 +31,10 @@ import { withLlmContext } from '../../../../services/ai/llm.js';
 /**
  * Executes ONE Google AI Overview run to a terminal state, durably and independently of the SEO audit pipeline.
  *
- *   claim (atomic, leased) -> prepare (target from the profile, five evidence documents) -> send each PENDING question once with
+ *   claim (atomic, leased) -> prepare (target from the profile, one evidence document per question) -> send each PENDING question once with
  *   bounded concurrency, persisting each result before progress is reported -> metrics from persisted evidence -> finalize.
  *
- * Exactly five questions: the run's snapshot has five entries (schema-enforced), `ensureEvidence` creates five documents (unique
+ * 3 to 6 questions: the run's snapshot fixes them (schema-enforced), `ensureEvidence` creates one document each (unique
  * index), and a question is sent only after its document is atomically moved pending -> running by this worker. A failed question is
  * recorded as failed; it is never replaced by another question and never retried beyond the provider's bounded transient retries.
  * Completed questions are never re-sent because a later one failed or because the run was recovered.
@@ -35,6 +42,10 @@ import { withLlmContext } from '../../../../services/ai/llm.js';
  * Crash behaviour: a dead worker stops renewing the lease; another worker re-claims the run (within maxClaims), keeps the target the
  * run started with, resets questions that were `running` to `pending` and asks ONLY what is still pending. Residual risk: a question
  * whose provider response arrived but was not yet written is asked (and billed) again on recovery.
+ *
+ * A run with policy.method = 'queue' sends its Google questions through the DataForSEO task queue instead (workers/googleQueueStep.js):
+ * it can be parked while they are worked on, Claude is asked meanwhile, and a restart collects the existing tasks. Runs without a method
+ * (created earlier) use the live method.
  *
  * Limits are PER PROCESS (provider limiter, active runs); maxGlobalRunning is a best-effort database check, not a distributed lock.
  */
@@ -59,6 +70,8 @@ export function brandNamesFor(profile) {
   });
 }
 
+const hostOfUrl = (url) => { try { return normalizeHost(new URL(url).hostname); } catch { return null; } };
+
 export function buildTarget(profile) {
   const host = profile.website.targetHost;
   return {
@@ -68,18 +81,27 @@ export function buildTarget(profile) {
     brandMatchReliable: profile.business.nameReliability?.reliable !== false,
     competitors: profile.business.competitors,
     targetHost: host,
-    // The verified domain policy: only the verified host itself (www-insensitive) is "owned"; subdomains are not.
-    ownedHosts: host ? [host] : [],
+    // Ours: the verified host, the address the customer entered when it differs, and their real subdomains. See analysis/ownNames.js.
+    rules: OWN_RULES,
+    ownedHosts: [...new Set([host, hostOfUrl(profile.website.mainUrl)].filter(Boolean))],
+    streets: (profile.business.streets || []).filter(Boolean),
   };
+}
+
+/** The office address as quoted from the customer's own website (automatic profile). */
+async function streetsFromWebsite(projectId) {
+  const doc = await AutoProfile.findOne({ projectId }).select('facts').lean();
+  return (doc?.facts || []).filter((f) => f.field.startsWith('office_')).map((f) => streetOf(f.evidence)).filter(Boolean);
 }
 
 export function buildMarket(profile) {
   const m = profile.market;
-  return { scope: m.scope, effectiveScope: m.effectiveScope, city: m.city, state: m.state, country: m.country, countryCode: m.countryCode, language: m.language };
+  return { scope: m.scope, effectiveScope: m.effectiveScope, city: m.city, targetCities: m.targetCities || [], state: m.state, country: m.country, countryCode: m.countryCode, language: m.language };
 }
 
-/** Last gate before a PAID request: the question must not name the tracked business, a competitor, the website or carry a URL. */
+/** Last gate before a PAID request: the question must fit the length limit and must not name the tracked business, a competitor, the website or carry a URL. */
 export function blockedQuestionReason(text, target) {
+  if (String(text).trim().length > MAX_QUESTION_LENGTH) return 'QUESTION_TOO_LONG';
   const names = (target.brandNames || []).filter((n, i) => n && !(i === 0 && target.brandMatchReliable === false));
   if (findMentions(text, names).length) return 'BRAND_IN_QUESTION';
   if (findMentions(text, target.competitors || []).length) return 'COMPETITOR_IN_QUESTION';
@@ -96,6 +118,12 @@ function resolveDeps(d = {}) {
     config: d.config || getGoogleAioConfig(),
     fetch: d.fetch || fetchGoogleAiOverview,
     fetchClaude: d.fetchClaude || fetchClaudeResponse,
+    extractCompanies: d.extractCompanies,
+    sendCompanies: d.sendCompanies,
+    loadStreets: d.loadStreets || streetsFromWebsite,
+    queueClient: d.queueClient || createQueueClient(),
+    sleep: d.sleep || ((ms) => new Promise((r) => { setTimeout(r, ms); })),
+    settle: d.settle || settleSpend,
     claudeConfig: d.claudeConfig || getClaudeConfig(),
     buildProfile: d.buildProfile || buildBusinessProfile,
     emit: d.emit || emitGoogleAioEvent,
@@ -123,7 +151,7 @@ const eventExtra = (counters, extra = {}) => ({ succeeded: counters?.stats.succe
 
 async function summarizeRun(run, d) {
   const [counters, docs] = await Promise.all([evidence.getRunCounters({ runId: run._id, ...withEv(d) }), evidence.loadForMetrics({ runId: run._id, ...withEv(d) })]);
-  const metrics = computeRunMetrics(docs, run.target || {}, { questionsPlanned: QUESTIONS_PER_RUN, costUnit: d.config.costUnit });
+  const metrics = computeRunMetrics(docs, run.target || {}, { questionsPlanned: run.questionSnapshot?.length, costUnit: d.config.costUnit });
   // Claude's figures (null for a run that did not ask Claude) are kept apart: they never change a Google figure or the run's status.
   const claude = computeClaudeMetrics(docs, run.target || {}, { costUnit: d.config.costUnit });
   return { counters, metrics: claude ? { ...metrics, claude } : metrics };
@@ -147,7 +175,7 @@ export function buildSuccessPatch({ result, serp, target, config, now }) {
     serp: { checkUrl: result.checkUrl, datetime: result.datetime, itemsCount: result.itemsCount, itemTypes: result.itemTypes },
     request: requestMetadata(result.request),
     providerRequestId: result.requestId ?? null,
-    diagnostics: { httpStatus: 200, providerCode: 20000, providerMessage: null, taskIdReturned: Boolean(result.requestId), attemptLog: result.attemptLog || [], durationMs: result.durationMs ?? null },
+    diagnostics: { httpStatus: 200, providerCode: result.providerCode ?? 20000, providerMessage: null, taskIdReturned: Boolean(result.requestId), attemptLog: result.attemptLog || [], durationMs: result.durationMs ?? null },
     cost: typeof result.cost === 'number' ? result.cost : null,
     costStatus: typeof result.cost === 'number' ? 'reported' : 'unknown',
     costUnit: typeof result.cost === 'number' ? config.costUnit : null,
@@ -181,7 +209,21 @@ export function buildSuccessPatch({ result, serp, target, config, now }) {
 
 /** Execute a run this worker has just claimed. Never throws. DataForSEO / Claude usage is charged to the run's project and user. */
 export async function processClaimedRun(claimed, deps = {}) {
-  return withLlmContext({ userId: claimed?.userId, projectId: claimed?.projectId }, () => processClaimedRunInner(claimed, deps));
+  const outcome = await withLlmContext({ userId: claimed?.userId, projectId: claimed?.projectId }, () => processClaimedRunInner(claimed, deps));
+  if (FINISHED.has(outcome)) await settleRun(claimed, deps);
+  return outcome;
+}
+
+const FINISHED = new Set(['completed', 'partial', 'failed', 'cancelled']);
+/** Answers and the company call, known and held. */
+const totalCostSoFar = async (runId, d) => { const [a, b] = await Promise.all([evidence.committedCost({ runId, ...withEv(d) }), companyCostOf(runId, d.Model)]); return a + b; };
+/** Give back what the run reserved but did not spend. A failure here is repaired by the sweep (services/spendReconcile.js). */
+export async function settleRun(run, deps = {}) {
+  try {
+    await (deps.settle || settleSpend)({ id: spendIdOf(run), total: await totalCostSoFar(run._id, deps) });
+  } catch (error) {
+    LoggerUtil.warn(`${SERVICE}: spending not settled yet`, { runId: String(run._id), code: error?.code });
+  }
 }
 
 async function processClaimedRunInner(claimed, deps = {}) {
@@ -204,7 +246,7 @@ async function processClaimedRunInner(claimed, deps = {}) {
   try {
     let run = claimed;
     const total = run.questionSnapshot?.length || 0;
-    if (total !== QUESTIONS_PER_RUN) return await failOwned(run, d, 'QUESTION_SNAPSHOT_INVALID', `A run must contain exactly ${QUESTIONS_PER_RUN} questions`);
+    if (total < MIN_QUESTIONS_PER_RUN || total > MAX_QUESTIONS_PER_RUN) return await failOwned(run, d, 'QUESTION_SNAPSHOT_INVALID', `A run must contain ${MIN_QUESTIONS_PER_RUN} to ${MAX_QUESTIONS_PER_RUN} questions`);
 
     // ── prepare ──
     if (!run.target) {
@@ -220,6 +262,7 @@ async function processClaimedRunInner(claimed, deps = {}) {
         return await failOwned(run, d, error?.code || 'VISIBILITY_PROFILE_UNAVAILABLE', 'The business profile could not be loaded');
       }
       const target = buildTarget(profile);
+      target.streets = [...new Set([...target.streets, ...await d.loadStreets(run.projectId).catch(() => [])])];
       const market = buildMarket(profile);
       if (!(await runs.setTarget({ runId, workerId: d.workerId, target, market, ...withModel(d) }))) return 'lease_lost';
       run = { ...run, target, market };
@@ -234,15 +277,20 @@ async function processClaimedRunInner(claimed, deps = {}) {
       if (reason) blocked.set(q.questionId, reason);
     }
     for (const [questionId, reason] of blocked) await evidence.skipQuestion({ runId, questionId, errorCode: reason, errorClass: 'not_executed', now: d.now(), ...withEv(d) });
-    if (blocked.size) LoggerUtil.warn(`${SERVICE}: questions naming the tracked business were not sent`, { runId, count: blocked.size });
+    if (blocked.size) LoggerUtil.warn(`${SERVICE}: questions that failed the last check were not sent`, { runId, count: blocked.size });
 
     const evRun = (patch) => ({ _id: run._id, projectId: run.projectId, questionSetVersion: run.questionSetVersion, ...patch });
     const byId = new Map(run.questionSnapshot.map((q, i) => [q.questionId, { ...q, index: i + 1 }]));
     let counters = await evidence.getRunCounters({ runId, ...withEv(d) });
-    let spent = counters.cost.amount ?? 0;
+    // Includes what an earlier worker of this run reserved but could not settle.
+    const budget = createRunBudget({ cap: Math.min(config.maxRunCost, run.policy?.spendCap ?? Infinity), committed: await totalCostSoFar(runId, d) });
+    const reserve = config.callReserve;
     d.emit('progress', evRun({ status: 'running', progress: { completed: total - counters.stats.pending, total, stage: 'running' } }), eventExtra(counters));
 
-    const refresh = async () => {
+    // One at a time: two questions finishing together must not report an older count after a newer one.
+    let refreshing = Promise.resolve();
+    const refresh = () => { refreshing = refreshing.catch(() => {}).then(refreshOnce); return refreshing; };
+    const refreshOnce = async () => {
       counters = await evidence.getRunCounters({ runId, ...withEv(d) });
       const settled = total - counters.stats.pending;
       await runs.updateProgress({ runId, workerId: d.workerId, completed: settled, total, stage: 'running', totalCost: totalCostOf(counters, config.costUnit), questionStats: counters.stats, ...withModel(d) });
@@ -251,21 +299,30 @@ async function processClaimedRunInner(claimed, deps = {}) {
 
     const runOne = async (questionId) => {
       if (state.lost || state.cancel || state.fatal) return;
-      if (config.maxRunCost > 0 && spent >= config.maxRunCost) { state.costStop = true; return; }
+      if (!budget.tryReserve(reserve)) { state.costStop = true; return; }
+      let held = reserve;
       const question = byId.get(questionId);
-      const claimedEv = await evidence.claimQuestion({ runId, questionId, workerId: d.workerId, now: d.now(), ...withEv(d) });
-      if (!claimedEv) return; // not pending any more: another owner has it or it is already final
+      const claimedEv = await evidence.claimQuestion({ runId, questionId, workerId: d.workerId, hold: reserve, now: d.now(), ...withEv(d) });
+      if (!claimedEv) { budget.settle(reserve, 0); return; } // not pending any more: another owner has it or it is already final
       const started = claimedEv.startedAt || d.now();
       d.emit('question_started', evRun({ status: 'running', progress: { completed: total - counters.stats.pending, total, stage: 'running' } }), eventExtra(counters, { questionId, questionIndex: question.index }));
 
+      const beforeRetry = async () => {
+        if (!budget.tryReserve(reserve)) return false;
+        held += reserve;
+        return evidence.addHold({ runId, questionId, workerId: d.workerId, hold: reserve, ...withEv(d) });
+      };
+
       let patch;
+      let outcome;
       try {
         // The EXACT approved text is sent; location, language, device and depth come from the run's resolved settings only.
-        const result = await d.fetch({ question: question.text, serp, tag: `odito-gaio:${runId}:${questionId}`.slice(0, 255) }, { config });
-        if (typeof result.cost === 'number') spent += result.cost;
+        const result = await d.fetch({ question: question.text, serp: serpFor(run, question), tag: `odito-gaio:${runId}:${questionId}`.slice(0, 255) }, { config, beforeRetry });
+        outcome = result;
         patch = buildSuccessPatch({ result, serp, target, config, now: d.now() });
         patch.durationMs = result.durationMs ?? Math.max(0, d.now().getTime() - new Date(started).getTime());
       } catch (error) {
+        outcome = error;
         const code = error?.code && String(error.code).startsWith('GOOGLE_AIO_') ? error.code : GOOGLE_AIO_ERROR.UNEXPECTED;
         if (error?.fatal) state.fatal = code;
         patch = {
@@ -275,19 +332,27 @@ async function processClaimedRunInner(claimed, deps = {}) {
             httpStatus: error?.httpStatus ?? null, providerCode: error?.providerCode ?? null, providerMessage: error?.providerMessage ?? null,
             taskIdReturned: Boolean(error?.taskIdReturned), attemptLog: error?.attemptLog || [], durationMs: error?.durationMs ?? null,
           },
-          // A failed request may still have been billed: its cost is unknown, never zero.
-          costStatus: 'unknown', completedAt: d.now(), durationMs: Math.max(0, d.now().getTime() - new Date(started).getTime()),
+          // Without a price from the provider the cost is unknown, never zero: a failed request may still have been billed.
+          ...failedCostFields(error, config.costUnit), completedAt: d.now(), durationMs: Math.max(0, d.now().getTime() - new Date(started).getTime()),
         };
         LoggerUtil.warn(`${SERVICE}: question failed`, { runId, questionId, code, httpStatus: error?.httpStatus ?? null, providerCode: error?.providerCode ?? null, attempts: error?.attempts || 1 });
       }
-      const written = await evidence.saveResult({ runId, questionId, workerId: d.workerId, patch, ...withEv(d) });
+      const stillHeld = heldAfter({ attemptLog: outcome?.attemptLog, finalCost: outcome?.cost, savedCost: patch.cost, reserve });
+      budget.settle(held, stillHeld + (patch.cost ?? 0));
+      const written = await evidence.saveResult({ runId, questionId, workerId: d.workerId, patch, release: held - stillHeld, ...withEv(d) });
       if (!written) { state.lost = true; return; }
       const settled = await refresh();
       d.emit(patch.status === 'succeeded' ? 'question_completed' : 'question_failed', evRun({ status: 'running', progress: { completed: settled, total, stage: 'running' } }),
         eventExtra(counters, { questionId, questionIndex: question.index, questionStatus: patch.status, overviewPresent: patch.status === 'succeeded' ? patch.aiOverview.present : undefined, errorCode: patch.errorCode || undefined }));
     };
 
-    const queue = (await evidence.listPending({ runId, ...withEv(d) })).map((e) => e.questionId);
+    const queued = run.policy?.method === 'queue';
+    if (queued) {
+      const parked = await runQueued({ run, d, state, budget, blocked, refresh, evRun, eventExtra: () => eventExtra(counters), total });
+      if (parked) return parked;
+    }
+
+    const queue = queued ? [] : (await evidence.listPending({ runId, ...withEv(d) })).map((e) => e.questionId);
     const lanes = Array.from({ length: Math.min(config.maxConcurrentQuestions, queue.length) }, async () => {
       while (queue.length && !state.lost) await runOne(queue.shift());
     });
@@ -303,7 +368,7 @@ async function processClaimedRunInner(claimed, deps = {}) {
     else await evidence.skipPending({ runId, errorCode: 'NOT_EXECUTED', errorClass: 'not_executed', now: d.now(), ...withEv(d) });
     LoggerUtil.info(`${SERVICE}: dispatch finished`, { runId, cancelled, fatal: state.fatal, costStop: state.costStop });
 
-    // ── Claude (opt-in) ── the same five questions, once Google has settled them. It never changes the Google part or the run's status.
+    // ── Claude (opt-in) ── the same questions, once Google has settled them. It never changes the Google part or the run's status.
     if (run.options?.claude) {
       if (!d.claudeConfig.allowed) {
         await skipClaudeDisabled({ runId, now: d.now(), EvidenceModel: d.EvidenceModel });
@@ -312,12 +377,14 @@ async function processClaimedRunInner(claimed, deps = {}) {
         const settledGoogle = total - counters.stats.pending;
         await runs.updateProgress({ runId, workerId: d.workerId, completed: settledGoogle, total, stage: 'claude', totalCost: totalCostOf(counters, config.costUnit), questionStats: counters.stats, ...withModel(d) });
         d.emit('progress', evRun({ status: 'running', progress: { completed: settledGoogle, total, stage: 'claude' } }), eventExtra(counters));
-        const claudeResult = await runClaudePass({ run, d, state, googleSpent: spent });
+        const claudeResult = await runClaudePass({ run, d, state, budget });
         if (claudeResult.lost) return 'lease_lost';
       }
     }
 
-    // ── finalize (from persisted evidence) ── only when all five are terminal
+    if (!cancelled && !state.fatal) await runCompaniesPass({ run, d, budget });
+
+    // ── finalize (from persisted evidence) ── only when every question is terminal
     let { counters: final, metrics } = await summarizeRun(run, d);
     if (final.stats.pending > 0) {
       await evidence.failInterrupted({ runId, now: d.now(), ...withEv(d) });
@@ -342,6 +409,59 @@ async function processClaimedRunInner(claimed, deps = {}) {
   }
 }
 
+/**
+ * The queue method: post, ask Claude meanwhile, collect. Returns null when Google is settled (the caller finishes the run), or
+ * 'parked' / 'lease_lost'. Google and Claude do not wait for each other.
+ */
+async function runQueued({ run, d, state, budget, blocked, refresh, evRun, eventExtra: extra, total }) {
+  const { config } = d;
+  const q = config.queue;
+  const runId = String(run._id);
+  const byId = new Map(run.questionSnapshot.map((x, i) => [x.questionId, i + 1]));
+  const step = createQueueStep({
+    run, d, state, budget, blocked, buildSuccessPatch,
+    onSettled: async ({ questionId, patch }) => {
+      const settled = await refresh();
+      if (patch.status === 'cancelled') return;
+      d.emit(patch.status === 'succeeded' ? 'question_completed' : 'question_failed', evRun({ status: 'running', progress: { completed: settled, total, stage: 'running' } }),
+        { ...extra(), questionId, questionIndex: byId.get(questionId), questionStatus: patch.status, overviewPresent: patch.status === 'succeeded' ? patch.aiOverview.present : undefined, errorCode: patch.errorCode || undefined });
+    },
+  });
+  const holdUntil = d.now().getTime() + ((run.policy?.priority ?? 1) === 2 ? q.holdMs.high : q.holdMs.normal);
+  let claudeDone = !run.options?.claude;
+  let claudeOutage = false;
+
+  for (;;) {
+    if (state.lost) return 'lease_lost';
+    if (state.cancel) { await step.cancelWaiting(); return null; }
+    await step.tick();
+    if (!claudeDone && !step.state.outage && !state.fatal && !state.cancel) {
+      if (d.claudeConfig.allowed) {
+        const r = await runClaudePass({ run, d, state, budget });
+        if (r.lost) return 'lease_lost';
+        claudeOutage = (await claudeEv.requeueUnreachable({ runId, at: d.now(), ...withEv(d) })) > 0;
+      }
+      claudeDone = true;
+    }
+    const open = await step.open();
+    if (!open.length && !claudeOutage) return null;
+
+    const outage = step.state.outage || claudeOutage;
+    const since = run.outage?.since ? new Date(run.outage.since) : d.now();
+    if (outage && d.now() - since > q.outageGiveUpMs) { await step.giveUp(); return null; }
+    const wait = step.nextDueMs(open);
+    if (!outage && d.now().getTime() + wait < holdUntil) { await d.sleep(Math.min(Math.max(wait, 1_000), 15_000)); continue; }
+
+    const count = outage ? (run.outage?.count ?? 0) + 1 : 0;
+    const pause = outage ? q.outageBackoffMs[Math.min(count, q.outageBackoffMs.length) - 1] : Math.max(q.minParkMs, wait);
+    const stage = outage ? 'delayed' : 'waiting';
+    const ok = await runs.parkRun({ runId, workerId: d.workerId, resumeAt: new Date(d.now().getTime() + pause), stage, outage: outage ? { since, count } : null, ...withModel(d) });
+    if (!ok) return 'lease_lost';
+    d.emit('progress', evRun({ status: 'running', progress: { completed: total - open.length, total, stage } }), extra());
+    return 'parked';
+  }
+}
+
 /** Recovery: finalize a run whose claim budget is exhausted. Interrupted questions become failed, the rest skipped; answers are kept. */
 export async function finalizeExhaustedRun(run, { config = getGoogleAioConfig(), now = () => new Date(), Model = null, EvidenceModel = null } = {}) {
   const d = resolveDeps({ config, now, Model, EvidenceModel });
@@ -358,7 +478,7 @@ export async function finalizeExhaustedRun(run, { config = getGoogleAioConfig(),
     failureCode: status === 'completed' ? null : 'RUN_ATTEMPTS_EXHAUSTED', failureMessage: status === 'completed' ? null : 'The run was interrupted too many times',
     now: now(), ...withModel(d),
   });
-  if (done) emitGoogleAioEvent(status, done, eventExtra(counters));
+  if (done) { emitGoogleAioEvent(status, done, eventExtra(counters)); await settleRun(run, d); }
   return done;
 }
 

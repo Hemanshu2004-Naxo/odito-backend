@@ -1,5 +1,6 @@
 import { analyzeMention, maskCitationMarkup } from '../../shared/services/answerAnalysisService.js';
 import { findMentions, mentions, normalizeForMatching } from '../../shared/services/brandMatchingService.js';
+import { OWN_RULES, detectOwnName, hostBelongsTo } from './ownNames.js';
 import { normalizeHost } from '../../shared/services/citationNormalizationService.js';
 
 /**
@@ -34,6 +35,14 @@ const domainLabel = (host) => {
   return parts[n - 2];
 };
 
+/** The line of the answer a name stands in (exact text), or null. */
+function excerptAround(prose, name) {
+  if (!name) return null;
+  const key = compact(name);
+  const line = prose.split('\n').find((l) => compact(l).includes(key));
+  return line ? line.trim().slice(0, 400) : null;
+}
+
 /** Was a competitor named by the metadata of a reference (source name, title, or the registrable label of its domain)? */
 function competitorCited(name, refs) {
   const c = compact(name);
@@ -47,7 +56,10 @@ function competitorCited(name, refs) {
  */
 export function analyzeOverview(overview, target) {
   const ownedHosts = (target.ownedHosts && target.ownedHosts.length ? target.ownedHosts : [target.targetHost]).filter(Boolean);
-  const references = (overview.references || []).map((r) => ({ ...r, isOwned: r.host ? isOwnedHost(r.host, ownedHosts) : false }));
+  // Runs started before the rules of ownNames.js keep the rules they were measured with, so their figures never move.
+  const v2 = target.rules === OWN_RULES;
+  const owns = v2 ? hostBelongsTo : isOwnedHost;
+  const references = (overview.references || []).map((r) => ({ ...r, isOwned: r.host ? owns(r.host, ownedHosts) : false }));
 
   // ── references ──
   const referencesStatus = references.length ? REFERENCES_STATUS.AVAILABLE : REFERENCES_STATUS.UNAVAILABLE;
@@ -63,6 +75,12 @@ export function analyzeOverview(overview, target) {
   if (hasContent) {
     const m = analyzeMention(prose, target);
     mention = { status: m.status, mentioned: m.status === 'mentioned', occurrences: m.occurrences, excerpt: m.excerpt, matchedName: m.matchedName, ambiguousReason: m.ambiguousReason };
+    if (v2) {
+      const own = detectOwnName(prose, { ...target, ownedHosts }, { ownCited: owned.length > 0 });
+      const same = own.status === m.status;
+      // null = "possible": neither yes nor no, and not part of the score.
+      mention = { status: own.status, mentioned: own.status === 'possible' ? null : own.status === 'mentioned', occurrences: own.status === 'mentioned' ? Math.max(1, m.occurrences) : 0, excerpt: (same && m.excerpt) || excerptAround(prose, own.matchedName), matchedName: own.matchedName, ambiguousReason: own.status === 'possible' ? own.reason : null, reason: own.reason, index: own.index };
+    }
     const masked = maskCitationMarkup(prose);
     competitorMentions = findMentions(masked, target.competitors || []);
   }
