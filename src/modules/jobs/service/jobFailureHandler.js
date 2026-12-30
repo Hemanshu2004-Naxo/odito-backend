@@ -49,6 +49,10 @@ const BATCH_SCOPED_PROJECT_JOB_TYPES = [
 // user's URL approval was refused with "No URL selection is pending".
 const NON_BLOCKING_AUDIT_JOB_TYPES = [
   JOB_TYPES.DOMAIN_PERFORMANCE,
+  // Videos are made from a finished audit: a failed render must never send the project back to onboarding.
+  JOB_TYPES.VIDEO_GENERATION,
+  JOB_TYPES.HOMEPAGE_VIDEO_GENERATION,
+  JOB_TYPES.WEEKLY_VIDEO_GENERATION,
 ];
 
 /**

@@ -44,6 +44,18 @@ const weeklyPlanSchema = new mongoose.Schema({
   llm: { calls: { type: Number, default: 0 }, inputTokens: { type: Number, default: 0 }, outputTokens: { type: Number, default: 0 }, fallbacks: { type: Number, default: 0 } },
   notification: { socketAt: { type: Date, default: null }, emailAt: { type: Date, default: null }, seenAt: { type: Date, default: null } },
   generatedAt: { type: Date, default: null },
+  // Narrated video of this week's tasks (service/weeklyVideo.js). fingerprint = the task list it was made from, so the
+  // board can say "tasks changed since this video" without re-rendering on every view.
+  video: {
+    status: { type: String, enum: ['PENDING', 'PROCESSING', 'RENDERED', 'FAILED', null], default: null },
+    jobId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    videoUrl: { type: String, default: null },
+    fingerprint: { type: String, default: null },
+    durationSeconds: { type: Number, default: null },
+    requestedAt: { type: Date, default: null },
+    generatedAt: { type: Date, default: null },
+    error: { type: String, default: null },
+  },
 }, { collection: 'weekly_plans', timestamps: true, minimize: false });
 
 weeklyPlanSchema.index({ projectId: 1, weekKey: 1 }, { unique: true, name: 'one_plan_per_project_week' });

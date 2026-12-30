@@ -355,6 +355,12 @@ export function createGenerator({
         { returnDocument: 'after' },
       );
       emitWeekly('planReady', { projectId: plan.projectId, planId: plan._id, weekKey: plan.weekKey, tasks: inserted.length });
+      // Make the week's video straight away, in the background, so it is ready before anyone opens the Video tab.
+      if (inserted.length) {
+        import('../controller/weeklyTaskController.js')
+          .then((m) => m.prepareWeeklyVideo(plan.projectId, { userId: userId ?? null }))
+          .catch((e) => LoggerUtil.warn('weekly video auto-start failed to load', { message: e?.message }));
+      }
       return { plan: ready, tasks: inserted, created: true };
     } catch (error) {
       LoggerUtil.error('weekly_plan_generation_failed', { projectId: String(projectId), name: error?.name, code: error?.code });

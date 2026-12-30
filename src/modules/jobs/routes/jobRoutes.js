@@ -7,6 +7,7 @@ import DomainTechnicalReport from '../model/DomainTechnicalReport.js';
 import { AIGeneratedVideoService } from '../../video/services/aiGeneratedVideo.service.js';
 import { videoLinks } from '../../../utils/signedAccess.js';
 import HomepageAuditVideoService from '../../external/service/homepageAuditVideo.service.js';
+import { onWeeklyVideoJobUpdate } from '../../weekly_tasks/service/weeklyVideo.js';
 import auth from '../../user/middleware/auth.js';
 import { AuthUtil } from '../../../utils/AuthUtil.js';
 import { requireWorkerAuth } from '../../../middleware/workerAuth.js';
@@ -34,6 +35,14 @@ const jobService = new JobService();
 // every other route below, which is a worker-only callback with no user
 // session to check (see this file's other routes; left unauthenticated
 // deliberately, not an oversight — see Phase 1 security report).
+/** Why a job failed, as a code the page can explain: voice service out of credits / not set up, or unknown. */
+export function jobFailureReason(message) {
+  const m = String(message || '');
+  if (/exceeds your quota|credits remaining|quota_exceeded|insufficient_quota/i.test(m)) return 'VOICE_QUOTA';
+  if (/No TTS API keys|All TTS providers failed|ElevenLabs authentication failed|invalid_api_key/i.test(m)) return 'VOICE_UNAVAILABLE';
+  return m ? 'UNKNOWN' : null;
+}
+
 router.get('/:jobId/status', auth, async (req, res) => {
   try {
     const { jobId } = req.params;
@@ -77,7 +86,9 @@ router.get('/:jobId/status', auth, async (req, res) => {
         failed_at: job.failed_at,
         progress: job.progress || 0,
         currentStep: job.currentStep || '',
-        result_data: jobResultForClient(job)
+        result_data: jobResultForClient(job),
+        // A short code, never the raw error (it can hold stack traces and provider details).
+        failureReason: job.status === 'failed' ? jobFailureReason(job.error?.message) : null,
       }
     });
 
@@ -127,6 +138,15 @@ router.post('/update-status', requireWorkerAuth, async (req, res) => {
         success: false,
         message: 'Job not found'
       });
+    }
+
+    // Weekly Tasks video: mirror processing/completed/failed onto WeeklyPlan.video
+    if (updatedJob.jobType === 'WEEKLY_VIDEO_GENERATION') {
+      try {
+        await onWeeklyVideoJobUpdate(updatedJob, String(status).toLowerCase(), otherUpdateData);
+      } catch (weeklyError) {
+        console.error(`[VIDEO_ROUTES] ❌ Failed to update weekly video state | jobId=${jobId}:`, weeklyError.message);
+      }
     }
 
     // Emit progress update if job is processing
