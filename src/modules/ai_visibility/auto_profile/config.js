@@ -8,7 +8,8 @@ const idList = (v) => Object.freeze([...new Set(String(v || '').toLowerCase().sp
 /**
  * AI Visibility without user input. OFF for everybody until AI_VISIBILITY_AUTO_ENABLED=true; the manual flow never reads it.
  * For the staged launch AI_VISIBILITY_AUTO_PROJECTS names single projects while the main switch stays off: each gets one automatic run and
- * no monthly repeats. Taking a project off the list pauses it.
+ * no monthly repeats. Taking a project off the list pauses it. With the main switch on, new projects start by themselves and the list gives
+ * projects that already existed their first run.
  */
 export function getAutoConfig(env = process.env) {
   return Object.freeze({

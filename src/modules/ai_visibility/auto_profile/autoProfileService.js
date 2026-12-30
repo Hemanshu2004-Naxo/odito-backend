@@ -124,7 +124,8 @@ export async function autoFillProfile({ projectId, userId = null }, deps = {}) {
   const first = await call(extractProfile, { pages, host }, config.profile.reserve);
   if (first.error) return finish({ failed: true, errorCode: first.error.code || 'PROFILE_FAILED', retryable: Boolean(first.error.retryable) });
   const checked = checkFacts(first.facts, pages, { now: now() });
-  let { facts } = completeFacts(checked.facts, pages, { now: now() });
+  const localChosen = project.seo_scope === 'local';
+  let { facts } = completeFacts(checked.facts, pages, { now: now(), localChosen });
   let { dropped } = checked;
 
   // Claude's web tools only when country or services are missing everywhere, and only on this site; we read the page ourselves to check it.
@@ -137,7 +138,7 @@ export async function autoFillProfile({ projectId, userId = null }, deps = {}) {
     if (urls.length) {
       const more = (await Promise.all(urls.map((u) => read(u, { render: null, limits: { ...config.reader, maxPages: 1 } })))).flatMap((s) => (s.status === SITE_STATUS.OK ? s.pages : []));
       const second = checkFacts(extra.facts, [...pages, ...more], { now: now() });
-      facts = completeFacts([...facts, ...second.facts], [...pages, ...more], { now: now() }).facts;
+      facts = completeFacts([...facts, ...second.facts], [...pages, ...more], { now: now(), localChosen }).facts;
       dropped = [...dropped, ...second.dropped];
     }
   }

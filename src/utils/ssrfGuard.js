@@ -157,7 +157,7 @@ export async function resolveSafeTarget(raw, { resolver = dns.lookup } = {}) {
 const TEXT_TYPE = /^(text\/|application\/(xhtml\+xml|xml|json|ld\+json|rss\+xml|atom\+xml)|image\/svg\+xml)/i;
 const sameHost = (a, b) => a.hostname.toLowerCase().replace(/^www\./, '') === b.hostname.toLowerCase().replace(/^www\./, '');
 
-function requestOnce(target, { timeoutMs, maxBytes, headers, signal, method }) {
+function requestOnce(target, { timeoutMs, maxBytes, headers, signal, method, binary = false }) {
   return new Promise((resolve, reject) => {
     const { url, address, family } = target;
     const lib = url.protocol === 'https:' ? https : http;
@@ -185,7 +185,7 @@ function requestOnce(target, { timeoutMs, maxBytes, headers, signal, method }) {
         return done(resolve, { status, headers: resHeaders, redirectTo: resHeaders.location, body: '' });
       }
       const type = String(resHeaders['content-type'] || '');
-      if (method !== 'HEAD' && type && !TEXT_TYPE.test(type)) {
+      if (!binary && method !== 'HEAD' && type && !TEXT_TYPE.test(type)) {
         res.destroy();
         return done(reject, new SafeFetchError(SSRF_ERROR.NON_TEXT, `Non-text content type (${type.split(';')[0]}).`, { status }));
       }
@@ -200,7 +200,7 @@ function requestOnce(target, { timeoutMs, maxBytes, headers, signal, method }) {
         if (size > maxBytes) { res.destroy(); req.destroy(); done(reject, new SafeFetchError(SSRF_ERROR.TOO_LARGE, 'The response is too large to inspect.', { status })); return; }
         chunks.push(chunk);
       });
-      stream.on('end', () => done(resolve, { status, headers: resHeaders, redirectTo: null, body: Buffer.concat(chunks).toString('utf8') }));
+      stream.on('end', () => done(resolve, { status, headers: resHeaders, redirectTo: null, body: binary ? Buffer.concat(chunks) : Buffer.concat(chunks).toString('utf8') }));
       stream.on('error', (error) => done(reject, new SafeFetchError(SSRF_ERROR.NETWORK, `The response could not be read (${error.code || error.message}).`)));
     });
     req.on('timeout', () => { req.destroy(); done(reject, new SafeFetchError(SSRF_ERROR.TIMEOUT, 'The page took too long to respond.')); });
@@ -215,12 +215,13 @@ function requestOnce(target, { timeoutMs, maxBytes, headers, signal, method }) {
  *
  * @param {string} rawUrl
  * @param {{ timeoutMs?: number, maxBytes?: number, maxRedirects?: number, restrictToHost?: string|null,
- *           signal?: AbortSignal, resolver?: Function, transport?: Function, method?: 'GET'|'HEAD', headers?: object }} [options]
+ *           signal?: AbortSignal, resolver?: Function, transport?: Function, method?: 'GET'|'HEAD', headers?: object, binary?: boolean }} [options]
+ *           binary: accept any content type and return `body` as a Buffer (e.g. a sitemap.xml.gz)
  * @returns {Promise<{ finalUrl: string, status: number, headers: object, body: string, redirects: Array<{from:string,to:string,status:number}> }>}
  */
 export async function safeFetch(rawUrl, options = {}) {
   const {
-    timeoutMs = 15_000, maxBytes = 2 * 1024 * 1024, maxRedirects = 4, restrictToHost = null, signal, resolver, transport = requestOnce, method = 'GET', headers = {},
+    timeoutMs = 15_000, maxBytes = 2 * 1024 * 1024, maxRedirects = 4, restrictToHost = null, signal, resolver, transport = requestOnce, method = 'GET', headers = {}, binary = false,
   } = options;
   const restrict = restrictToHost ? new URL(restrictToHost.includes('://') ? restrictToHost : `https://${restrictToHost}`) : null;
   const redirects = [];
@@ -234,7 +235,7 @@ export async function safeFetch(rawUrl, options = {}) {
       throw new SafeFetchError(SSRF_ERROR.CROSS_HOST, 'The request leaves the audited website.', { to: target.url.origin });
     }
     const res = await transport(target, {
-      timeoutMs, maxBytes, signal, method,
+      timeoutMs, maxBytes, signal, method, binary,
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OditoInvestigator/1.0)', Accept: 'text/html,application/xhtml+xml,application/xml,text/plain,application/json;q=0.9,*/*;q=0.5', ...headers },
     });
     if (res.redirectTo) {

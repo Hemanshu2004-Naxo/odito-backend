@@ -13,7 +13,7 @@ export function startAutoVisibilityScheduler() {
   if (task) return task;
   const guard = (what, fn) => fn().catch((e) => LoggerUtil.error(`${SERVICE}: ${what} failed`, { message: e?.message?.slice(0, 200) }));
   task = schedule('* * * * *', async () => { await guard('launch list', enqueueListed); await guard('repeats', enqueueRepeats); await guard('sweep', sweep); }, { noOverlap: true });
-  LoggerUtil.service(SERVICE, 'init', config.enabled ? 'scheduled for all projects' : `scheduled for ${config.projects.length} listed project(s) only`);
+  LoggerUtil.service(SERVICE, 'init', config.enabled ? `scheduled for all new projects and ${config.projects.length} listed one(s)` : `scheduled for ${config.projects.length} listed project(s) only`);
   return task;
 }
 

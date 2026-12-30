@@ -148,6 +148,10 @@ export async function approveQuestionSet({ projectId, setId, userId = null, now 
   return Model.findOne({ _id: setId, projectId }).lean();
 }
 
+/** The first question moved to the customer's city gives a country-wide set its city. */
+const marketAfterEdit = (market, questions, city, profile) => (market && !market.city && questions.some((q) => q.level === 'city')
+  ? { ...market, city, state: profile?.market?.state || null, split: questions.every((q) => q.level === 'city') ? 'city' : 'both' } : market);
+
 /**
  * Edit the approved AUTOMATIC set: the full new list of 3 to 6 questions becomes a new approved version, the old one is archived, so runs
  * of different versions are never mixed. A question whose text is unchanged keeps its id. `version` = the version the customer was editing.
@@ -163,14 +167,16 @@ export async function editApprovedSet({ projectId, version, questions, profile, 
   if (!Array.isArray(questions) || questions.length < MIN_QUESTIONS_PER_RUN || questions.length > MAX_QUESTIONS_PER_RUN) throw invalid([{ code: 'QUESTION_COUNT_INVALID', min: MIN_QUESTIONS_PER_RUN, max: MAX_QUESTIONS_PER_RUN }]);
   const issues = [];
   const seen = new Set();
+  // A set written for the whole country has no city of its own: a question the customer moves to their target city is asked there.
+  const city = set.market?.city || profile?.market?.city || null;
   const next = questions.map((input, index) => {
     const text = cleanText(typeof input?.text === 'string' ? input.text : '', QUESTION_LIMITS.maxLength + 50) || '';
     const before = set.questions.find((q) => q.id === input?.id) || null;
     if (before && before.text === text) { seen.add(normalizeForMatching(text)); return before; }
-    const inCity = Boolean(set.market?.city) && findMentions(text, [set.market.city]).length > 0;
+    const inCity = Boolean(city) && findMentions(text, [city]).length > 0;
     const question = {
       id: crypto.randomUUID(), group: GROUPS.VISIBILITY, intent: before?.intent || 'discovery', type: before?.type || null, text, source: 'user', validationStatus: 'user_edited',
-      level: inCity ? 'city' : 'country', location: inCity ? set.market.city : null, language: set.language, priority: 'medium', enabled: true,
+      level: inCity ? 'city' : 'country', location: inCity ? city : null, language: set.language, priority: 'medium', enabled: true,
     };
     for (const code of validateQuestion(question, { profile, inputs: set.inputs, userEdited: true })) issues.push({ index, code });
     const key = normalizeForMatching(text);
@@ -180,7 +186,7 @@ export async function editApprovedSet({ projectId, version, questions, profile, 
   });
   if (issues.length) throw invalid(issues);
   if (next.length === set.questions.length && next.every((q, i) => q === set.questions[i])) throw invalid([{ code: 'NO_CHANGES' }]);
-  const draft = await createDraft({ profile, userId }, { ...deps, generate: async () => ({ ...set, profileHash: profile.profileHash, questions: next, editedFromVersion: set.version, autoApproved: false }) });
+  const draft = await createDraft({ profile, userId }, { ...deps, generate: async () => ({ ...set, market: marketAfterEdit(set.market, next, city, profile), profileHash: profile.profileHash, questions: next, editedFromVersion: set.version, autoApproved: false }) });
   return approveQuestionSet({ projectId, setId: draft._id, userId, ...(deps.now ? { now: deps.now } : {}) }, { Model });
 }
 

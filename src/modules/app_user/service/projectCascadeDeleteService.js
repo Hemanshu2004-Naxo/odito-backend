@@ -93,6 +93,11 @@ const CASCADE_REGISTRY = [
   { category: 'integrations', collection: 'search_console_data', field: 'project_id' },
   { category: 'integrations', collection: 'business_profile_data', field: 'project_id' },
   { category: 'integrations', collection: 'google_saved_reports', field: 'project_id' },
+  // Page Indexing (modules/page_indexing). The scan first, so the worker finds nothing to continue. page_index_properties belongs to the
+  // Google property (its daily quota), not to one project, and stays.
+  { category: 'integrations', collection: 'page_index_scans', field: 'project_id' },
+  { category: 'integrations', collection: 'page_index_urls', field: 'project_id' },
+  { category: 'integrations', collection: 'page_index_daily', field: 'project_id' },
   // Phase 6.3 — all three registered from day one (unlike business_profile_data,
   // which only ever registered itself and left metadata/reviews/media orphaned).
   { category: 'integrations', collection: 'google_ads_campaigns', field: 'project_id' },

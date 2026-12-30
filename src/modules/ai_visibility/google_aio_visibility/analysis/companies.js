@@ -42,6 +42,8 @@ export function confirmCompanies(text, names, target = {}) {
   }
   return out.sort((a, b) => a.index - b.index).slice(0, MAX_NAMES);
 }
+/** A stored list without our own name, for when a better rule recognises a spelling of it later. */
+export const withoutOwnName = (companies, target) => companies.filter((c) => detectOwnName(c.name, { ...target, competitors: [], streets: [] }).status !== 'mentioned');
 /** A look-alike of our name is somebody else's name when written out: it is listed, and our own "possible" status stays. */
 const isOtherCompany = (name, target) => detectOwnName(name, { ...target, competitors: [], streets: [] }).status === 'possible' && target.brandMatchReliable !== false;
 

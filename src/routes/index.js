@@ -7,6 +7,7 @@ import seoOnboardingRoutes from '../modules/app_user/routes/seoOnboardingRoutes.
 import jobRoutes from '../modules/jobs/routes/jobRoutes.js';
 import workerRoutes from '../modules/jobs/routes/workerRoutes.js';
 import searchConsoleRoutes from '../modules/app_user/routes/searchConsoleRoutes.js';
+import pageIndexingRoutes from '../modules/page_indexing/routes/pageIndexingRoutes.js';
 import analyticsRoutes from '../modules/app_user/routes/analyticsRoutes.js';
 import businessProfileRoutes from '../modules/app_user/routes/businessProfileRoutes.js';
 import googleAdsRoutes from '../modules/app_user/routes/googleAdsRoutes.js';
@@ -93,6 +94,8 @@ router.use('/ai-visibility', aiVisibilityQuestionRoutes);
 router.use('/seo', verificationHistoryRoutes);
 // Search Console routes (matches frontend API calls)
 router.use('/projects', searchConsoleRoutes);
+// Page Indexing ("Why pages aren't indexed"): /projects/:projectId/page-indexing/*. See modules/page_indexing/.
+router.use('/projects', pageIndexingRoutes);
 // Analytics routes (matches frontend API calls)
 router.use('/projects', analyticsRoutes);
 // Business Profile routes (matches frontend API calls)

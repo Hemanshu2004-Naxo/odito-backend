@@ -132,15 +132,16 @@ export function decideCountry(facts, pages, { now = new Date() } = {}) {
   return null;
 }
 
-/** What code can add without guessing: the page's own language, and the office city of a business that serves people there. */
-export function completeFacts(facts, pages, { now = new Date() } = {}) {
+/** What code can add without guessing: the page's own language, and the office city of a business that serves people there,
+ * or whose owner chose Local for the project. */
+export function completeFacts(facts, pages, { now = new Date(), localChosen = false } = {}) {
   const get = (f) => facts.find((x) => x.field === f);
   const out = [...facts];
   const home = pages[0];
   const lang = home?.lang?.slice(0, 2).toLowerCase();
   if (!get('language') && LANG.test(lang || '')) out.push({ field: 'language', value: lang, sourceUrl: home.url, evidence: `lang="${home.lang}"`, confidence: 'high', origin: 'found', checkedAt: now });
   const office = get('office_city');
-  if (!get('main_target_city') && office && ['local', 'local_and_national'].includes(get('scope')?.value)) out.push({ ...office, field: 'main_target_city', origin: 'inferred', confidence: 'medium' });
+  if (!get('main_target_city') && office && (localChosen || ['local', 'local_and_national'].includes(get('scope')?.value))) out.push({ ...office, field: 'main_target_city', origin: 'inferred', confidence: 'medium' });
   const country = decideCountry(out, pages, { now });
   return { facts: [...out.filter((f) => f.field !== 'target_country'), ...(country ? [country] : [])], country };
 }

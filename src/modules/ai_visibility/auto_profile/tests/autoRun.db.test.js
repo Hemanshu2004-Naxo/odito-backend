@@ -266,6 +266,26 @@ describe('monthly repeats and editing', () => {
     const run = await GoogleAioRun.findById(second.runId).lean();
     assert.deepEqual([run.trigger.source, run.questionSetVersion, w.calls.write, w.calls.profile], ['monthly', 1, 1, 1]);
   });
+  test("a project the customer made Local: all six are asked in its city, although the website serves the whole country", async (t) => {
+    if (skip(t)) return;
+    const inCity = Object.fromEntries(Object.entries(QUESTIONS).map(([k, v]) => [k, v.replace('the United States', 'Houston')]));
+    const w = world({ questions: inCity, facts: FACTS.map((f) => (f.field === 'scope' ? { ...f, value: 'national' } : f)) }); const p = await project({ seo_scope: 'local' }); await queue(p, w); await w.sweep();
+    const set = await QuestionSet.findOne({ projectId: p._id }).lean();
+    assert.deepEqual([set.market.split, set.questions.length, set.questions.every((q) => q.level === 'city')], ['city', 6, true]);
+    const run = await GoogleAioRun.findOne({ projectId: p._id }).lean();
+    assert.ok(run.questionSnapshot.every((q) => q.locationCode === 1026481));
+  });
+  test('a question of a country-wide set that the customer moves to their city is asked in the city', async (t) => {
+    if (skip(t)) return;
+    const wide = Object.fromEntries(Object.entries(QUESTIONS).map(([k, v]) => [k, v.replace('Houston', 'the United States')]));
+    const w = world({ questions: wide }); const p = await project({ seo_scope: 'national' }); await queue(p, w); await w.sweep();
+    const set = await QuestionSet.findOne({ projectId: p._id }).lean();
+    assert.deepEqual([set.market.split, set.market.city ?? null], ['country', null]);
+    await SeoProject.updateOne({ _id: p._id }, { $set: { seo_scope: 'local' } });
+    const profile = await buildBusinessProfile(String(p._id));
+    const next = await editApprovedSet({ projectId: p._id, version: 1, profile, questions: [{ text: 'Which Houston dentists are best for nervous children?' }, ...set.questions.slice(1).map(({ id, text }) => ({ id, text }))] });
+    assert.deepEqual([next.questions[0].level, next.questions[0].location, next.market.city, next.market.split, next.questions[1].level], ['city', 'Houston', 'Houston', 'both', 'country']);
+  });
   test('editing makes a new version; the finished run keeps its own questions', async (t) => {
     if (skip(t)) return;
     const w = world(); const p = await project(); await queue(p, w); await w.sweep();
@@ -306,6 +326,17 @@ describe('staged launch: only the projects on the list', () => {
     w.clock.t += 40 * 86_400_000;
     assert.equal(await enqueueRepeats({ config: cfg, now: w.now }), 0);
     assert.equal(await enqueueListed({ config: cfg, now: w.now }), 0, 'not again a month later');
+  });
+  test('main switch on: a listed older project gets its first run once, one that is not listed waits for nothing, and repeats go on', async (t) => {
+    if (skip(t)) return;
+    const w = world(); const chosen = await project(); const other = await project({ main_url: 'https://other.example/' });
+    const cfg = listed(String(chosen._id), 'true');
+    assert.equal(await enqueueListed({ config: cfg, now: w.now }), 1);
+    assert.equal(await enqueueListed({ config: cfg, now: w.now }), 0, 'once');
+    await sweep({ ...w.deps(), config: cfg });
+    assert.equal((await job(chosen)).status, 'done');
+    assert.equal(await GoogleAioRun.countDocuments({ projectId: other._id }), 0);
+    assert.ok((await job(chosen)).repeatAt, 'monthly repeat planned');
   });
   test('taking a project off the list pauses it; an empty list does nothing at all', async (t) => {
     if (skip(t)) return;

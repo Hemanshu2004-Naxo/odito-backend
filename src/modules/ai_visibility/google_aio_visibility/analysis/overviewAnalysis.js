@@ -1,6 +1,7 @@
 import { analyzeMention, maskCitationMarkup } from '../../shared/services/answerAnalysisService.js';
 import { findMentions, mentions, normalizeForMatching } from '../../shared/services/brandMatchingService.js';
 import { OWN_RULES, detectOwnName, hostBelongsTo } from './ownNames.js';
+import { answerProse } from './answerProse.js';
 import { normalizeHost } from '../../shared/services/citationNormalizationService.js';
 
 /**
@@ -68,7 +69,7 @@ export function analyzeOverview(overview, target) {
   const externalDomains = [...new Set(references.filter((r) => !r.isOwned && r.host).map((r) => r.host))];
 
   // ── prose ──
-  const prose = overview.text || overview.markdown || '';
+  const prose = v2 ? answerProse(overview) : (overview.text || overview.markdown || '');
   const hasContent = Boolean(prose.trim());
   let mention = { status: null, mentioned: null, occurrences: null, excerpt: null, matchedName: null, ambiguousReason: null };
   let competitorMentions = [];

@@ -59,9 +59,9 @@ export function startAutoVisibilityOnCreate(project, userId) {
     .catch((error) => LoggerUtil.warn(`${SERVICE}: could not queue the first run`, { projectId: String(project?._id), code: error?.code || error?.name }));
 }
 
-/** Staged launch: the projects on the list exist already, so nothing "creates" their first run. Each gets exactly one. */
+/** Projects on the list exist already, so nothing "creates" their first run. Each gets exactly one, with the main switch on or off. */
 export async function enqueueListed({ config = getAutoConfig(), now = () => new Date() } = {}) {
-  if (config.enabled || !config.projects.length) return 0;
+  if (!config.projects.length) return 0;
   const have = new Set((await AutoRun.find({ _id: { $in: config.projects.map((id) => `${id}:first`) } }).select('_id').lean()).map((j) => j._id));
   const projects = await SeoProject.find({ _id: { $in: config.projects.filter((id) => !have.has(`${id}:first`)) }, is_deleted: { $ne: true } }).select('user_id').lean();
   for (const p of projects) await enqueueFirstRun({ projectId: p._id, userId: p.user_id }, { config, now }); // eslint-disable-line no-await-in-loop

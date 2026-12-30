@@ -16,8 +16,9 @@ const SHORT = { US: ['us', 'u s', 'usa', 'america'], GB: ['uk', 'u k', 'britain'
 const THE = new Set(['US', 'GB', 'AE', 'NL', 'PH', 'CZ']);
 
 /**
- * Where each type is asked. A local business: its city. One that also serves the whole country: half and half. A national or online one,
- * or one without a known city: the country. When the website does not say, the project's own local / national setting decides.
+ * Where each type is asked. The customer's own choice for the project decides: local = its city, national = the country. Only when nothing
+ * was chosen does the website decide: a local business its city, one that also serves the whole country half and half, others the country.
+ * Without a known city it is always the country.
  */
 export function planMarkets({ project, scope, social = null }) {
   // Read as a local business so the target city is resolved by the same rules (customer's own city first) as everywhere else.
@@ -25,7 +26,7 @@ export function planMarkets({ project, scope, social = null }) {
   const { countryCode } = local.market;
   if (!countryCode) return null;
   const city = local.warnings.includes('location_conflict') ? null : local.market.city;
-  const own = scope || (project.seo_scope === 'local' ? 'local' : project.seo_scope === 'national' ? 'national' : null);
+  const own = project.seo_scope === 'local' || project.seo_scope === 'national' ? project.seo_scope : scope;
   const split = !city || own === 'national' || own === 'international' ? 'country' : own === 'local' ? 'city' : 'both';
   const language = local.market.language.slice(0, 2);
   const inEnglish = nameIn(countryCode, 'en') || countryCode;

@@ -17,7 +17,7 @@ export const CLAUDE_ANALYSIS_VERSION = 'claude_analysis_v1';
  * @param {object} target  the run's measurement target (brandNames, competitors, targetHost, ownedHosts ...)
  */
 export function analyzeClaudeResponse(answer, target) {
-  const base = analyzeOverview({ text: answer.text, markdown: answer.markdown, references: answer.references }, target);
+  const base = analyzeOverview({ text: answer.text || answer.markdown, markdown: null, references: answer.references }, target);
   const found = Array.isArray(answer.searchResults) ? answer.searchResults : null; // null = not recorded
   const calls = answer.usage?.webSearchCalls;
   const ownFound = found ? found.some((p) => p?.host && hostBelongsTo(p.host, target.ownedHosts)) : null;

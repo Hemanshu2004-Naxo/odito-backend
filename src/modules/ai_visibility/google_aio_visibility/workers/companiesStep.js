@@ -3,6 +3,7 @@ import { LoggerUtil } from '../../../../utils/LoggerUtil.js';
 import GoogleAioEvidence from '../models/GoogleAioEvidence.js';
 import GoogleAioRun from '../models/GoogleAioRun.js';
 import { extractCompanies, COMPANIES_RESERVE } from '../analysis/companies.js';
+import { answerProse } from '../analysis/answerProse.js';
 
 /**
  * After the answers are in: which other businesses do they name? One small direct Claude call for the whole run. Optional by design: when
@@ -18,7 +19,7 @@ export async function runCompaniesPass({ run, d, budget }) {
   const docs = await Evidence.find({ runId }).sort({ position: 1 }).lean();
   const answers = [];
   for (const e of docs) {
-    if (e.status === 'succeeded' && e.aiOverview?.present && e.aiOverview.text && !Array.isArray(e.companies)) answers.push({ key: `${e._id}|companies`, text: e.aiOverview.text });
+    if (e.status === 'succeeded' && e.aiOverview?.present && (e.aiOverview.text || e.aiOverview.markdown) && !Array.isArray(e.companies)) answers.push({ key: `${e._id}|companies`, text: answerProse(e.aiOverview) });
     if (e.claude?.status === 'succeeded' && e.claude.text && !Array.isArray(e.claude.companies)) answers.push({ key: `${e._id}|claude.companies`, text: e.claude.text });
   }
   if (!answers.length) return;

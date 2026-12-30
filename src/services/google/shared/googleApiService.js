@@ -283,6 +283,7 @@ export async function getAccessTokenWithoutStatusChange(googleConnection) {
     });
     const err = new Error('Failed to obtain a valid Google access token');
     err.code = 'GOOGLE_TOKEN_REFRESH_FAILED';
+    err.cause = error; // lets a caller tell a revoked grant (invalid_grant) from a network problem
     throw err;
   }
 }

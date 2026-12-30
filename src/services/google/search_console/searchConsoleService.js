@@ -6,6 +6,8 @@ import {
   getCachedData,
   setCachedData
 } from '../business_profile/businessProfileService.js';
+import mongoose from 'mongoose';
+import { recordCall } from '../../../modules/page_indexing/service/propertyStore.js';
 
 /**
  * Search Console API Service
@@ -617,9 +619,11 @@ export async function inspectSearchConsoleUrl(googleConnection, siteUrl, inspect
 
     const client = await getAuthenticatedHttpClient(googleConnection, SEARCH_CONSOLE_INSPECTION_API_BASE);
 
-    const response = await withRetry(() =>
-      client.post('/urlInspection/index:inspect', { inspectionUrl, siteUrl })
-    );
+    const response = await withRetry(() => {
+      // Google counts these against the same daily quota as the Page Indexing scan. A missed count never stops the inspection.
+      if (mongoose.connection.readyState === 1) recordCall(siteUrl).catch(() => {});
+      return client.post('/urlInspection/index:inspect', { inspectionUrl, siteUrl });
+    });
 
     const result = response.data?.inspectionResult || {};
     const indexStatus = result.indexStatusResult || {};

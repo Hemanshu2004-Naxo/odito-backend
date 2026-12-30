@@ -5,7 +5,7 @@ import { writeQuestions } from '../questionWriter.js';
 import { getAutoConfig } from '../config.js';
 import { normalizeBusinessProfile } from '../../shared/services/businessProfileService.js';
 
-const project = (o = {}) => ({ _id: 'p', project_name: 'Infiniite Global', business_name: 'Infiniite Global', main_url: 'https://infiniiteglobal.com', canonical_host: 'infiniiteglobal.com', industry: 'marketing_advertising', sub_industry: 'digital marketing agency', country: 'US', target_city: 'Houston', target_state: 'Texas', location_source: 'website_evidence', visibility_profile: { services: ['SEO', 'website development', 'Acme CRM (InfiniteFlow)'], customer_problems: ['traffic that does not become leads'], language: 'en' }, ...o });
+const project = (o = {}) => ({ _id: 'p', project_name: 'Infiniite Global', business_name: 'Infiniite Global', main_url: 'https://infiniiteglobal.com', canonical_host: 'infiniiteglobal.com', industry: 'marketing_advertising', sub_industry: 'digital marketing agency', country: 'US', target_city: 'Houston', target_state: 'Texas', location_source: 'website_evidence', seo_scope: null, visibility_profile: { services: ['SEO', 'website development', 'Acme CRM (InfiniteFlow)'], customer_problems: ['traffic that does not become leads'], language: 'en' }, ...o });
 const setup = (o, scope = 'local_and_national') => { const p = project(o); const market = planMarkets({ project: p, scope }); const profile = normalizeBusinessProfile({ project: p }); const forbidden = forbiddenWords(profile); return { market, forbidden, facts: factList(profile, forbidden) }; };
 
 describe('where questions are asked', () => {
@@ -21,6 +21,17 @@ describe('where questions are asked', () => {
     assert.equal(setup({ target_city: null, location_source: null }, 'local').market.split, 'country');
     assert.equal(planMarkets({ project: project({ country: null }), scope: 'local' }), null);
   });
+});
+
+describe("the customer's own Local or National choice", () => {
+  test('it decides, whatever the website says', () => {
+    for (const website of ['international', 'national', 'local_and_national', 'local', null]) {
+      const city = setup({ seo_scope: 'local', country: 'IN', target_city: 'Nashik', target_state: null, location_source: 'google_places' }, website).market;
+      assert.deepEqual([city.split, city.city, new Set(Object.values(city.levels)).size], ['city', 'Nashik', 1], String(website));
+      assert.equal(setup({ seo_scope: 'national' }, website).market.split, 'country', String(website));
+    }
+  });
+  test('local without a known city: the country', () => assert.equal(setup({ seo_scope: 'local', target_city: null, location_source: null }, 'local').market.split, 'country'));
 });
 
 describe('checks on one question', () => {

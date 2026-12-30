@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import GoogleAioRun from '../models/GoogleAioRun.js';
 import GoogleAioEvidence from '../models/GoogleAioEvidence.js';
 import { analyzeOverview, ANALYSIS_VERSION } from '../analysis/overviewAnalysis.js';
+import { withoutOwnName } from '../analysis/companies.js';
 import { computeRunMetrics } from '../analysis/metrics.js';
 import { analyzeClaudeResponse, CLAUDE_ANALYSIS_VERSION } from '../claude/claudeAnalysis.js';
 import { computeClaudeMetrics } from '../claude/claudeMetrics.js';
@@ -69,6 +70,8 @@ export async function reanalyseRun({ runId, projectId = null }, { Model = Google
       set['claude.analysisStatus'] = 'analysed';
       set['claude.analysisVersion'] = CLAUDE_ANALYSIS_VERSION;
     }
+    if (Array.isArray(d.companies)) set.companies = withoutOwnName(d.companies, target);
+    if (Array.isArray(c?.companies)) set['claude.companies'] = withoutOwnName(c.companies, target);
     if (Object.keys(set).length) {
       await EvidenceModel.updateOne({ _id: d._id }, { $set: set });
       changed += 1;

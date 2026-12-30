@@ -1,6 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { detectOwnName, hostBelongsTo, streetOf, oneLetterApart } from '../analysis/ownNames.js';
+import { answerProse } from '../analysis/answerProse.js';
 import { analyzeOverview } from '../analysis/overviewAnalysis.js';
 import { analyzeClaudeResponse } from '../claude/claudeAnalysis.js';
 import { confirmCompanies, extractCompanies } from '../analysis/companies.js';
@@ -119,4 +120,32 @@ test('a name glued to the next line by the provider is found again, and nothing 
   assert.equal(separateLines(text, null), text);
   const item = { type: 'ai_overview', items: [{ type: 'ai_overview_element', text, markdown }] };
   assert.equal(analyzeOverview(extractAiOverview(item), US).mention.status, 'mentioned');
+});
+
+describe('WOWinfotech, 29 Dec 2026: named in two answers, counted in none', () => {
+  const WOW = { rules: 2, brandNames: ['WOWinfotech'], ownedHosts: ['wowinfotech.com'], targetHost: 'wowinfotech.com', competitors: [], streets: [] };
+  const is = (t) => detectOwnName(t, WOW).status;
+  test('a one-word name written apart is ours, only with capitals and as whole words', () => {
+    for (const t of ['Exilance Software, WOW Infotech, UpturnIT', '**WOW Infotech** is good', 'WOW-Infotech', "Wow Infotech's team"]) assert.equal(is(t), 'mentioned', t);
+    for (const t of ['wow infotech', 'WOW, Infotech', 'WOW\nInfotech', 'WOW Infotechnology', 'Infotech WOW']) assert.equal(is(t), 'not_mentioned', t);
+    assert.equal(detectOwnName('Home Services in Nashik', { brandNames: ['Homeservices'], ownedHosts: [] }).status, 'not_mentioned', 'only generic words');
+    assert.equal(detectOwnName('WOW Infotech Labs', { ...WOW, competitors: ['WOW Infotech Labs'] }).status, 'mentioned');
+    assert.deepEqual(confirmCompanies('WOW Infotech and UpturnIT', ['WOW Infotech', 'UpturnIT'], WOW).map((c) => c.name), ['UpturnIT']);
+  });
+  const text = 'Agencies in Nashik build apps. \u2060 RevenueBase +4\n\nStartup0km – Listed. – Based on College Road, Nashik.';
+  const markdown = 'Agencies in Nashik build apps.\u2060RevenueBase +4[[1]](https://revenuebase.ai/x)\n\n### Options\n\n- **Startup0km** – Listed.\n- WOWinfotech[WOWinfotech](https://www.wowinfotech.com/) – Based on College Road, Nashik.';
+  test('a linked name the plain text dropped is read from the markdown, once', () => {
+    const a = analyzeOverview({ text, markdown, references: [] }, WOW).mention;
+    assert.deepEqual([a.status, a.occurrences, a.matchedName], ['mentioned', 1, 'WOWinfotech']);
+    assert.match(a.excerpt, /WOWinfotech – Based on College Road/);
+  });
+  test('a source tag or a link target is a citation, not a mention', () => {
+    const md = '- **Startup0km** – Listed.\u2060WOWinfotech +6[[1]](https://www.wowinfotech.com/a)\n- Amlidaz – Apps.';
+    assert.equal(analyzeOverview({ text: 'Startup0km – Listed. \u2060 WOWinfotech +6', markdown: null, references: [] }, WOW).mention.status, 'not_mentioned');
+    assert.equal(analyzeOverview({ text: 'Startup0km – Listed. – Apps.', markdown: md, references: [] }, WOW).mention.status, 'not_mentioned');
+  });
+  test('a complete text is left as it is, and older runs keep their rules', () => {
+    assert.equal(answerProse({ text: 'Startup0km – Listed.', markdown: '### Options\n- **Startup0km** – Listed.' }), 'Startup0km – Listed.');
+    assert.equal(analyzeOverview({ text, markdown, references: [] }, { ...WOW, rules: undefined }).mention.status, 'not_mentioned');
+  });
 });

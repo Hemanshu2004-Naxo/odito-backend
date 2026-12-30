@@ -98,6 +98,7 @@ import { startWeeklyPlanScheduler } from './src/modules/weekly_tasks/scheduler/w
 import { startAutoVisibilityScheduler } from './src/modules/ai_visibility/auto_profile/autoScheduler.js';
 import { startGoogleAioVisibilityScheduler } from './src/modules/ai_visibility/google_aio_visibility/workers/recoveryScheduler.js';
 import { startReviewSnapshotScheduler } from './src/services/google/business_profile/businessProfileReviewSnapshotScheduler.js';
+import { startPageIndexingWorker } from './src/modules/page_indexing/worker/pageIndexingWorker.js';
 import { startSeoScanWorker } from './src/modules/dataforseo-api/seo_data/worker/seoScanWorker.js';
 import { startStandardSerpWorker } from './src/modules/ranking/standard/serpStandardWorker.js';
 import serpStandardRoutes from './src/modules/ranking/standard/serpStandardRoutes.js';
@@ -342,6 +343,10 @@ const startServer = async () => {
   // upsert), never calls Google, never touches connection status. Opt-out via
   // REVIEW_SNAPSHOT_ENABLED=false.
   startReviewSnapshotScheduler();
+  // Page Indexing: inspects a project's URLs with Google's URL Inspection API after the owner started a scan (at most 1,900 calls per
+  // property and day, one worker per property). Opt-out via PAGE_INDEXING_WORKER_ENABLED=false.
+  void startPageIndexingWorker().catch((error) => console.error('[PAGE-INDEXING] worker could not start:', error?.message));
+
   // Weekly Tasks: pre-plan refresh + weekly plans + email. OFF unless WEEKLY_TASKS_SCHEDULER_ENABLED=true.
   startWeeklyPlanScheduler();
 
