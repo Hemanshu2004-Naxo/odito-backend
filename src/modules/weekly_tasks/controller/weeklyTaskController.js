@@ -15,6 +15,7 @@ import WeeklyTaskSettings, { settingsFor, weeklySettingsCacheKey, WEEKLY_SETTING
 import cache from '../../../utils/cache.js';
 import { isValidTimezone, slotFor } from '../service/week.js';
 import { touchProjectActivity } from '../service/activity.js';
+import { initiateVideo, videoStatus } from '../service/weeklyVideo.js';
 import { LoggerUtil } from '../../../utils/LoggerUtil.js';
 
 const id = (v) => (v == null ? null : String(v));
@@ -113,6 +114,8 @@ export async function getCurrentPlan(req, res) {
     const previous = await WeeklyPlan.findOne({ projectId: req.projectId, status: 'ready', periodStart: { $lt: period.periodStart } }).sort({ periodStart: -1 }).lean();
     const body = plan ? await planPayload(plan) : { plan: null, tasks: [] };
     const prev = previous ? await planPayload(previous) : null;
+    // Opening the board starts this week's video if it has never been made, so it is ready by the time the Video tab is opened.
+    if (plan?.status === 'ready' && !plan.video?.status) prepareWeeklyVideo(req.projectId, { userId: userIdOf(req) });
     return res.json({
       success: true, weekKey: period.weekKey, timezone: tz, periodStart: period.periodStart, periodEnd: period.periodEnd,
       ...body,
@@ -120,6 +123,60 @@ export async function getCurrentPlan(req, res) {
       previous: prev ? { plan: prev.plan, openTasks: prev.tasks.filter((t) => !t.carriedTo && ['suggested', 'approved', 'applied', 'in_progress', 'failed'].includes(t.status)) } : null,
     });
   } catch (error) { return sendError(res, error, 'current'); }
+}
+
+/**
+ * Start this week's video in the background when the plan is ready and no video was ever made for it, so the video
+ * is waiting when someone opens the Video tab. Fire-and-forget: never throws, and never retries a failed video
+ * (that stays a click on "Try again", so a broken worker cannot start video after video).
+ */
+export async function prepareWeeklyVideo(projectId, { userId = null } = {}) {
+  try {
+    const { period } = await currentPeriodFor(projectId);
+    const plan = await WeeklyPlan.findOne({ projectId, weekKey: period.weekKey }).lean();
+    if (!plan || plan.status !== 'ready' || plan.video?.status) return;
+    const previous = await WeeklyPlan.findOne({ projectId, status: 'ready', periodStart: { $lt: period.periodStart } }).sort({ periodStart: -1 }).lean();
+    const payload = await planPayload(plan);
+    if (!payload.tasks.length) return;
+    const prev = previous ? await planPayload(previous) : null;
+    const previousOpen = prev ? prev.tasks.filter((t) => !t.carriedTo && ['suggested', 'approved', 'applied', 'in_progress', 'failed'].includes(t.status)) : [];
+    if (!userId) {
+      const project = await mongoose.connection.db.collection('seoprojects').findOne({ _id: new mongoose.Types.ObjectId(String(projectId)) }, { projection: { user_id: 1 } });
+      userId = project?.user_id || null;
+    }
+    const out = await initiateVideo({ plan, payload, previousOpen, userId, force: false });
+    if (out.started) LoggerUtil.info('weekly video started automatically', { projectId: String(projectId), planId: String(plan._id) });
+  } catch (error) {
+    LoggerUtil.warn('weekly video auto-start skipped', { projectId: String(projectId), name: error?.name, code: error?.code, message: error?.message });
+  }
+}
+
+/** GET /api/projects/:projectId/weekly-plans/current/video — this week's video state (null status = none yet). */
+export async function getWeeklyVideo(req, res) {
+  try {
+    const { period } = await currentPeriodFor(req.projectId);
+    const plan = await WeeklyPlan.findOne({ projectId: req.projectId, weekKey: period.weekKey }).lean();
+    return res.json({ success: true, video: await videoStatus(plan) });
+  } catch (error) { return sendError(res, error, 'video status'); }
+}
+
+/**
+ * POST /api/projects/:projectId/weekly-plans/current/video { regenerate?: boolean } — make (or return) the narrated
+ * video of every task on this week's board. Returns the existing video when the tasks have not changed, unless
+ * regenerate is true.
+ */
+export async function createWeeklyVideo(req, res) {
+  try {
+    const { period } = await currentPeriodFor(req.projectId);
+    const plan = await WeeklyPlan.findOne({ projectId: req.projectId, weekKey: period.weekKey }).lean();
+    if (!plan) return res.status(404).json({ success: false, code: 'NO_PLAN', message: 'Create this week\'s plan first.' });
+    const previous = await WeeklyPlan.findOne({ projectId: req.projectId, status: 'ready', periodStart: { $lt: period.periodStart } }).sort({ periodStart: -1 }).lean();
+    const payload = await planPayload(plan);
+    const prev = previous ? await planPayload(previous) : null;
+    const previousOpen = prev ? prev.tasks.filter((t) => !t.carriedTo && ['suggested', 'approved', 'applied', 'in_progress', 'failed'].includes(t.status)) : [];
+    const out = await initiateVideo({ plan, payload, previousOpen, userId: userIdOf(req), force: req.body?.regenerate === true });
+    return res.status(out.started ? 202 : 200).json({ success: true, started: out.started, video: out.video });
+  } catch (error) { return sendError(res, error, 'video create'); }
 }
 
 /** GET /api/projects/:projectId/weekly-plans?limit= — past plans, newest first (summary only). */

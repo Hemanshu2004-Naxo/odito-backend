@@ -55,6 +55,9 @@ export const JOB_TYPES = {
   // Homepage Audit Video Generation Jobs
   HOMEPAGE_VIDEO_GENERATION: 'HOMEPAGE_VIDEO_GENERATION',
 
+  // Weekly Tasks narrated video (one per weekly plan; see weekly_tasks/service/weeklyVideo.js)
+  WEEKLY_VIDEO_GENERATION: 'WEEKLY_VIDEO_GENERATION',
+
   // Google Ads campaign metrics sync (Phase 6.3) — Node-self-processed, same
   // as PROJECT_TASK_VERIFICATION: no Python worker ever claims this type
   // (there is no Python client for the Google Ads API in this codebase).
@@ -237,6 +240,14 @@ export const JOB_TYPE_CONFIG = {
     timeout: 600000,       // 10 minutes for video generation
     priority: 6,            // Medium priority — same lane as VIDEO_GENERATION
     workerType: 'video_generator'  // SAME worker — one worker, multiple processors
+  },
+
+  // Weekly Tasks Video Generation Configuration
+  [JOB_TYPES.WEEKLY_VIDEO_GENERATION]: {
+    maxAttempts: 2,
+    timeout: 600000,       // 10 minutes
+    priority: 6,
+    workerType: 'video_generator'  // SAME worker, WEEKLY_TASKS processor
   },
 
   // Google Ads campaign metrics sync (Phase 6.3). Node-self-processed (see

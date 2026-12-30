@@ -4,7 +4,7 @@ import auth from '../../user/middleware/auth.js';
 import { validateProjectAccess } from '../../../middleware/auth.middleware.js';
 import {
   getCurrentPlan, listPlans, generateNow, getTask, previewTask, approveTask, applyTask, undoTask, markTaskDone, unmarkTask,
-  skipTask, snoozeTask, agentHandoff, getSettings, putSettings, getPlan,
+  skipTask, snoozeTask, agentHandoff, getSettings, putSettings, getPlan, getWeeklyVideo, createWeeklyVideo,
 } from '../controller/weeklyTaskController.js';
 
 /**
@@ -25,11 +25,20 @@ const generateLimiter = rateLimit({
   message: { success: false, message: 'Too many plan requests. Please try again later.', code: 'RATE_LIMITED' },
 });
 
+// A render takes minutes of worker time: 6 per hour per user is plenty for "regenerate after I changed things".
+const videoLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, max: 6, standardHeaders: true, legacyHeaders: false, keyGenerator,
+  message: { success: false, message: 'Too many video requests. Please try again later.', code: 'RATE_LIMITED' },
+});
+
 const router = express.Router();
 
 router.get('/:projectId/weekly-plans/current', auth, validateProjectAccess(), getCurrentPlan);
 router.get('/:projectId/weekly-plans', auth, validateProjectAccess(), listPlans);
 router.post('/:projectId/weekly-plans/generate', auth, generateLimiter, validateProjectAccess(), generateNow);
+// Before '/:planId' so "current" is never read as a plan id.
+router.get('/:projectId/weekly-plans/current/video', auth, validateProjectAccess(), getWeeklyVideo);
+router.post('/:projectId/weekly-plans/current/video', auth, videoLimiter, validateProjectAccess(), createWeeklyVideo);
 router.get('/:projectId/weekly-plans/:planId', auth, validateProjectAccess(), getPlan);
 router.get('/:projectId/weekly-tasks/:taskId', auth, validateProjectAccess(), getTask);
 router.post('/:projectId/weekly-tasks/:taskId/preview', auth, writeLimiter, validateProjectAccess(), previewTask);
