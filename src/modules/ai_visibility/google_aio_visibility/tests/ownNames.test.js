@@ -19,6 +19,18 @@ describe('our name', () => {
   test('mentioned: every way of writing it', () => {
     for (const t of ['Try Infiniite Global.', '**INFINIITE GLOBAL** – SEO', 'InfiniiteGlobal is good', 'Infiniite-Global', "Infiniite Global's team", 'Ínfiniite Global', 'See infiniiteglobal.com', 'Good services.Infiniite Global is one', '[site](https://www.infiniiteglobal.com/contact)']) assert.equal(at(t), 'mentioned', t);
   });
+  test('British and American spellings are the same name, in the answer, its quoted line and the list of other companies', () => {
+    const us = { rules: 2, brandNames: ['krishna eye center'], ownedHosts: ['krishnaeyecentre.com'], targetHost: 'krishnaeyecentre.com', competitors: [], streets: [] };
+    const uk = { ...us, brandNames: ['Krishna Eye Centre'] };
+    for (const t of ['**Krishna Eye Centre** in Parel', 'ASG Krishna Eye Centre | An ASG Eye Hospital', "Krishna Eye Centre's doctors", 'KrishnaEyeCentre']) assert.equal(detectOwnName(t, us).status, 'mentioned', t);
+    assert.equal(detectOwnName('Krishna Eye Center', uk).status, 'mentioned');
+    assert.equal(detectOwnName('Krishna Eye Center', us).matchedName, 'krishna eye center');
+    for (const t of ['Excellence Eye Centre', 'Krishna Eye Hospital', 'Krishna Eye Central', 'Shankar Netrika Eye Centre']) assert.equal(detectOwnName(t, us).status, 'not_mentioned', t);
+    const { mention } = analyzeOverview({ text: 'Good options:\nKrishna Eye Centre is in Parel.', references: [] }, us);
+    assert.equal(mention.mentioned, true);
+    assert.equal(mention.excerpt, 'Krishna Eye Centre is in Parel.');
+    assert.deepEqual(confirmCompanies('Krishna Eye Centre and Kamal Eye Klinik', ['Krishna Eye Centre', 'Kamal Eye Klinik'], us).map((c) => c.name), ['Kamal Eye Klinik']);
+  });
   test('"Infinite Global" is another company: possible, unless the same answer proves it is us', () => {
     assert.equal(at('Infinite Global is a PR firm.'), 'possible');
     assert.equal(at('Infinite Global in Houston, Texas does SEO.'), 'possible', 'the city alone proves nothing');

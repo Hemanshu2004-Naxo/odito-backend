@@ -5,6 +5,7 @@ import { normalizeHost } from '../../shared/services/citationNormalizationServic
 /**
  * Whether an answer names THIS business (rules v2, code only):
  *   mentioned  its name as whole words (capitals, accents, hyphens, joined words and a possessive s do not matter), or its exact domain
+ *              British and American spellings are the same name ("Krishna Eye Centre" for "Krishna Eye Center").
  *              A one-word name also counts when written apart with capitals ("WOW Infotech" for "WOWinfotech").
  *   possible   a look-alike: one letter different ("Infinite Global" for "Infiniite Global"). It becomes "mentioned" only when the same
  *              answer has the business's own domain or street address. Otherwise it is shown and left out of the score.
@@ -31,14 +32,28 @@ export function oneLetterApart(a, b) {
   return x.length > y.length ? x.slice(1) === y : x === y.slice(1);
 }
 
-/** Position of the first whole-word match in normalised text, or -1. */
-export function indexOfName(normalised, name) {
+/** Words of business names that are spelled in two ways. A customer types one, an answer writes the other. */
+const SPELLINGS = [
+  ['center', 'centre'], ['theater', 'theatre'], ['fiber', 'fibre'], ['color', 'colour'], ['tire', 'tyre'], ['jeweler', 'jeweller'], ['jewelry', 'jewellery'],
+  ['pediatric', 'paediatric'], ['orthopedic', 'orthopaedic'], ['gynecology', 'gynaecology'], ['esthetic', 'aesthetic'],
+];
+const spellingsOf = new Map(SPELLINGS.flatMap((pair) => [...pair.map((w) => [w, pair]), ...pair.map((w) => [`${w}s`, pair.map((x) => `${x}s`)])]));
+const wordPattern = (word) => (spellingsOf.has(word) ? `(?:${spellingsOf.get(word).join('|')})` : esc(word));
+
+/** The first whole-word match in normalised text: { index, text } with the text as the answer spells it, or null. */
+function findName(normalised, name) {
   const words = normalizeForMatching(name).split(' ').filter(Boolean);
-  if (!words.length) return -1;
-  if (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]/.test(words[0])) return compact(normalised).indexOf(words.join(''));
-  const m = new RegExp(`(?<![\\p{L}\\p{N}])${words.map(esc).join(' ?')}s?(?![\\p{L}\\p{N}])`, 'u').exec(normalised);
-  return m ? m.index : -1;
+  if (!words.length) return null;
+  if (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]/.test(words[0])) {
+    const index = compact(normalised).indexOf(words.join(''));
+    return index >= 0 ? { index, text: words.join(' ') } : null;
+  }
+  const m = new RegExp(`(?<![\\p{L}\\p{N}])(${words.map(wordPattern).join(' ?')})s?(?![\\p{L}\\p{N}])`, 'u').exec(normalised);
+  return m ? { index: m.index, text: m[1] } : null;
 }
+
+/** Position of the first whole-word match in normalised text, or -1. */
+export const indexOfName = (normalised, name) => findName(normalised, name)?.index ?? -1;
 
 /** A one-word name written as two or three capitalised words. Capitals are required: "good firms" is not the company Goodfirms. */
 function writtenApart(prose, normalised, name) {
@@ -97,7 +112,9 @@ export function detectOwnName(prose, target, { ownCited = false } = {}) {
   }
   const names = (target.brandNames || []).filter(Boolean);
   const usable = names.filter((_, i) => !(i === 0 && target.brandMatchReliable === false));
-  const hit = usable.map((name) => ({ name, index: indexOfName(normalised, name) })).filter((x) => x.index >= 0).sort((a, b) => a.index - b.index)[0];
+  // The name as we have it, unless the answer spells it differently: then as the answer has it, so its line can be found and shown.
+  const asWritten = (name, m) => (compact(m.text) === compact(normalizeForMatching(name)) ? name : m.text);
+  const hit = usable.map((name) => { const m = findName(normalised, name); return m && { name: asWritten(name, m), index: m.index }; }).filter(Boolean).sort((a, b) => a.index - b.index)[0];
   const found = hit || usable.map((name) => writtenApart(prose2, normalised, name)).find(Boolean);
   if (found) return { status: 'mentioned', matchedName: found.name, reason: 'NAME', index: found.index };
   const generic = target.brandMatchReliable === false && names[0] && indexOfName(normalised, names[0]) >= 0 ? { text: names[0], index: indexOfName(normalised, names[0]) } : null;
