@@ -153,6 +153,11 @@ describe('chats (conversationId)', () => {
     assert.equal(chatId, first.json.data.runId, 'a new chat is named after its first run');
     await harness.runner.waitFor(first.json.data.runId);
 
+    // The readable address: the last 6 characters of the chat's id find it, in its own project only.
+    const byKey = await call('GET', convPath(projects.a, `/${chatId.slice(-6)}`), { as: users.a });
+    assert.equal(byKey.json.data.conversation.id, chatId);
+    assert.equal((await call('GET', convPath(projects.b, `/${chatId.slice(-6)}`), { as: users.b })).status, 404);
+
     const before = harness.requests.length;
     const next = await call('POST', runsPath(projects.a), { as: users.a, body: { kind: 'custom', text: 'Which of them matter most?', conversationId: chatId } });
     assert.equal(next.status, 202, JSON.stringify(next.json));

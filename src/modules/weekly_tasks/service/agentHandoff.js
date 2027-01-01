@@ -84,6 +84,11 @@ export function buildAgentMessage(task, { maxChars = 1000 } = {}) {
       tail = 'Look at the page and its search data and tell me what to update to win it back. Don\'t change anything.';
       break;
     case 'DEV-BROKEN-LINKS':
+      if (!(v.pages || []).some((p) => p.brokenLinks?.length)) {
+        head = `My site audit got an error from ${n === 1 ? 'this page' : `these ${n} pages`}:`;
+        tail = 'Explain the error on each page and what my developer should change. Don\'t change anything.';
+        break;
+      }
       head = `My site audit found broken links on ${n === 1 ? 'this page' : `these ${n} pages`}:`;
       tail = 'Explain each broken link and what my developer should change. Don\'t change anything.';
       break;

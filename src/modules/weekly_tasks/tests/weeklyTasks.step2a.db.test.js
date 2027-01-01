@@ -131,7 +131,8 @@ async function seed() {
     { projectId: P, issue_code: 'images_missing_alt_text', status: 'open', severity: 'medium', page_url: url('/m1'), before_snapshot: { src: IMG(1), wpAttachmentId: 130, altState: 'missing', resourceKind: 'wp_media' } },
     { projectId: P, issue_code: 'images_missing_alt_text', status: 'open', severity: 'medium', page_url: url('/m2'), before_snapshot: { src: IMG(2), wpAttachmentId: 132, altState: 'missing', resourceKind: 'wp_media' } }, // wrong class: file differs
     { projectId: P, issue_code: 'images_missing_alt_text', status: 'open', severity: 'medium', page_url: url('/m2'), before_snapshot: { src: 'https://www.facebook.com/tr?id=1', altState: 'missing' } },
-    { projectId: P, issue_code: 'broken_links', status: 'open', severity: 'high', page_url: url('/other'), context: { broken_links: [{ url: url('/gone'), status_code: 404 }] } },
+    { projectId: P, issue_code: '4xx_error_pages', status: 'open', severity: 'medium', page_url: url('/other') },
+    { projectId: P, issue_code: 'broken_links', status: 'open', severity: 'high', page_url: url('/m1'), context: { broken_links: [{ url: url('/gone'), status_code: 404 }] } }, // removed rule: must be ignored
   ]);
   await db.collection('seo_page_data').insertMany([...META_PAGES, '/ctr', '/other'].map((p) => ({
     projectId: P, url: url(p), title: site.posts.get(p).title, meta_tags: { description: [site.posts.get(p).meta], robots: ['index, follow'] }, scraped_at: '2026-11-29T07:00:00.000000', desktop_status: 200,
@@ -169,6 +170,7 @@ describe('Step 2A on a real local MongoDB', () => {
     const cats = (await WeeklyTask.find({ planId: plan._id })).map((x) => x.catalogId).sort();
     assert.deepEqual(cats, ['AUTO-ALT', 'AUTO-CTR', 'AUTO-META', 'DEV-BROKEN-LINKS', 'DIY-RANK-DROP', 'DIY-REVIEW-REPLY']);
     const tasks = await byCat(plan._id);
+    assert.deepEqual(tasks['DEV-BROKEN-LINKS'].targets.map((x) => x.url), [url('/other')]);
     assert.deepEqual(tasks['AUTO-ALT'].targets.map((x) => x.refId).sort(), ['130', '132']);
     assert.equal(tasks['DIY-REVIEW-REPLY'].targets.length, 2);
     assert.equal(tasks['DIY-RANK-DROP'].evidence.values.drop, 6);
@@ -342,7 +344,7 @@ describe('Step 2A on a real local MongoDB', () => {
     assert.match(r.verification.outcome.text, /#15 → #8/);
 
     await db.collection('audit_runs').insertOne({ projectId: P, completedAt: new Date('2026-12-01T08:00:00Z') });
-    await db.collection('seo_page_issues').updateMany({ issue_code: 'broken_links' }, { $set: { status: 'resolved' } });
+    await db.collection('seo_page_issues').updateMany({ issue_code: '4xx_error_pages' }, { $set: { status: 'resolved' } });
     r = await taskService.refresh(await WeeklyTask.findById(tasks['DEV-BROKEN-LINKS']._id));
     assert.equal(r.status, 'verified');
     assert.match(r.verification.outcome.text, /Fixed on 1 page/);

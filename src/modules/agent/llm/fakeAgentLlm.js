@@ -141,14 +141,27 @@ export function nextFakeSchemaCheckTurn(messages) {
   return reply([{ type: 'text', text: `I checked your pages (dev fake run). ${plain(out?.summary || '')}. Choose what to fix in the table below; nothing changes before you approve it.` }], 'end_turn', 1);
 }
 
+/** Writes the reply's text word by word through onText, as the streamed real model does. */
+async function streamText(message, { onText, signal }, wordDelayMs) {
+  const full = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  if (!onText || !full) return message;
+  let soFar = '';
+  for (const word of full.match(/\s*\S+/g) || []) { soFar += word; onText(soFar); await sleep(wordDelayMs, signal); }
+  return message;
+}
+
 /** Same contract as createAgentLlm(): { isAvailable(), create(args) }. */
-export function createFakeAgentLlm({ env = process.env, stepDelayMs = 900 } = {}) {
+export function createFakeAgentLlm({ env = process.env, stepDelayMs = 900, wordDelayMs = 30 } = {}) {
   if (String(env.NODE_ENV || '').toLowerCase() === 'production') throw new Error('The fake agent model cannot run in production.');
   return Object.freeze({
     fake: true,
     isAvailable: () => true,
     async create(args) {
       await sleep(stepDelayMs, args.signal);
+      return streamText(this.next(args), args, wordDelayMs);
+    },
+    /** The scripted reply to this request. */
+    next(args) {
       // Small talk ("Hi", "thanks") is sent with no tools: answer in plain text, as the real model does.
       if (!(args.tools || []).length) return reply([{ type: 'text', text: 'Hi! I can show your most important SEO issues, summarise your Search Console clicks or suggest better meta titles. Which one should I start with?' }], 'end_turn', 0);
       if ((args.tools || []).some((t) => t.name === 'author_fix_schema_check')) return nextFakeSchemaCheckTurn(args.messages || []);

@@ -98,7 +98,6 @@ const REGISTRY = {
   // ─────────────────────────────────────────────────────────
   // ON-PAGE — TECHNICAL / LINKS / REDIRECTS / CRAWLABILITY
   // ─────────────────────────────────────────────────────────
-  broken_links:               { resolver: RESOLVER.TECHNICAL, dataSources: [DATA_SOURCE.CRAWL_GRAPH],                                     displayType: DISPLAY_TYPE.LIST,   issueType: 'on_page' },
   links_to_redirecting_urls:  { resolver: RESOLVER.TECHNICAL, dataSources: [DATA_SOURCE.CRAWL_GRAPH],                                     displayType: DISPLAY_TYPE.LIST,   issueType: 'on_page' },
   rel_nofollow_internal:      { resolver: RESOLVER.TECHNICAL, dataSources: [DATA_SOURCE.CRAWL_GRAPH],                                     displayType: DISPLAY_TYPE.LIST,   issueType: 'on_page' },
   orphan_pages:               { resolver: RESOLVER.TECHNICAL, dataSources: [DATA_SOURCE.CRAWL_GRAPH],                                     displayType: DISPLAY_TYPE.LIST,   issueType: 'on_page' },
@@ -115,7 +114,6 @@ const REGISTRY = {
   non_seo_friendly_urls:      { resolver: RESOLVER.TECHNICAL, dataSources: [DATA_SOURCE.PAGE_DATA],                                       displayType: DISPLAY_TYPE.TEXT,   issueType: 'on_page' },
   double_slash_urls:          { resolver: RESOLVER.TECHNICAL, dataSources: [DATA_SOURCE.PAGE_DATA],                                       displayType: DISPLAY_TYPE.TEXT,   issueType: 'on_page' },
   low_code_to_html_ratio:     { resolver: RESOLVER.TECHNICAL, dataSources: [DATA_SOURCE.PAGE_DATA],                                       displayType: DISPLAY_TYPE.METRIC, issueType: 'on_page' },
-  long_urls:                  { resolver: RESOLVER.TECHNICAL, dataSources: [DATA_SOURCE.PAGE_DATA],                                       displayType: DISPLAY_TYPE.TEXT,   issueType: 'on_page' },
   navigation_visibility:      { resolver: RESOLVER.TECHNICAL, dataSources: [DATA_SOURCE.PAGE_DATA],                                       displayType: DISPLAY_TYPE.ABSENT, issueType: 'on_page' },
   custom_404_page:            { resolver: RESOLVER.TECHNICAL, dataSources: [DATA_SOURCE.PAGE_DATA],                                       displayType: DISPLAY_TYPE.ABSENT, issueType: 'on_page' },
   '4xx_error_pages':          { resolver: RESOLVER.TECHNICAL, dataSources: [DATA_SOURCE.CRAWL_GRAPH],                                     displayType: DISPLAY_TYPE.LIST,   issueType: 'on_page' },

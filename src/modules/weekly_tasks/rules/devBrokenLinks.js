@@ -1,8 +1,8 @@
 /**
  * DEV-BROKEN-LINKS (design §1.3). Pure: (context) -> { candidates, notes }.
  *
- * Open `broken_links` findings of the latest crawl (each lists the broken URLs found on that page, with their status
- * code) and open `4xx_error_pages` findings. One task = up to 10 source pages. Only offered when the project has
+ * Open `4xx_error_pages` findings of the latest crawl. (The `broken_links` audit rule was removed; tasks saved before
+ * that still carry its links.) One task = up to 10 source pages. Only offered when the project has
  * developer tasks switched on (settings.includeDev); the selector enforces that.
  */
 import { normalizeUrlKey } from './urlKey.js';

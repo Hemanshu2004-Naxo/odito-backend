@@ -27,7 +27,7 @@ export class CrawlGraphExtractor {
       // ── Crawl graph record for this specific URL ──────────────────────────
       // Worker writes "url" field (not "page_url").
       // Worker writes "inboundLinks", "clickDepthFromHomepage" (not click_depth / inbound_link_count).
-      // redirect_chain, broken_links etc. are NOT written by the worker — kept in projection
+      // redirect_chain etc. are NOT written by the worker — kept in projection
       // for legacy fallback; MongoDB returns them as undefined (no-op).
       db.collection('seo_crawl_graph').findOne(
         { projectId: projectIdObj, url: pageUrl },
@@ -41,7 +41,6 @@ export class CrawlGraphExtractor {
             // Legacy / redirect fields (not written by current worker; kept for future use)
             redirect_chain: 1,
             redirect_loop: 1,
-            broken_links: 1,
             redirecting_links: 1,
             nofollow_links: 1,
             status_code: 1,

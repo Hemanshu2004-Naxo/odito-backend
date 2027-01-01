@@ -20,7 +20,6 @@ import { normalizeRobotsValue } from '../../tasks/service/valueNormalization.js'
 const URL_REQUIRED_ISSUES = new Set([
   'canonical_tag_errors',
   'non_seo_friendly_urls',
-  'long_urls',
   'double_slash_urls',
 ]);
 

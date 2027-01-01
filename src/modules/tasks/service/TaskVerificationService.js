@@ -12,8 +12,9 @@ import { matchRenderedImages } from '../../external_integration/mediaFix/imageId
 import { collectSiteEntity } from '../../schema-evidence/organization/siteEntity.js';
 
 // Issue types for which the crawler can WITHDRAW a finding as not applicable (status 'excluded') — see
-// python_workers/.../rules/issue_reclassification.py. A withdrawn finding is not a fix.
-const RECLASSIFIABLE_ISSUE_CODES = ['images_missing_alt_text'];
+// python_workers/.../rules/issue_reclassification.py, and rules/retired_rules.py for rules that were removed.
+// A withdrawn finding is not a fix.
+const RECLASSIFIABLE_ISSUE_CODES = ['images_missing_alt_text', 'broken_links', 'long_urls'];
 
 /**
  * TaskVerificationService

@@ -12,6 +12,9 @@ import AgentChange from '../model/AgentChange.js';
 import AgentToolCall from '../model/AgentToolCall.js';
 import { createHarness, toolUse, text, reply } from '../testSupport/agentRunHarness.js';
 import { buildAgentEventPayload } from './agentEvents.js';
+import { joinContinuation } from './agentRunner.js';
+import { applyAnswerPart } from '../testSupport/applyAnswerPart.js';
+import { createFakeAgentLlm } from '../llm/fakeAgentLlm.js';
 
 // The agent loop end to end with a SCRIPTED fake Anthropic client, a fake website and a throwaway local MongoDB
 // (random name, dropped at the end). No network, no real model call.
@@ -264,6 +267,23 @@ describe('cancel', () => {
     assert.equal(out.run.stopReason, 'cancelled');
   });
 
+  test('while an answer is being written: the part the owner saw is kept, and a follow-up knows it was stopped', async (t) => {
+    if (skip(t)) return;
+    let h;
+    const llm = { isAvailable: () => true, create: async ({ onText, signal }) => {
+      onText('The first half of');
+      setImmediate(() => h.runner.cancel({ projectId: h.projectId, runId: h.runId }));
+      await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
+    } };
+    h = createHarness({ llm, config: { streamAnswers: true } });
+    const { runId } = await h.start(); h.runId = runId;
+    const run = await finished(h, runId);
+    assert.equal(run.status, 'cancelled');
+    assert.equal(run.finalSummary, 'The first half of');
+    const { historyMessages } = await import('../prompt/agentPrompt.js');
+    assert.match(historyMessages([run])[1].content[0].text, /^The first half of\n\(The owner stopped this answer here\.\)$/);
+  });
+
   test('another project cannot cancel the run', async (t) => {
     if (skip(t)) return;
     let go; const h = createHarness({ schedule: (fn) => { go = fn; }, script: [() => reply([text('x')], 'end_turn')] });
@@ -464,5 +484,63 @@ describe('retention, cascade and no secrets', () => {
     assert.ok(steps.every((s) => !s.contentPreview || s.contentPreview.length <= 1050));
     const payloads = h.events.map((e) => buildAgentEventPayload(e.kind, { _id: runId, projectId: h.projectId, status: e.status }, e.extra || {}));
     assert.doesNotMatch(JSON.stringify(payloads), /Lorem|sk-ant|hunter2|pageUrl/);
+  });
+});
+
+describe('live answer text', () => {
+  const play = (events) => events.filter((e) => e.kind === 'text').reduce((a, e) => applyAnswerPart(a, e.extra), null);
+  test('text events rebuild the saved answer, in order, before the run is completed', async (t) => {
+    if (skip(t)) return;
+    const h = createHarness({ issues: ISSUES, llm: createFakeAgentLlm({ stepDelayMs: 0, wordDelayMs: 15 }) });
+    const { runId } = await h.start();
+    const run = await finished(h, runId);
+    assert.equal(run.status, 'completed');
+    const parts = h.events.filter((e) => e.kind === 'text');
+    const lastTurn = Math.max(...parts.map((e) => e.extra.turn));
+    assert.ok(parts.filter((e) => e.extra.turn === lastTurn).length > 3, 'the answer came in pieces');
+    assert.equal(play(h.events).text, run.finalSummary);
+    assert.ok(h.events.findLastIndex((e) => e.kind === 'text') < h.events.findIndex((e) => e.kind === 'status' && e.status === 'completed'));
+  });
+  test('an answer cut off by max_tokens and continued is saved and shown whole', async (t) => {
+    if (skip(t)) return;
+    const turns = [reply([text('First part of the')], 'max_tokens'), reply([text('answer, and the end.')], 'end_turn')];
+    const llm = { isAvailable: () => true, create: async ({ onText }) => { const r = turns.shift(); onText(r.content[0].text); return r; } };
+    const h = createHarness({ issues: ISSUES, llm });
+    const { runId } = await h.start();
+    const run = await finished(h, runId);
+    assert.equal(run.status, 'completed');
+    assert.equal(run.finalSummary, 'First part of the answer, and the end.');
+    assert.equal(play(h.events).text, run.finalSummary);
+    // The second part starts from the first: what is on screen never gets shorter.
+    assert.ok(h.events.filter((e) => e.kind === 'text').every((e) => e.extra.text.startsWith('First part of the')));
+  });
+  test('cut off twice: both parts are kept in the partial answer', async (t) => {
+    if (skip(t)) return;
+    const h = createHarness({ issues: ISSUES, script: [() => reply([text('One')], 'max_tokens'), () => reply([text('two')], 'max_tokens')] });
+    const { runId } = await h.start();
+    const run = await finished(h, runId);
+    assert.equal(run.status, 'limit_reached');
+    assert.equal(run.finalSummary, 'One two');
+  });
+  test('cut off at the step limit: the part already written is kept', async (t) => {
+    if (skip(t)) return;
+    const h = createHarness({ issues: ISSUES, config: { maxSteps: 1 }, script: [() => reply([text('First part')], 'max_tokens')] });
+    const { runId } = await h.start();
+    const run = await finished(h, runId);
+    assert.equal(run.stopReason, 'max_steps');
+    assert.equal(run.finalSummary, 'First part');
+  });
+  test('joinContinuation', () => {
+    assert.equal(joinContinuation('- a', '- b'), '- a\n- b');
+    assert.equal(joinContinuation('done', '. Next'), 'done. Next');
+    assert.equal(joinContinuation('a\n', 'b'), 'a\nb');
+    assert.equal(joinContinuation('', 'b'), 'b'); assert.equal(joinContinuation('a', ''), 'a');
+  });
+  test('AGENT_STREAMING=false: no text events, same answer', async (t) => {
+    if (skip(t)) return;
+    const h = createHarness({ issues: ISSUES, llm: createFakeAgentLlm({ stepDelayMs: 0, wordDelayMs: 0 }), config: { streamAnswers: false } });
+    const { runId } = await h.start();
+    assert.ok((await finished(h, runId)).finalSummary);
+    assert.equal(h.events.some((e) => e.kind === 'text'), false);
   });
 });

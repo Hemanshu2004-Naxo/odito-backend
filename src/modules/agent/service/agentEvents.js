@@ -2,13 +2,14 @@
  * Socket.IO progress events for agent runs. Same transport and room as the other long-running features:
  * global.io -> room `project-{projectId}` (joined through server.js's `join-project` handler).
  *
- * Payloads are built from explicit field lists and carry NO site text, tool input, prompts or credentials: the
- * join-project handler currently admits sockets without a token (see the Phase 4 report), so nothing sensitive is sent.
+ * Payloads are built from explicit field lists and carry no tool input, tool results, prompts or credentials. Only the
+ * project's owner can be in the room (src/socket/roomAuthorization.js), so the answer being written may be sent to it.
  *   agent:run:status    { runId, status, stopReason, counters, proposals, error.code }
  *   agent:run:step      { runId, index, type, toolName, code, isError, chars }
  *   agent:run:proposal  { runId, changeId, tool, page, field }
+ *   agent:run:text      { runId, turn, offset, text }  the answer while it is written: replace everything from offset on
  */
-export const AGENT_EVENTS = Object.freeze({ status: 'agent:run:status', step: 'agent:run:step', proposal: 'agent:run:proposal' });
+export const AGENT_EVENTS = Object.freeze({ status: 'agent:run:status', step: 'agent:run:step', proposal: 'agent:run:proposal', text: 'agent:run:text' });
 
 const PAGE_MAX = 300;
 const str = (v, max = 64) => (typeof v === 'string' ? v.slice(0, max) : null);
@@ -37,6 +38,7 @@ export function buildAgentEventPayload(kind, run, extra = {}) {
       chars: Number.isFinite(extra.chars) ? extra.chars : null,
     };
   }
+  if (kind === 'text') return { ...base, turn: extra.turn, offset: extra.offset, text: String(extra.text ?? '') };
   if (kind === 'proposal') {
     let page = null;
     try { const u = new URL(extra.page); if (u.protocol === 'http:' || u.protocol === 'https:') page = u.href.slice(0, PAGE_MAX); } catch { /* not a URL */ }

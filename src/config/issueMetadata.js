@@ -74,7 +74,6 @@ export const CANONICAL_ISSUE_TITLES = {
   duplicate_content:              "Duplicate Content",
 
   // Link rules
-  broken_links:                   "Broken Links",
   internal_links_none:            "No Internal Links",
   external_links_none:            "No External Links",
   nofollow_all_links:             "All Links Are Nofollow",

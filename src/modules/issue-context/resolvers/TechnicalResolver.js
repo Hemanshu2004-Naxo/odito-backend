@@ -102,35 +102,6 @@ export class TechnicalResolver extends BaseResolver {
       }
 
       // ─── Links ────────────────────────────────────────────────────────
-      case 'broken_links': {
-        // Prefer context.broken_links (structured list written by Python worker after fix),
-        // then crawlData.broken_links (legacy crawl graph), then fall back to list display.
-        const contextLinks = onPageIssue?.context?.broken_links;
-        const rawBroken = (contextLinks?.length > 0) ? contextLinks
-          : (crawlData?.broken_links?.length > 0) ? crawlData.broken_links
-          : null;
-
-        if (rawBroken?.length > 0) {
-          const rows = rawBroken.map(l => ({
-            'Broken URL': typeof l === 'object' ? (l.url || l.href || String(l)) : String(l),
-            'Status':     typeof l === 'object' ? String(l.status_code || l.status || '4xx') : '4xx',
-          }));
-          return {
-            currentState: this._tableState(['Broken URL', 'Status'], rows),
-            expectedState: this._expectedState('All internal links return 200 HTTP status'),
-          };
-        }
-
-        // Legacy fallback — pre-fix data has only a count string
-        const legacy = _toArray(detectedFromDoc).map(l =>
-          typeof l === 'object' ? `${l.url || l.href || String(l)} (${l.status_code || l.status || '4xx'})` : String(l)
-        );
-        return {
-          currentState: this._listState(legacy),
-          expectedState: this._expectedState('All internal links return 200 HTTP status'),
-        };
-      }
-
       case 'links_to_redirecting_urls': {
         const redirecting = crawlData?.redirecting_links || _toArray(detectedFromDoc);
         const items = redirecting.map(l =>
@@ -277,14 +248,6 @@ export class TechnicalResolver extends BaseResolver {
         return {
           currentState: this._textState(String(url), null, null, null),
           expectedState: this._expectedState('URL with no double slashes'),
-        };
-      }
-
-      case 'long_urls': {
-        const url = detectedFromDoc || pageData?.page_url || '';
-        return {
-          currentState: this._textState(String(url), this._charLength(String(url)), 'characters', 115),
-          expectedState: this._expectedState('URL 115 characters or fewer', null, 115, 'characters'),
         };
       }
 

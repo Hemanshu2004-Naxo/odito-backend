@@ -122,6 +122,17 @@ function diyRankDrop(task) {
 function devBrokenLinks(task) {
   const pages = task.evidence?.values?.pages || [];
   const links = pages.reduce((n, p) => n + (p.brokenLinks?.length || 0), 0);
+  if (!links) {
+    return {
+      title: `Fix ${plural(pages.length, 'page')} returning an error`,
+      why: `Your last site audit got an error (4xx) from ${plural(pages.length, 'page')}. Visitors and Google cannot open a page that returns an error.`,
+      steps: [
+        'Send this list to your developer (use "Copy for developer").',
+        'For each page: make it open normally again. If it moved, add a 301 redirect to the new address.',
+        'Press "Mark done" when finished. Odito confirms it after the next site crawl.',
+      ],
+    };
+  }
   return {
     title: `Fix broken links on ${plural(pages.length, 'page')}`,
     why: `Your last site audit found ${links ? plural(links, 'broken link') : 'broken links'} on ${plural(pages.length, 'page')}. Broken links waste visitors' clicks and Google's crawl.`,

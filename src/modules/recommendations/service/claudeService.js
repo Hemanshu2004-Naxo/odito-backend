@@ -21,7 +21,8 @@ import PromptBuilder from '../prompts/PromptBuilder.js';
 import { setGlobalDispatcher, Agent } from 'undici';
 import { wrapUntrusted, UNTRUSTED_TEXT_INSTRUCTION } from '../../../utils/untrustedText.js';
 import { recommendations as recommendationsModel, assertAllowedModel } from '../../../config/llmModels.js';
-import { callClaude } from '../../../services/ai/llm.js';
+import { callClaude, streamClaude } from '../../../services/ai/llm.js';
+import { readMessageStream } from '../../../services/ai/messageStream.js';
 
 // ── TCP keep-alive for all outbound fetch() calls ──────────────────────────────
 // Without this, NAT/firewall devices silently drop TCP connections that carry
@@ -379,6 +380,8 @@ Respond with JSON only:`;
       // and output_config ({ effort }). Absent for every other caller, so their request body is unchanged.
       ...(options.thinking ? { thinking: options.thinking } : {}),
       ...(options.outputConfig ? { output_config: options.outputConfig } : {}),
+      // options.onText(textSoFar): stream the answer and report its text while it is written. The result is the same message.
+      ...(options.onText ? { stream: true } : {}),
     });
     const payloadBytes        = Buffer.byteLength(payload, 'utf8');
     const promptChars         = typeof prompt === 'string' ? prompt.length : payload.length;
@@ -397,7 +400,7 @@ Respond with JSON only:`;
       // Central usage log (src/services/ai/llm.js): one llm_calls row per request. options.llmContext names the caller
       // ({ purpose, runId, userId, projectId, step, attempt }); legacy callers pass options.purpose or nothing.
       const llmCtx = { purpose: options.purpose || 'claude:unspecified', ...(options.llmContext || {}) };
-      const response = await callClaude(payload, llmCtx, {
+      const response = await (options.onText ? streamClaude : callClaude)(payload, llmCtx, {
         headers: {
           'Content-Type':      'application/json',
           'x-api-key':         apiKey,
@@ -406,8 +409,10 @@ Respond with JSON only:`;
         signal: controller.signal,
       });
 
-      clearTimeout(timeoutId);
-      const durationMs = Date.now() - callStart;
+      // A streamed answer is still being written here: its timeout stays armed until the last event is read.
+      const streaming = !!options.onText && response.ok && /text\/event-stream/i.test(response.headers.get('content-type') || '');
+      if (!streaming) clearTimeout(timeoutId);
+      let durationMs = Date.now() - callStart;
 
       if (!response.ok) {
         const errorBody = await response.text().catch(() => '');
@@ -445,7 +450,11 @@ Respond with JSON only:`;
         throw err;
       }
 
-      const data = await response.json();
+      const data = streaming ? await readMessageStream(response.body, { onText: options.onText }) : await response.json();
+      if (streaming) {
+        clearTimeout(timeoutId);
+        durationMs = Date.now() - callStart;
+      }
       const inputTokens  = data.usage?.input_tokens  || 0;
       const outputTokens = data.usage?.output_tokens || 0;
 

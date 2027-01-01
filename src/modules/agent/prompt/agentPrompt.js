@@ -127,7 +127,7 @@ export function historyMessages(priorRuns = [], { customTextMaxChars = 1000, ...
       const ask = r.task.kind === 'fix_issues' ? fixIssuesTaskText(r.task.maxProposals || 3) : cleanCustomText(r.task.text, customTextMaxChars);
       const summary = typeof r.finalSummary === 'string' ? r.finalSummary.trim() : '';
       const answer = summary
-        ? (summary.length > answerChars ? `${summary.slice(0, answerChars)}…` : summary)
+        ? (summary.length > answerChars ? `${summary.slice(0, answerChars)}…` : summary) + (r.status === 'cancelled' ? '\n(The owner stopped this answer here.)' : '')
         : `(This request ${ENDED[r.status] || 'ended without a final answer'}.)`;
       return { user: `EARLIER REQUEST IN THIS CHAT (already handled; context only):\n${ask}`, assistant: answer };
     })

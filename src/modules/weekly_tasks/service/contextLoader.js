@@ -4,7 +4,7 @@
  *
  * Field facts (checked against odito_dev, 2026-11-30):
  *   seo_page_issues  projectId, issue_code, page_url, status 'open', severity, before_snapshot (title | metaDescription |
- *                    image snapshot: src, wpAttachmentId, altState, resourceKind, …), context.broken_links [{url,status_code}]
+ *                    image snapshot: src, wpAttachmentId, altState, resourceKind, …)
  *   seo_page_data    projectId, url, title, meta_tags.description (array), scraped_at (Python naive UTC ISO -> UTC),
  *                    desktop_status, meta_tags.robots (array)
  *   audit_runs       projectId, completedAt
@@ -28,7 +28,7 @@ import { ageDays } from './week.js';
 
 const OPEN_CHANGE_STATUSES = ['proposed', 'approved', 'executing', 'apply_uncertain', 'rolling_back'];
 const MAX_ISSUES = 500;
-const BROKEN_CODES = ['broken_links', '4xx_error_pages'];
+const BROKEN_CODES = ['4xx_error_pages'];
 const AUTHOR_CODES = ['author_name_bio', 'author_photo'];
 
 /** Python writes naive UTC ISO strings ("2026-10-16T13:10:57.800293"); a string without a zone is UTC. */
@@ -96,7 +96,7 @@ export async function loadContext(projectId, { db = mongoose.connection.db, now 
   if (crawl.used) {
     const issues = await col('seo_page_issues').find(
       { projectId: pid, status: 'open', issue_code: { $in: [...TITLE_ISSUE_CODES, ...META_ISSUE_CODES, 'images_missing_alt_text', ...BROKEN_CODES, ...AUTHOR_CODES, ...HEADING_CODES, ...SCHEMA_CODES] } },
-      { projection: { issue_code: 1, page_url: 1, severity: 1, before_snapshot: 1, 'context.broken_links': 1, 'context.h1_count': 1, 'context.errors': 1, 'context.organization.missing': 1, 'context.organization.status': 1, 'context.logo_url': 1 } },
+      { projection: { issue_code: 1, page_url: 1, severity: 1, before_snapshot: 1, 'context.h1_count': 1, 'context.errors': 1, 'context.organization.missing': 1, 'context.organization.status': 1, 'context.logo_url': 1 } },
     ).limit(MAX_ISSUES * 2).toArray();
     for (const i of issues) {
       if (HEADING_CODES.includes(i.issue_code)) {
@@ -112,7 +112,7 @@ export async function loadContext(projectId, { db = mongoose.connection.db, now 
       else if (META_ISSUE_CODES.includes(i.issue_code)) metaIssues.push({ issueCode: i.issue_code, pageUrl: i.page_url, severity: i.severity || null, detectedMeta: i.before_snapshot?.metaDescription ?? null });
       else if (i.issue_code === 'images_missing_alt_text') altIssues.push({ pageUrl: i.page_url, snapshot: i.before_snapshot || null });
       else if (AUTHOR_CODES.includes(i.issue_code)) authorIssues.push({ issueCode: i.issue_code, pageUrl: i.page_url });
-      else brokenLinkIssues.push({ issueCode: i.issue_code, pageUrl: i.page_url, links: (i.context?.broken_links || []).map((l) => ({ url: l?.url ?? null, statusCode: l?.status_code ?? null })) });
+      else brokenLinkIssues.push({ issueCode: i.issue_code, pageUrl: i.page_url, links: [] });
     }
     titleIssues = titleIssues.slice(0, MAX_ISSUES); metaIssues = metaIssues.slice(0, MAX_ISSUES); altIssues = altIssues.slice(0, MAX_ISSUES);
     const urls = [...titleIssues, ...metaIssues].map((i) => i.pageUrl).filter(Boolean);

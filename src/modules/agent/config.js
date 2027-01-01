@@ -67,6 +67,8 @@ export function agentRunConfig(env = process.env) {
     /** Recovery sweep interval. Opt-out: AGENT_RUN_RECOVERY_ENABLED=false. */
     recoveryIntervalMs: int(env.AGENT_RUN_RECOVERY_INTERVAL_MS, 60_000, { min: 1000 }),
     recoveryEnabled: env.AGENT_RUN_RECOVERY_ENABLED !== 'false',
+    /** Show the answer while it is written. Opt-out: AGENT_STREAMING=false (the answer then appears when it is complete). */
+    streamAnswers: env.AGENT_STREAMING !== 'false',
     /** Kill switch for starting runs. */
     runsEnabled: env.AGENT_RUNS_ENABLED !== 'false',
   });

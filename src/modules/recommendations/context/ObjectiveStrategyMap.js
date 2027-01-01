@@ -382,15 +382,6 @@ const STRATEGY_MAP = {
 
   // ─── Technical / Crawlability ───────────────────────────────────────────────
 
-  broken_links: {
-    action:          OBJECTIVE_ACTION.FIX,
-    target:          'broken internal links (404)',
-    constraint:      'all internal links return HTTP 200',
-    preserveContext: 'update destination URLs or remove dead links',
-    successCriteria: 'No 404 links on the page',
-    promptMode:      PROMPT_MODE.LIST_FIX,
-  },
-
   redirect_chains: {
     action:          OBJECTIVE_ACTION.REDUCE,
     target:          'redirect chain',
@@ -406,15 +397,6 @@ const STRATEGY_MAP = {
     constraint:      'lowercase, hyphenated, no query params or special characters',
     preserveContext: 'set up 301 redirect from old URL to new',
     successCriteria: 'URL is clean, readable, and SEO-friendly',
-    promptMode:      PROMPT_MODE.STRUCTURAL_FIX,
-  },
-
-  long_urls: {
-    action:          OBJECTIVE_ACTION.SHORTEN,
-    target:          'URL',
-    constraint:      '115 characters or fewer',
-    preserveContext: 'keep keyword-rich path segments',
-    successCriteria: 'URL is 115 characters or fewer',
     promptMode:      PROMPT_MODE.STRUCTURAL_FIX,
   },
 

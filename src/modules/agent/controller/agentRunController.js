@@ -148,14 +148,24 @@ export async function listConversationsHandler(req, res) {
   } catch (error) { return sendError(res, error); }
 }
 
-/** GET /agent/conversations/:id — the chat's runs, oldest first (each run's steps/proposals come from GET /runs/:id). */
+/** The full id of this project's newest chat whose id ends in `key` (the 6 characters in a readable chat address), or null. */
+async function chatIdByKey(projectId, key) {
+  const run = await AgentRun.findOne({
+    projectId,
+    $expr: { $eq: [{ $substrCP: [{ $toString: { $ifNull: ['$conversationId', '$_id'] } }, 18, 6] }, key.toLowerCase()] },
+  }).sort({ createdAt: -1 }).select('conversationId').lean();
+  return run ? String(run.conversationId ?? run._id) : null;
+}
+
+/** GET /agent/conversations/:id — `:id` is a run / chat id or the chat's 6-character key. The chat's runs, oldest first (each run's steps/proposals come from GET /runs/:id). */
 export async function getConversationHandler(req, res) {
   try {
     const notFound = () => res.status(404).json({ success: false, code: 'CONVERSATION_NOT_FOUND', message: 'Chat not found.' });
-    const key = req.params.conversationId;
-    if (!mongoose.isValidObjectId(key) || !/^[0-9a-f]{24}$/i.test(String(key))) return notFound();
+    let key = String(req.params.conversationId);
     const projectId = new mongoose.Types.ObjectId(String(req.projectId));
-    const oidKey = new mongoose.Types.ObjectId(String(key));
+    if (/^[0-9a-f]{6}$/i.test(key)) key = (await chatIdByKey(projectId, key)) || '';
+    if (!/^[0-9a-f]{24}$/i.test(key)) return notFound();
+    const oidKey = new mongoose.Types.ObjectId(key);
     const any = await AgentRun.findOne({ projectId, $or: [{ _id: oidKey }, { conversationId: oidKey }] }).select('conversationId').lean();
     if (!any) return notFound();
     const chatId = String(any.conversationId ?? any._id);

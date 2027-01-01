@@ -57,8 +57,8 @@ const TECHNICAL_ISSUE_IDS = new Set([
   'og_tags', 'social_tags', 'og_social_tags', 'security_headers',
   'noindex_key_pages', 'noindex_tags',
   'orphan_pages', 'click_depth', 'topic_clusters_internal_links',
-  'broken_links', 'links_to_redirecting_urls', 'redirect_chains',
-  'non_seo_friendly_urls', 'long_urls', 'https_not_enforced',
+  'links_to_redirecting_urls', 'redirect_chains',
+  'non_seo_friendly_urls', 'https_not_enforced',
 ]);
 
 // Issue IDs that warrant AI visibility context enrichment

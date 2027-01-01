@@ -1,3 +1,4 @@
+import { verifyBrokenLinks } from '../service/verifier.js';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -155,6 +156,16 @@ describe('DEV-BROKEN-LINKS', () => {
     out[0].score = { total: 30 };
     assert.equal(selectCandidates(out, { includeDev: false }).length, 0);
     assert.equal(selectCandidates(out, { includeDev: true }).length, 1);
+  });
+  test('pages that return an error are not described as broken links', () => {
+    const [task] = devBrokenLinksRule(ctx({ brokenLinkIssues: [{ issueCode: '4xx_error_pages', pageUrl: page('/a'), links: [] }] })).candidates;
+    assert.equal(templateExplanation(task).title, 'Fix 1 page returning an error');
+    assert.doesNotMatch(buildAgentMessage(task), /broken link/i);
+  });
+  test('a task saved before the broken_links rule was removed is never confirmed as fixed', async () => {
+    const task = { evidence: { values: { pages: [{ url: page('/a'), issueCode: 'broken_links' }] } }, targets: [{ url: page('/a') }] };
+    assert.equal((await verifyBrokenLinks(task, { db: null })).status, null);
+    assert.equal((await verifyBrokenLinks({ ...task, userMarkedDoneAt: new Date() }, { db: null })).status, 'pending');
   });
 });
 

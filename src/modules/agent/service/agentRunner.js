@@ -27,6 +27,7 @@ import { buildToolContext } from '../tools/context.js';
 import { summarizeInput } from './toolCallLog.js';
 import { totalTokens } from './usageCounterService.js';
 import { emitAgentEvent } from './agentEvents.js';
+import { createAnswerStream } from './answerStream.js';
 import { AGENT_LLM_ERROR, AgentLlmError } from '../llm/agentLlm.js';
 import { costPlan, costControlsConfig, precheck, connectionNotes, requestThinking, selectTools, applySuggestFirst, utcDayStart } from '../costControls.js';
 import { trimToolResult, requestRefs } from '../tools/resultTrim.js';
@@ -102,6 +103,18 @@ export const stripTextToolCalls = (text) => (typeof text !== 'string' ? text : t
   .replace(/<\s*(invoke_tool|tool_call|tool_use|function_calls|antml:invoke|invoke)\b[\s\S]*?(<\/\s*\1\s*>|$)/gi, '')
   .replace(/^\s*name:\s*[a-z_]+\s*\n\s*arguments:.*$/gim, '')
   .trim());
+/** The part of a half-written answer that may be shown live: stops before a written-out tool call, or what may become one. */
+export function liveAnswerText(text) {
+  const at = text.search(TEXT_TOOL_CALL_RX);
+  if (at !== -1) return text.slice(0, at);
+  return text.replace(/<[^<>\n]{0,20}$/, '').replace(/(^|\n)[ \t]*name:[ \t]*[a-z_]*[ \t]*(\n[ \t]*[a-z]*)?$/i, '$1');
+}
+/** A cut-off answer and its continuation as one text: a new line before a list item, heading or table row, else a space where none was written. */
+export function joinContinuation(before, after) {
+  if (!before || !after) return before || after;
+  if (/\s$/.test(before) || /^[\s.,;:!?)\]%]/.test(after)) return before + after;
+  return before + (/^([-*•]\s|#{1,4}\s|\d+[.)]\s|\|)/.test(after) ? '\n' : ' ') + after;
+}
 const NO_ANSWER_TEXT = 'I could not finish this answer. Please ask again.';
 
 const trim = (s, max = PREVIEW_CHARS) => (typeof s === 'string' ? (s.length > max ? `${s.slice(0, max)}…[${s.length} chars]` : s) : null);
@@ -190,37 +203,52 @@ export function createAgentRunner({
     let chatId = null;
     if (conversationId !== null && conversationId !== undefined && conversationId !== '') {
       if (typeof conversationId !== 'string' || !/^[0-9a-f]{24}$/i.test(conversationId)) throw new AgentRunError(RUN_ERROR.INVALID_TASK, 'conversationId is not a valid id.');
-      const inChat = conversationFilter(projectId, conversationId);
-      if (!await Run.exists(inChat)) throw new AgentRunError(RUN_ERROR.CONVERSATION_NOT_FOUND, 'This chat was not found. Start a new chat.', 404);
-      if (await Run.exists({ ...inChat, status: { $in: ACTIVE_RUN_STATUSES } })) {
+      chatId = oid(conversationId);
+    }
+    const inChat = chatId ? conversationFilter(projectId, conversationId) : null;
+    const allowance = await allowanceOf(planId);
+    const hasMonthlyCap = Number.isInteger(allowance.monthlyRuns) || Number.isInteger(allowance.monthlyTokens);
+    // Every check below reads the database. They are read together (one wait, not ten: the owner is looking at
+    // "Thinking…") and then judged in order.
+    const [chatExists, chatBusy, month, day, activeInProject, activeGlobal, spentToday, spentOnSite, earlierTasks, earlierFix] = await Promise.all([
+      inChat ? Run.exists(inChat) : null,
+      inChat ? Run.exists({ ...inChat, status: { $in: ACTIVE_RUN_STATUSES } }) : null,
+      hasMonthlyCap ? counters.get('user_month', userId, now()) : null,
+      counters.get('user_day', userId, now()),
+      Run.countDocuments({ projectId: oid(projectId), status: { $in: ACTIVE_RUN_STATUSES } }),
+      Run.countDocuments({ status: { $in: ACTIVE_RUN_STATUSES } }),
+      cost && cost.dailyBudgetUsd > 0 ? todaySpendUsd() : null,
+      cost && cost.dailyBudgetPerSiteUsd > 0 ? todaySpendUsd(projectId) : null,
+      cost && inChat && kind === 'custom' ? Run.find(inChat).sort({ createdAt: -1 }).limit(5).select('task').lean().catch(() => []) : [],
+      inChat && !authorFix ? Run.findOne({ ...inChat, $or: [{ 'authorFix.pages.0': { $exists: true } }, { 'authorFix.checkId': { $type: 'objectId' } }] }, { authorFix: 1 }).sort({ createdAt: -1 }).lean().catch(() => null) : null,
+    ]);
+    if (inChat) {
+      if (!chatExists) throw new AgentRunError(RUN_ERROR.CONVERSATION_NOT_FOUND, 'This chat was not found. Start a new chat.', 404);
+      if (chatBusy) {
         throw new AgentRunError(RUN_ERROR.CONVERSATION_BUSY, 'odito is still working on the last message in this chat. Wait for it to finish or stop it.', 409);
       }
-      chatId = oid(conversationId);
     }
 
     // Plan allowance (config/plans.js; null = unlimited), counted from agent_usage_counters.
-    const allowance = await allowanceOf(planId);
     if (!allowance.allowed) throw new AgentRunError(RUN_ERROR.PLAN_NOT_ALLOWED, 'Your plan does not include the AI SEO agent.', 403);
-    if (Number.isInteger(allowance.monthlyRuns) || Number.isInteger(allowance.monthlyTokens)) {
-      const month = await counters.get('user_month', userId, now());
+    if (hasMonthlyCap) {
       if (Number.isInteger(allowance.monthlyRuns) && (month?.runs || 0) >= allowance.monthlyRuns) throw new AgentRunError(RUN_ERROR.PLAN_LIMIT, 'Your plan\'s monthly agent runs are used up.', 429, { limit: 'monthly_runs' });
       if (Number.isInteger(allowance.monthlyTokens) && totalTokens(month) >= allowance.monthlyTokens) throw new AgentRunError(RUN_ERROR.PLAN_LIMIT, 'Your plan\'s monthly agent usage is used up.', 429, { limit: 'monthly_tokens' });
     }
-    const day = await counters.get('user_day', userId, now());
     if (totalTokens(day) >= config.dailyTokenCapPerUser) throw new AgentRunError(RUN_ERROR.DAILY_TOKEN_CAP, 'Today\'s agent usage limit is reached. Try again tomorrow.', 429);
 
     // No per-hour start limit (removed 2026-12-14, owner's call): the plan allowance, the daily token cap and the
     // concurrency caps below still hold.
-    if (await Run.countDocuments({ projectId: oid(projectId), status: { $in: ACTIVE_RUN_STATUSES } }) >= config.maxConcurrentPerProject) {
+    if (activeInProject >= config.maxConcurrentPerProject) {
       throw new AgentRunError(RUN_ERROR.PROJECT_BUSY, `This project already has ${config.maxConcurrentPerProject} agent runs in progress. Wait for one to finish or cancel it.`, 409);
     }
-    if (await Run.countDocuments({ status: { $in: ACTIVE_RUN_STATUSES } }) >= config.maxConcurrentGlobal) {
+    if (activeGlobal >= config.maxConcurrentGlobal) {
       throw new AgentRunError(RUN_ERROR.GLOBAL_BUSY, 'The AI agent is busy. Try again in a few minutes.', 503);
     }
 
     // Daily spend guard: estimated cost of today's runs (all users) against DAILY_CLAUDE_BUDGET_USD.
     if (cost && cost.dailyBudgetUsd > 0) {
-      const spent = await todaySpendUsd();
+      const spent = spentToday;
       if (spent >= cost.dailyBudgetUsd) {
         log('warn', 'agent_daily_budget_reached', { spentUsd: spent, budgetUsd: cost.dailyBudgetUsd });
         throw new AgentRunError(RUN_ERROR.DAILY_BUDGET, 'The AI agent has reached today\'s usage limit. It will be available again tomorrow.', 429);
@@ -228,7 +256,7 @@ export function createAgentRunner({
     }
     // Per-site spend guard (DAILY_CLAUDE_BUDGET_PER_SITE_USD): only this site is stopped; other sites keep running.
     if (cost && cost.dailyBudgetPerSiteUsd > 0) {
-      const spent = await todaySpendUsd(projectId);
+      const spent = spentOnSite;
       if (spent >= cost.dailyBudgetPerSiteUsd) {
         log('warn', 'agent_site_daily_budget_reached', { projectId: String(projectId), spentUsd: spent, budgetUsd: cost.dailyBudgetPerSiteUsd });
         throw new AgentRunError(RUN_ERROR.SITE_DAILY_BUDGET, 'The AI agent has reached today\'s usage limit for this website. It will be available again tomorrow.', 429);
@@ -236,17 +264,9 @@ export function createAgentRunner({
     }
 
     // A follow-up's plan sees the chat's earlier requests (newest first), so "and last month?" keeps the chat's topic.
-    let previousTasks = [];
-    if (cost && chatId && kind === 'custom') {
-      previousTasks = (await Run.find(conversationFilter(projectId, String(chatId))).sort({ createdAt: -1 }).limit(5).select('task').lean().catch(() => []))
-        .map((r) => r.task).filter(Boolean);
-    }
+    const previousTasks = earlierTasks.map((r) => r.task).filter(Boolean);
     // "Fix with AI" (author & schema): the handoff passes the pages; a follow-up in that chat keeps them.
-    let fix = cleanAuthorFix(authorFix);
-    if (!fix && chatId) {
-      const earlier = await Run.findOne({ ...conversationFilter(projectId, String(chatId)), $or: [{ 'authorFix.pages.0': { $exists: true } }, { 'authorFix.checkId': { $type: 'objectId' } }] }, { authorFix: 1 }).sort({ createdAt: -1 }).lean().catch(() => null);
-      fix = cleanAuthorFix(earlier?.authorFix);
-    }
+    const fix = cleanAuthorFix(authorFix) || cleanAuthorFix(earlierFix?.authorFix);
     const plan = cost ? costPlan({ kind, text, ...(fix ? { focus: fix.checkId ? 'schema_type' : 'author_fix' } : {}) }, cost.env, { previousTasks }) : null;
     // Step by step: "start with the first one only" / "do the next one" is one proposal, then the agent asks.
     if (plan?.oneItem) maxProposals = 1;
@@ -379,12 +399,11 @@ export function createAgentRunner({
     };
 
     const dayTokens = async () => totalTokens(await counters.get('user_day', userId, now()));
-    /** The first limit that stops the run before the next model call, or null. */
+    /** The first limit that stops the run before the next model call, or null. (The daily token cap is checked at the start and after every model call.) */
     const limitBeforeModelCall = async () => {
       if (controller.signal.aborted) return stopReason || STOP.CANCELLED;
       if (steps >= (limits.maxSteps || config.maxSteps)) return STOP.MAX_STEPS;
       if (totalTokens(usage) >= (limits.runTokenBudget || config.runTokenBudget)) return STOP.TOKEN_BUDGET;
-      if (await dayTokens() >= (limits.dailyTokenCapPerUser || config.dailyTokenCapPerUser)) return STOP.DAILY_TOKEN_CAP;
       if (now().getTime() >= deadline) return STOP.WALL_CLOCK;
       return null;
     };
@@ -394,18 +413,24 @@ export function createAgentRunner({
       if (now().getTime() >= deadline) return STOP.WALL_CLOCK;
       return null;
     };
-    const endFor = (reason) => (reason === STOP.CANCELLED ? finish('cancelled', STOP.CANCELLED)
+    let partial = ''; // what the owner has seen of the answer being written; kept when they press Stop
+    const endFor = (reason) => (reason === STOP.CANCELLED ? finish('cancelled', STOP.CANCELLED, { finalSummary: liveAnswerText(partial).trim() || undefined })
       : reason === STOP.INTERRUPTED ? null
         // Cost controls: a run stopped by its step cap is "Partial", with a note on what is kept.
         : finish('limit_reached', reason, plan && reason === STOP.MAX_STEPS ? { finalSummary: partialSummary(proposalIds.length) } : {}));
 
     try {
       emit('status', { ...runView(), status: 'running' });
+      // Read alongside the context, so the model is asked as soon as possible.
+      const historyPromise = loadHistory(claimed); // never throws
+      const registryPromise = getRegistry();
+      registryPromise.catch(() => {}); // awaited below
       // 1. Server-side context. Nothing in it comes from the model; runId is this run's ObjectId.
       const { project, user } = await loadProjectAndUser(projectId, userId);
       let ctx;
       try {
-        ctx = await buildContext({ project, user, runId });
+        // A request that changes nothing may reuse a recent check of the WordPress site (a live one can take seconds).
+        ctx = await buildContext({ project, user, runId, reuseSiteCheck: !!plan && !plan.writes });
       } catch (e) {
         await saveStep({ role: 'system', type: 'error', resultCode: 'CONTEXT_ERROR', isError: true, contentPreview: 'The project or user could not be loaded for this run.' });
         return await finish('failed', STOP.CONTEXT, { error: { code: 'CONTEXT_ERROR', message: 'The project or user could not be loaded.' } });
@@ -418,7 +443,7 @@ export function createAgentRunner({
           return await finish('blocked', STOP.PRECHECK, { finalSummary: blocked.summary, error: { code: blocked.code, message: blocked.summary.split('\n')[0] } });
         }
       }
-      const registry = await getRegistry();
+      const registry = await registryPromise;
       // Sorted by name: a stable, cacheable prefix. With cost controls, only the task's tools, and a cache breakpoint on
       // the last tool definition (tools are byte-identical on every call of the run).
       let tools = await registry.toAnthropicTools(ctx);
@@ -433,7 +458,7 @@ export function createAgentRunner({
       const seenCalls = new Set();
       const system = systemBlocks({ cache: true });
       // Earlier turns of this chat (request + final answer only, no tool results), then the new task.
-      const history = await loadHistory(claimed);
+      const history = await historyPromise;
       const messages = [
         ...history,
         { role: 'user', content: [
@@ -448,11 +473,15 @@ export function createAgentRunner({
         ] },
       ];
 
+      const answer = config.streamAnswers ? createAnswerStream({ send: (part) => emit('text', runView(), part), clean: liveAnswerText }) : null;
       let continuedAfterMaxTokens = false;
+      let cutOff = ''; // the text of an answer that hit max_tokens; the next model call continues it
       let retriedTextToolCall = false;
 
       for (;;) {
         const stop = await limitBeforeModelCall();
+        // A limit between a cut-off answer and its continuation: the part already written is kept.
+        if (stop && cutOff && ![STOP.CANCELLED, STOP.INTERRUPTED].includes(stop)) return await finish('limit_reached', stop, { finalSummary: stripTextToolCalls(cutOff) || undefined });
         if (stop) return await endFor(stop);
 
         // Cache breakpoint on the newest user message: each turn reuses the conversation so far.
@@ -465,8 +494,11 @@ export function createAgentRunner({
 
         const callStart = Date.now();
         let response;
+        const before = cutOff; cutOff = ''; partial = before;
+        answer?.begin(steps + 1);
         try {
           response = await llm.create({
+            ...(answer ? { onText: (soFar) => { partial = joinContinuation(before, soFar); answer.update(partial); } } : {}),
             model: claimed.model, system, tools, messages: requestMessages, ...thinkingArgs,
             maxTokens: limits.maxOutputTokens || config.maxOutputTokens, signal: controller.signal, deadline,
             requestId: `agent-${runId.slice(-8)}-${steps + 1}`,
@@ -474,7 +506,9 @@ export function createAgentRunner({
             // onto this run by src/services/ai/llm.js (the run's totals are the sum of its rows).
             llmContext: { runId, userId, projectId, purpose: 'agent:step', step: steps + 1 },
           });
+          answer?.flush();
         } catch (error) {
+          answer?.drop();
           if (controller.signal.aborted) return await endFor(stopReason || STOP.CANCELLED);
           const code = error instanceof AgentLlmError ? error.code : AGENT_LLM_ERROR.PROVIDER;
           await saveStep({ role: 'system', type: 'error', resultCode: code, isError: true, contentPreview: 'The AI provider call failed.' });
@@ -489,27 +523,31 @@ export function createAgentRunner({
         };
         for (const k of Object.keys(delta)) usage[k] += delta[k];
         const counted = cost && steps === 1 ? { ...delta, runs: 1 } : delta; // cost controls: the run counts from its first model call
-        await counters.record({ projectId, userId, delta: counted, at: now() }).catch((e) => log('warn', 'agent_usage_record_failed', { runId, message: e?.message }));
-        await Run.updateOne({ _id: oid(runId), 'lease.holder': holder }, { $set: { 'counters.steps': steps, 'counters.toolCalls': toolCalls } }).catch(() => {});
-
         const content = Array.isArray(response?.content) ? response.content : [];
         const tokens = { input: delta.inputTokens, output: delta.outputTokens, cacheRead: delta.cacheReadTokens, cacheWrite: delta.cacheWriteTokens };
         const texts = content.filter((b) => b.type === 'text' && b.text).map((b) => b.text);
-        if (texts.length) await saveStep({ role: 'assistant', type: 'model_text', turn: steps, contentPreview: trim(texts.join('\n')), tokens, durationMs });
+        const said = joinContinuation(before, texts.join('\n'));
+        partial = content.some((b) => b.type === 'tool_use') ? '' : said; // text next to a tool call is a note, not the answer
+        // Saved together: the owner already sees this text and waits only for the run to go on or finish.
+        const saves = [
+          counters.record({ projectId, userId, delta: counted, at: now() }).catch((e) => log('warn', 'agent_usage_record_failed', { runId, message: e?.message })).then(dayTokens),
+          Run.updateOne({ _id: oid(runId), 'lease.holder': holder }, { $set: { 'counters.steps': steps, 'counters.toolCalls': toolCalls } }).catch(() => {}),
+        ];
+        if (texts.length) saves.push(saveStep({ role: 'assistant', type: 'model_text', turn: steps, contentPreview: trim(texts.join('\n')), tokens, durationMs }));
         const toolUses = content.filter((b) => b.type === 'tool_use');
         for (const b of toolUses) {
-          await saveStep({ role: 'assistant', type: 'tool_use', turn: steps, toolUseId: String(b.id).slice(0, 100), toolName: String(b.name).slice(0, 64), toolInput: summarizeInput(b.input) });
+          saves.push(saveStep({ role: 'assistant', type: 'tool_use', turn: steps, toolUseId: String(b.id).slice(0, 100), toolName: String(b.name).slice(0, 64), toolInput: summarizeInput(b.input) }));
         }
+        const [usedToday] = await Promise.all(saves);
         // The assistant turn goes back exactly as received (thinking blocks included, on models that return them).
         messages.push({ role: 'assistant', content });
 
         // Usage limits after the call: a run that has now used its budget stops before doing more work.
-        if (totalTokens(usage) >= (limits.runTokenBudget || config.runTokenBudget)) return await finish('limit_reached', STOP.TOKEN_BUDGET, { finalSummary: stripTextToolCalls(texts.join('\n')) || undefined });
-        if (await dayTokens() >= (limits.dailyTokenCapPerUser || config.dailyTokenCapPerUser)) return await finish('limit_reached', STOP.DAILY_TOKEN_CAP, { finalSummary: stripTextToolCalls(texts.join('\n')) || undefined });
+        if (totalTokens(usage) >= (limits.runTokenBudget || config.runTokenBudget)) return await finish('limit_reached', STOP.TOKEN_BUDGET, { finalSummary: stripTextToolCalls(said) || undefined });
+        if (usedToday >= (limits.dailyTokenCapPerUser || config.dailyTokenCapPerUser)) return await finish('limit_reached', STOP.DAILY_TOKEN_CAP, { finalSummary: stripTextToolCalls(said) || undefined });
 
         const reason = response?.stop_reason;
         if (reason === 'end_turn' || reason === 'stop_sequence') {
-          const said = texts.join('\n');
           if (looksLikeTextToolCall(said)) {
             // The model wrote a tool call as text instead of calling it. Ask once for a real call (or a plain answer).
             if (!retriedTextToolCall) {
@@ -525,14 +563,15 @@ export function createAgentRunner({
         }
         if (reason === 'max_tokens') {
           // A cut-off tool_use cannot be run; plain text that was cut off may continue once.
-          if (toolUses.length || continuedAfterMaxTokens) return await finish('limit_reached', STOP.MAX_TOKENS, { finalSummary: stripTextToolCalls(texts.join('\n')) || undefined });
+          if (toolUses.length || continuedAfterMaxTokens) return await finish('limit_reached', STOP.MAX_TOKENS, { finalSummary: stripTextToolCalls(said) || undefined });
           continuedAfterMaxTokens = true;
-          messages.push({ role: 'user', content: [{ type: 'text', text: 'Your last message was cut off. Continue briefly from where you stopped.' }] });
+          cutOff = said;
+          messages.push({ role: 'user', content: [{ type: 'text', text: 'Your last message was cut off. Continue briefly from exactly where you stopped. Do not repeat anything you already wrote and do not introduce the continuation.' }] });
           continue;
         }
         if (reason === 'refusal') {
           await saveStep({ role: 'assistant', type: 'error', turn: steps, resultCode: 'MODEL_REFUSAL', isError: true, contentPreview: 'The model declined to continue.' });
-          return await finish('failed', STOP.REFUSAL, { error: { code: 'MODEL_REFUSAL', message: 'The model declined to continue this task.' }, finalSummary: stripTextToolCalls(texts.join('\n')) || undefined });
+          return await finish('failed', STOP.REFUSAL, { error: { code: 'MODEL_REFUSAL', message: 'The model declined to continue this task.' }, finalSummary: stripTextToolCalls(said) || undefined });
         }
         if (reason !== 'tool_use') {
           const unknown = String(reason || 'unknown').slice(0, 40);

@@ -291,7 +291,7 @@ export async function streamClaude(params, ctx = {}, { headers = DEFAULT_HEADERS
   }
   const requestId = res.headers.get('request-id') || null;
   const [forCaller, forUsage] = res.body.tee();
-  // Not awaited: the caller reads its copy at its own pace; this copy is read alongside it.
+  // Not awaited here: the caller reads its copy at its own pace; this copy is read alongside it.
   readStreamUsage(forUsage)
     .then(({ usage, model: served, error }) => logClaudeCall({
       ctx, model: served || model, usage, requestId, error: error || (signal?.aborted ? 'ABORTED' : null), cacheTtl,

@@ -166,16 +166,20 @@ export async function verifyRankDrop(task, { db }) {
 }
 
 export async function verifyBrokenLinks(task, { db }) {
+  // The broken_links audit rule was removed: no crawl can confirm those pages, and a missing finding is not a fix.
+  if ((task.evidence?.values?.pages || []).some((p) => p.issueCode === 'broken_links')) {
+    return { status: task.userMarkedDoneAt ? 'pending' : null, reasons: ['Odito no longer checks for broken links, so it cannot confirm this task.'], metrics: [], text: null };
+  }
   const urls = (task.targets || []).map((t) => t.url).filter(Boolean);
   const lastAudit = await db.collection('audit_runs').find({ projectId: task.projectId, completedAt: { $ne: null } }).sort({ completedAt: -1 }).limit(1).project({ completedAt: 1 }).next();
   // A crawl newer than the one the broken links were found in.
   if (!lastAudit || new Date(lastAudit.completedAt) <= detectedAt(task)) {
     return task.userMarkedDoneAt ? { status: 'pending', reasons: ['Waiting for the next site crawl.'], metrics: [], text: null } : { status: null, reasons: [], metrics: [], text: null };
   }
-  const open = await db.collection('seo_page_issues').countDocuments({ projectId: task.projectId, status: 'open', issue_code: { $in: ['broken_links', '4xx_error_pages'] }, page_url: { $in: variantsOf(urls) } });
+  const open = await db.collection('seo_page_issues').countDocuments({ projectId: task.projectId, status: 'open', issue_code: '4xx_error_pages', page_url: { $in: variantsOf(urls) } });
   const fixed = urls.length - Math.min(open, urls.length);
   if (!open) return { status: 'verified', reasons: [], metrics: [{ kind: 'pages_fixed', fixed, total: urls.length }], text: `Fixed on ${urls.length} page${urls.length > 1 ? 's' : ''} (crawl ${new Date(lastAudit.completedAt).toISOString().slice(0, 10)})` };
-  return { status: task.userMarkedDoneAt ? 'not_fixed' : 'pending', reasons: [`The last crawl still found broken links on ${open} page${open > 1 ? 's' : ''}.`], metrics: [{ kind: 'pages_fixed', fixed, total: urls.length }], text: `${fixed} of ${urls.length} pages fixed` };
+  return { status: task.userMarkedDoneAt ? 'not_fixed' : 'pending', reasons: [`The last crawl still found errors on ${open} page${open > 1 ? 's' : ''}.`], metrics: [{ kind: 'pages_fixed', fixed, total: urls.length }], text: `${fixed} of ${urls.length} pages fixed` };
 }
 
 export async function verifyAuthorProfile(task, { db }) {

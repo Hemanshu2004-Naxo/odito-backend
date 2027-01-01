@@ -145,11 +145,6 @@ export class TechnicalMapper {
         finding: 'Noindex tags appropriately used'
       },
       {
-        check: 'Broken Links',
-        status: 'PASS', // Assume pass for now
-        finding: 'No broken links detected'
-      },
-      {
         check: 'Schema Validation',
         status: 'WARN', // Default to warn
         finding: 'Schema markup requires validation'

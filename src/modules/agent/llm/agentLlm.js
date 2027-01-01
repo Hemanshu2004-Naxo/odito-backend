@@ -61,7 +61,7 @@ const abortableSleep = (ms, signal) => new Promise((resolve, reject) => {
 export function createAgentLlm({
   callApi = (args) => claudeService._callAPI(null, args.maxTokens, args.requestId, {
     system: args.system, messages: args.messages, tools: args.tools, model: args.model, signal: args.signal, timeoutMs: args.timeoutMs,
-    thinking: args.thinking, outputConfig: args.outputConfig,
+    thinking: args.thinking, outputConfig: args.outputConfig, onText: args.onText,
     // Central usage log (src/services/ai/llm.js): the run's ids + step, and which attempt this is (1, 2, ...).
     llmContext: { purpose: 'agent:step', ...(args.llmContext || {}), attempt: args.attempt },
   }),
@@ -76,7 +76,8 @@ export function createAgentLlm({
     isAvailable,
     /**
      * One Messages API call with retries. Returns the raw response ({ content, stop_reason, usage, model, ... }).
-     * @param {{ model, system, tools, messages, maxTokens, signal?, deadline?: number (epoch ms), requestId?, onRetry? }} args
+     * onText(textSoFar) streams the answer while it is written; a retry starts again from ''.
+     * @param {{ model, system, tools, messages, maxTokens, signal?, deadline?: number (epoch ms), requestId?, onRetry?, onText? }} args
      */
     async create(args) {
       if (!isAvailable()) throw new AgentLlmError(AGENT_LLM_ERROR.NOT_CONFIGURED, 'The AI provider is not configured.');
@@ -101,6 +102,7 @@ export function createAgentLlm({
               : `The AI provider call failed (${code}) after ${attempt} attempt(s).`;
             throw new AgentLlmError(code, message, { attempts: attempt, retryAfter: error?.retryAfter ?? null });
           }
+          args.onText?.('');
           args.onRetry?.({ attempt, code, delayMs: delay });
           await sleep(delay, args.signal);
         }
